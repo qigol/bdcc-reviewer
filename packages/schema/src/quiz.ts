@@ -516,6 +516,40 @@ export function parseNumber(raw: string, accept: NumericSpec['accept'] = ['decim
   return Number.isFinite(v) ? v : null;
 }
 
+const ALL_FORMS: NumericSpec['accept'] = ['decimal', 'fraction', 'percent'];
+const FORM_NAME = { decimal: 'Decimals', fraction: 'Fractions', percent: 'Percentages' } as const;
+
+/**
+ * Why a typed number isn't accepted, when it is a real number written in a form this answer doesn't
+ * take ("50%" where percent isn't accepted, "2/3" where only decimals are). Null when the input is
+ * accepted, empty, or not a number at all (so half-typed input like "2/" shows nothing).
+ * `percent: true` mirrors `checkNumeric`: a trailing "%" is always fine there.
+ */
+export function formMismatch(raw: string, accept: NumericSpec['accept'], opts: { percent?: boolean; parenNegative?: boolean } = {}): string | null {
+  let s = String(raw ?? '').trim();
+  if (!s) return null;
+  let own = accept;
+  if (opts.percent) {
+    s = s.replace(/%\s*$/, '');
+    own = accept.filter((a) => a !== 'percent').concat(['decimal']);
+  }
+  const p = { parenNegative: opts.parenNegative };
+  if (parseNumber(s, own, p) !== null) return null;
+  const v = parseNumber(s, ALL_FORMS, p);
+  if (v === null) return null;
+  const form = /%\s*\)?$/.test(s) ? 'percent' : s.includes('/') ? 'fraction' : 'decimal';
+  const short = Number(v.toPrecision(4));
+  const about = short === v ? '' : 'about ';
+  const instead = own.includes('decimal') ? `type ${about}${short} instead`
+    : own.includes('fraction') ? 'type it as a fraction, like 2/3'
+    : `type ${about}${Number((v * 100).toFixed(2))}% instead`;
+  return `${FORM_NAME[form]} aren't accepted here: ${instead}.`;
+}
+
+/** `formMismatch` for a numeric answer spec, with the same options `checkNumeric` uses. */
+export const numericFormIssue = (raw: string, spec: NumericSpec) =>
+  formMismatch(raw, spec.accept, { percent: spec.percent, parenNegative: spec.parenNegative ?? spec.value < 0 });
+
 /**
  * Default absolute tolerance for a numeric answer: 0.01, but 10% of the answer for answers smaller
  * than 0.1, so typing 0 doesn't pass for an answer of 0.004.
@@ -552,7 +586,7 @@ export function checkNumeric(raw: string, spec: NumericSpec, misconceptions: Res
     parsed = parseNumber(raw, spec.accept, opts);
     candidates = parsed === null ? [] : [parsed];
   }
-  if (parsed === null) return { parsed, correct: false, score: 0, feedback: `Couldn't read that as a number${spec.accept.includes('fraction') ? ' (decimals like 0.67 or fractions like 2/3 work)' : ''}.` };
+  if (parsed === null) return { parsed, correct: false, score: 0, feedback: numericFormIssue(raw, spec) ?? `Couldn't read that as a number${spec.accept.includes('fraction') ? ' (decimals like 0.67 or fractions like 2/3 work)' : ''}.` };
   const hit = candidates.find((c) => withinTol(c, spec.value, spec.tol, spec.relTol));
   if (hit !== undefined) return { parsed: hit, correct: true, score: 1 };
   for (const m of misconceptions) {

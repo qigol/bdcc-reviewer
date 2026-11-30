@@ -3,7 +3,7 @@ import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, us
 import { SortableContext, arrayMove, sortableKeyboardCoordinates, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { BookOpen, Check, Eye, Lightbulb, Plus, X } from 'lucide-react';
 import { SortCard } from '../lib/SortCard';
-import { variantCount, checkBlank, checkMatch, matchSlotRight, checkMcq, checkMulti, checkNumeric, checkOrder, checkParsons, checkFindError, checkTwoTier, checkExplain, checkJournalEntry, parseNumber, normAccount, DEFAULT_CURRENCY, type QuizInstance, type NumericSpec } from '@kodigo/schema';
+import { variantCount, checkBlank, checkMatch, matchSlotRight, checkMcq, checkMulti, checkNumeric, checkOrder, checkParsons, checkFindError, checkTwoTier, checkExplain, checkJournalEntry, parseNumber, formMismatch, numericFormIssue, normAccount, DEFAULT_CURRENCY, type QuizInstance, type NumericSpec } from '@kodigo/schema';
 import { frac, moneyText } from '@kodigo/sdk';
 import { EntriesView, ScheduleView } from '../widgets/accounting';
 import { GlossaryProvider, useInterp } from '../lib/md';
@@ -36,6 +36,11 @@ export function emptyResponse(inst: QuizInstance): any {
 
 const emptyLine = () => ({ account: '', debit: '', credit: '' });
 const parseAmount = (s: string) => parseNumber(s, ['decimal']);
+
+/** Live note under a numeric input when the number is typed in a form the answer doesn't accept. */
+function FormWarning({ msg, className }: { msg: string | null; className?: string }) {
+  return <div role="status" aria-live="polite" className={cn('text-xs font-medium text-warn empty:hidden', className)} data-testid="form-warning">{msg}</div>;
+}
 
 /** Each blank cell of a schedule-fill question as a numeric spec. */
 function scheduleBlanks(inst: QuizInstance): { key: string; spec: NumericSpec }[] {
@@ -401,6 +406,7 @@ function NumericInput({ inst, response, setResponse, locked, reveal }: { inst: Q
         <span className="text-xs text-muted">accepts {inst.numeric!.accept.join(', ')} · tolerance ±{inst.numeric!.tol}</span>
         {reveal && <span className="ml-auto rounded-lg bg-good/10 px-2 py-1 text-sm">Answer: <b className="font-mono">{numText(inst.numeric!.value)}</b></span>}
       </div>
+      {!locked && <FormWarning msg={numericFormIssue(value, inst.numeric!)} />}
     </div>
   );
 }
@@ -505,6 +511,7 @@ function FindError({ inst, response, setResponse, locked, reveal }: { inst: Quiz
           <Markdown text={inst.fixPrompt ?? 'What should that step give?'} className="text-sm" />
           <input className="input w-40 font-mono" aria-label="corrected value" value={response.fix} disabled={locked || response.pick === null} onChange={(e) => setResponse({ ...response, fix: e.target.value })} inputMode="decimal" />
           {reveal && <span className="rounded-lg bg-good/10 px-2 py-1 text-sm">Corrected: <b className="font-mono">{numText(inst.fix.value)}</b></span>}
+          {!locked && <FormWarning msg={numericFormIssue(response.fix, inst.fix)} className="w-full" />}
         </div>
       )}
     </div>
@@ -640,6 +647,7 @@ function JournalEntryInput({ inst, mod, response, setResponse, locked, reveal }:
                 </tr>
               </tbody>
             </table>
+            {!locked && <FormWarning className="mt-1" msg={lines.map((l) => formMismatch(l.debit, ['decimal']) ?? formMismatch(l.credit, ['decimal'])).find(Boolean) ?? null} />}
             {reveal && check && check.score < 1 && (
               <div className="mt-2 rounded-lg bg-good/5 p-2">
                 <div className="label mb-1">Correct entry</div>
@@ -673,6 +681,7 @@ function ScheduleFill({ inst, mod, response, setResponse, locked, reveal }: { in
             <span className="inline-flex flex-col items-end">
               <input className={cn('input w-28 py-0.5 text-right font-mono', ok === true && 'border-good', ok === false && 'border-bad')} inputMode="decimal" value={v} disabled={locked} placeholder="?"
                 aria-label={`${sched.rows[i].label} ${sched.columns?.[j] ?? ''}`.trim()} onChange={(e) => setResponse({ ...response, cells: { ...response.cells, [key]: e.target.value } })} />
+              {!locked && <FormWarning msg={numericFormIssue(v, spec)} className="max-w-[14rem] text-right text-[11px]" />}
               {reveal && ok === false && <span className="text-[11px] text-good">{sched.rows[i].format && sched.rows[i].format !== 'money' ? numText(spec.value) : moneyText(spec.value, undefined, currency ?? DEFAULT_CURRENCY)}</span>}
             </span>
           );
@@ -736,6 +745,9 @@ function HandCalc({ inst, response, setResponse, locked, practice, reveal }: { i
                   {practice && !done && !locked && (
                     <>
                       <button data-check className="btn btn-sm" disabled={!response.inputs[i].trim()} onClick={() => {
+                        // a number in a form this step doesn't take isn't a wrong answer: the warning under the box
+                        // already says so, and the check doesn't use up a try
+                        if (numericFormIssue(response.inputs[i], st.numeric)) { setFeedback((f) => ({ ...f, [i]: null })); return; }
                         const r2 = checkNumeric(response.inputs[i], st.numeric, st.misconceptions);
                         upd((r) => { r.tries[i] += 1; if (r2.correct) r.done[i] = true; });
                         setFeedback((f) => ({ ...f, [i]: r2.correct ? null : r2.feedback ?? 'Not yet. Check your arithmetic.' }));
@@ -746,6 +758,7 @@ function HandCalc({ inst, response, setResponse, locked, practice, reveal }: { i
                   )}
                   {showRes && (response.revealed[i] ? <span className="text-xs text-warn">revealed: {numText(st.numeric.value)}</span> : res.correct ? <Check size={16} className="text-good" /> : reveal ? <span className="text-xs text-bad">answer: {numText(st.numeric.value)}</span> : null)}
                 </div>
+                {!locked && !done && <FormWarning msg={numericFormIssue(response.inputs[i], st.numeric)} className="mt-1" />}
                 {response.hints[i] && st.hint && <Markdown text={st.hint} className="mt-1 text-xs text-muted" />}
                 {practice && feedback[i] && !done && <Markdown text={feedback[i]!} className="mt-1 text-xs font-medium text-warn" />}
                 {reveal && !res.correct && res.feedback && !response.revealed[i] && <Markdown text={res.feedback} className="mt-1 text-xs font-medium text-warn" />}
