@@ -1,0 +1,1138 @@
+templates:
+  # ================================================================== emr-architecture
+  - id: node-daemons-match
+    type: match
+    skills: [emr-architecture]
+    difficulty: 1
+    tags: [intuition]
+    lessonRef: { tab: intuition, id: emr-big-picture }
+    prompt: Match each program to the kind of node it runs on in an EMR cluster.
+    pairs:
+      - ['YARN ResourceManager (hands out memory and CPU)', 'Primary node']
+      - ['HDFS NameNode (the index of the cluster''s files)', 'Primary node']
+      - ['HDFS DataNode (stores file blocks)', 'Core node']
+      - ['YARN NodeManager, with no DataNode beside it', 'Task node']
+    hints: [Only one kind of worker stores files; the manager programs live on one machine.]
+    explanation: |
+      The [[primary-node]] runs the managers. [[core-node|Core nodes]] run a NodeManager **and** a DataNode.
+      [[task-node|Task nodes]] run only a NodeManager, so they hold no [[hdfs]] data.
+
+  - id: node-remove-mcq
+    type: mcq
+    skills: [emr-architecture]
+    difficulty: 1
+    tags: [intuition]
+    lessonRef: { tab: intuition, id: emr-big-picture }
+    prompt: Your cluster has 1 primary, 3 core and 2 task nodes. Which machine can AWS take away with no risk of losing files stored on the cluster?
+    options:
+      - A task node
+      - A core node
+      - The primary node
+      - None; every node stores part of HDFS
+    answer: 0
+    optionFeedback:
+      1: Core nodes run an HDFS DataNode. Removing one can lose file blocks.
+      2: The primary holds the HDFS index and runs YARN's manager. Losing it ends the cluster.
+      3: Task nodes run no DataNode, so they store nothing in HDFS.
+    hints: [Which node type runs no DataNode?]
+    explanation: '[[task-node|Task nodes]] only compute. Their loss slows the job but loses no [[hdfs]] data.'
+    variants:
+      - prompt: Which node type must every EMR cluster have, even a one-machine cluster?
+        options: [The primary node, A core node, A task node, One node of each type]
+        answer: 0
+        optionFeedback:
+          1: A single-node cluster has only the primary. Multi-node clusters add core nodes.
+          2: Task nodes are optional.
+          3: Core and task nodes are optional for a one-machine cluster; only the primary is required.
+        explanation: Every cluster has a [[primary-node]]; a one-machine cluster is just the primary.
+      - prompt: Spark's executors are running out of room on a busy cluster. Which machines could you add to get more executors **without** adding HDFS storage?
+        options: [Task nodes, A second primary node, Bigger primary node, Nothing; executors only run on core nodes]
+        answer: 0
+        optionFeedback:
+          1: The primary runs no executors, however many you add.
+          2: A bigger primary still runs no executors.
+          3: Executors run on core **and** task nodes.
+        explanation: '[[task-node|Task nodes]] add NodeManagers (room for executors) and no DataNodes.'
+
+  - id: executor-hosts-multi
+    type: multi
+    skills: [emr-architecture, yarn-capacity]
+    difficulty: 2
+    tags: [intuition]
+    lessonRef: { tab: intuition, id: emr-big-picture }
+    prompt: In a cluster of 1 primary, 3 core and 2 task nodes, which machines can host Spark [[executor|executors]]? Pick all that apply.
+    options:
+      - The core nodes
+      - The task nodes
+      - The primary node
+      - None of them; executors run in EMR Studio
+    answer: [0, 1]
+    optionFeedback:
+      0: Core nodes run a NodeManager, so YARN can start executor containers there.
+      1: Task nodes run a NodeManager too; that is what they are for.
+      2: The primary runs the ResourceManager, not a NodeManager, so no executors start there.
+      3: Studio only sends your code; the cluster runs it.
+    hints: [Executors live in YARN containers. Which machines run a NodeManager?]
+    explanation: Executors need a NodeManager, which runs on core and task nodes. The primary only manages.
+
+  - id: spot-core-two-tier
+    type: two-tier
+    skills: [launch-settings, emr-architecture]
+    difficulty: 2
+    tags: [intuition]
+    lessonRef: { tab: intuition, id: launch-form }
+    prompt: A classmate wants to save money by buying the **core** nodes as [[spot-instance|Spot Instances]] for a long job. Good idea?
+    options:
+      - No, keep core nodes On-Demand; use Spot for task nodes instead
+      - Yes, Spot core nodes are always the cheapest safe choice
+      - Yes, but only if the primary is Spot too
+    answer: 0
+    reasons:
+      - AWS can take Spot machines back, and a core node's disks hold HDFS blocks that would be lost
+      - Spot machines are slower than On-Demand machines of the same type
+      - EMR refuses to launch core nodes as Spot
+    reasonAnswer: 0
+    optionFeedback:
+      1: Spot is cheap but can be taken back; for a core node that can lose data.
+      2: A Spot primary is even riskier; losing it ends the whole cluster.
+    reasonFeedback:
+      1: The same instance type runs at the same speed; only the price and the take-back risk differ.
+      2: The console offers a Spot option for the core group (the lab leaves it unticked); the risk is data loss, not a refusal.
+    hints: [What is stored on a core node that a task node doesn't have?]
+    explanation: Spot fits [[task-node|task nodes]], which store nothing. A reclaimed core node takes [[hdfs]] blocks with it.
+
+  # ================================================================== launch-settings
+  - id: launch-parsons
+    type: order
+    skills: [launch-settings]
+    difficulty: 1
+    tags: [application]
+    lessonRef: { tab: intuition, id: launch-form }
+    prompt: Put the lab's console steps for launching a cluster in order. One line does not belong.
+    items:
+      - Name the cluster and pick an EMR release
+      - Choose the Spark Interactive application bundle
+      - Pick m5.xlarge for the Primary and Core groups
+      - Remove the Task instance group and set Core size to 3
+      - Choose the VPC and a subnet outside us-east-1e
+      - Choose a key pair, then create a service role and an instance profile
+      - Click Create cluster
+    distractors:
+      - Attach the cluster to a Workspace before clicking Create cluster
+    hints: [Software first, then machines, then network, then permissions.]
+    explanation: |
+      The form runs top to bottom: name and release, bundle, instance groups, size, networking, key pair, IAM roles,
+      then Create. A Workspace can only attach to a cluster that is already running.
+
+  - id: subnet-az-mcq
+    type: mcq
+    skills: [launch-settings]
+    difficulty: 2
+    tags: [intuition]
+    lessonRef: { tab: intuition, id: network-keys }
+    prompt: Why does the lab warn you not to pick a subnet in us-east-1e when using m5.xlarge?
+    options:
+      - A subnet lives in one Availability Zone, and m5.xlarge is not offered in that zone
+      - us-east-1e is a different Region with higher prices
+      - Subnets in us-east-1e cannot reach S3
+      - Key pairs do not work in us-east-1e
+    answer: 0
+    optionFeedback:
+      1: us-east-1e is a zone inside the us-east-1 Region, not a separate Region.
+      2: Zones in a Region reach S3 the same way; the issue is which machines the zone offers.
+      3: Key pairs belong to the Region, not to one zone.
+    hints: [A subnet decides the zone; a zone decides which instance types exist.]
+    explanation: Choosing a [[subnet]] fixes the [[availability-zone]], and not every [[instance-type]] is offered in every zone.
+    variants:
+      - prompt: Your cluster fails to start with a message that the requested instance type is not supported in the chosen zone. What is the quickest fix?
+        options: [Pick a subnet in another Availability Zone, Pick another Region's key pair, Remove the instance profile, Add a task group]
+        answer: 0
+        optionFeedback:
+          1: Key pairs have nothing to do with which machines a zone offers.
+          2: The instance profile is about permissions, not capacity.
+          3: Adding machines of the same type doesn't help if the zone has none.
+        explanation: The subnet decides the zone; choose one in a zone that offers the [[instance-type]].
+      - prompt: Under **Create a service role**, the lab ticks every subnet in a second subnet list. What does that list decide?
+        options: [Which network resources the new service role may work with, Which zone the cluster runs in, Which subnets can reach S3, Which subnets the key pair works in]
+        answer: 0
+        optionFeedback:
+          1: The cluster's zone comes from the subnet in the Networking section, chosen earlier.
+          2: Reaching S3 isn't set by this list; it limits what the new role may touch.
+          3: Key pairs belong to the Region and are about logging in, not about subnets.
+        explanation: The console says it asks for "the VPC, subnet, and security groups that the service role can access". The cluster's own [[subnet]] was picked in Networking.
+
+  # ================================================================== iam-roles
+  - id: which-role-mcq
+    type: mcq
+    skills: [iam-roles]
+    difficulty: 2
+    tags: [application]
+    lessonRef: { tab: intuition, id: who-acts }
+    prompt: A Spark job on your cluster stops with `AccessDenied` when reading `s3://<bucket>/data/`. Which role's permissions do you fix?
+    options:
+      - The EC2 instance profile on the cluster's machines
+      - The EMR service role
+      - The cluster's key pair
+      - Your own IAM user's policy
+    answer: 0
+    optionFeedback:
+      1: The service role lets EMR manage machines. It is not the identity Spark uses to read data.
+      2: A key pair only lets you log in to the primary node; it carries no S3 permissions.
+      3: Your user only clicks in the console; the code runs on the nodes with the instance profile.
+    hints: ['Who is actually making the S3 request: you, EMR, or a program on the nodes?']
+    explanation: Spark runs on the nodes, so its requests carry the [[instance-profile]]'s role.
+    variants:
+      - prompt: Creating a cluster fails because EMR may not launch EC2 instances for you. Which role is missing permissions?
+        options: [The EMR service role, The EC2 instance profile, Your own IAM user's policy, The cluster's key pair]
+        answer: 0
+        optionFeedback:
+          1: The instance profile is used by code on machines that already exist.
+          2: Your user asked for the cluster; EMR itself launches the machines, with its own role.
+          3: A key pair is for logging in, not for launching machines.
+        explanation: Launching and managing machines is the [[emr-service-role]]'s job.
+      - prompt: A Spark job reads its input from S3 fine but fails with `AccessDenied` when it writes results to another bucket. What do you change?
+        options: [The instance profile, so it may also write to that bucket, The EMR service role, Your own IAM user's policy, The release label]
+        answer: 0
+        optionFeedback:
+          1: The service role manages machines; Spark's writes use the instance profile.
+          2: You are not the one writing; Spark on the nodes is.
+          3: The software version doesn't decide permissions.
+        explanation: Reads and writes from Spark both carry the [[instance-profile]]'s role; it needs write access to that bucket too.
+
+  - id: role-match
+    type: match
+    skills: [iam-roles]
+    difficulty: 1
+    tags: [term]
+    lessonRef: { tab: intuition, id: who-acts }
+    prompt: Match each identity to who uses it.
+    pairs:
+      - ['EMR service role', 'The EMR service, to launch and watch machines']
+      - ['EC2 instance profile', 'Spark and other code running on the nodes']
+      - ['Studio service role', 'EMR Studio, working for a Workspace']
+      - ['IAM user in the Studio group', 'A person clicking in Studio']
+    hints: [Ask "who is acting?" for each one.]
+    explanation: Each role is taken on by a different actor; permissions belong to whoever acts.
+
+  - id: roles-explain
+    type: explain
+    skills: [iam-roles, trust-policy]
+    difficulty: 2
+    tags: [intuition]
+    lessonRef: { tab: intuition, id: who-acts }
+    prompt: Explain the difference between the EMR service role and the EC2 instance profile, and say which one Spark uses to read S3.
+    model: |
+      The service role is taken on by the EMR service itself: it launches, watches and shuts down the EC2 machines.
+      The instance profile is a role given to every machine in the cluster, so programs running there, such as Spark,
+      use it for their own requests. Reading S3 from Spark therefore needs the instance profile to allow it. Each role's
+      trust policy names who may take it on: EMR for the service role, EC2 for the instance profile.
+    checklist:
+      - The service role is used by the EMR service to manage machines
+      - The instance profile is used by code running on the nodes
+      - Spark reads S3 with the instance profile
+      - Each role trusts a different principal
+    hints: [Who acts in each case?]
+    explanation: Service role = EMR managing EC2; instance profile = code on the nodes. Spark uses the instance profile.
+
+  # ================================================================== policy-eval
+  - id: policy-decision
+    type: mcq
+    skills: [policy-eval]
+    difficulty: 2
+    tags: [math]
+    generator: policyQ
+    lessonRef: { tab: math-code, id: evaluate-policy }
+    prompt: |
+      A student's identity policy:
+
+      ```javascript
+      {=policyJson}
+      ```
+
+      The student requests `{=action}` on `{=resource}`. What happens?
+    options:
+      - Allowed
+      - Denied by an explicit Deny
+      - 'Denied: nothing allows it (implicit deny)'
+    shuffle: false
+    optionFeedback:
+      0: Check every statement. Does an Allow really match the action **and** the resource, and does no Deny match?
+      1: An explicit Deny needs a matching Deny statement. Check its action against the request.
+      2: Check the wildcards. `*` matches any run of letters, and action names ignore case.
+    hints:
+      - For each statement, check the action, then the resource. A statement applies only if both match.
+      - A matching Deny wins. Otherwise a matching Allow wins. Otherwise it is denied by default.
+    explanation: |
+      Statements that apply: {=applied}. **{=decisionText}.** {=reason}
+
+  - id: arn-field
+    type: mcq
+    skills: [policy-eval]
+    difficulty: 1
+    tags: [term]
+    generator: arnQ
+    lessonRef: { tab: math-code, id: read-arn }
+    prompt: 'In `{=arn}`, what is the **{=field}** part?'
+    hints: ['The pattern is `arn:partition:service:region:account-id:resource`.']
+    explanation: 'Split at the colons: the {=field} is `{=value}`. Empty fields here: {=emptyFields}.'
+
+  - id: cross-account-multi
+    type: multi
+    skills: [policy-eval]
+    difficulty: 2
+    tags: [application]
+    lessonRef: { tab: intuition, id: read-a-policy }
+    prompt: |
+      A reviewer in **another AWS account** must read `problem1.ipynb` in your bucket. Which must allow `s3:GetObject`
+      for the request to succeed? Pick all that apply.
+    options:
+      - Your bucket's bucket policy, naming the reviewer
+      - The reviewer's own identity policy in their account
+      - Your cluster's EC2 instance profile
+      - The EMR service role
+    answer: [0, 1]
+    optionFeedback:
+      0: 'Your account must say "this outsider may read": that is the bucket policy''s job.'
+      1: The reviewer's account must also let its user make the request. Cross-account needs both sides.
+      2: The instance profile is for Spark on your nodes, not for an outside person.
+      3: The service role manages EC2 for EMR; it plays no part in someone reading a bucket.
+    hints: [Two accounts are involved. Each must say yes.]
+    explanation: For [[bucket-policy|cross-account access]] the request is allowed only if both accounts' evaluations allow it.
+
+  - id: bucket-policy-fill
+    type: code-fill
+    skills: [policy-eval]
+    difficulty: 2
+    tags: [code]
+    lang: javascript
+    lessonRef: { tab: math-code, id: evaluate-policy }
+    prompt: Complete this bucket policy so the reviewer `arn:aws:iam::444455556666:user/reviewer` can read the notebooks in `demo-notes`.
+    code: |
+      {
+        "Version": "2012-10-17",
+        "Statement": [{
+          "Sid": "ReviewerReadsObjects",
+          "Effect": "__BLANK_1__",
+          "Principal": { "AWS": "arn:aws:iam::__BLANK_2__:user/reviewer" },
+          "Action": ["s3:__BLANK_3__"],
+          "Resource": "arn:aws:s3:::demo-notes/*"
+        }]
+      }
+    blanks:
+      '1': { accept: ['Allow'], hint: 'Allow or Deny?' }
+      '2': { accept: ['444455556666'], hint: The reviewer's 12-digit account id }
+      '3': { accept: ['GetObject', 'Get*', 'GetObject*'], hint: Reading one object }
+    hints: [A bucket policy names a Principal; an identity policy doesn't.]
+    explanation: 'Effect `Allow`, the reviewer''s account in the principal ARN, and `s3:GetObject` on the objects (`/*`).'
+
+  - id: evaluator-fill
+    type: code-fill
+    skills: [policy-eval]
+    difficulty: 2
+    tags: [code]
+    lessonRef: { tab: math-code, id: evaluate-policy }
+    prompt: Complete the decision at the end of the policy evaluator (one account).
+    code: |
+      applied = [s for s in statements if applies(s, request)]
+      if any(s["Effect"] == "__BLANK_1__" for s in applied):
+          return "explicit-deny"
+      if any(s["Effect"] == "Allow" for s in applied):
+          return "__BLANK_2__"
+      return "__BLANK_3__"
+    blanks:
+      '1': { accept: ['Deny'] }
+      '2': { accept: ['allow'] }
+      '3': { accept: ['implicit-deny'] }
+    hints: [Which effect wins over everything? What is the answer when nothing matches?]
+    explanation: A matching Deny wins first; then any matching Allow; otherwise the default [[implicit-deny]].
+
+  # ================================================================== trust-policy
+  - id: trust-fill
+    type: code-fill
+    skills: [trust-policy]
+    difficulty: 1
+    tags: [code]
+    lang: javascript
+    lessonRef: { tab: math-code, id: trust-check }
+    prompt: Complete the Studio service role's trust policy from the lab.
+    code: |
+      {
+        "Effect": "Allow",
+        "Principal": { "Service": "__BLANK_1__" },
+        "Action": "__BLANK_2__",
+        "Condition": {
+          "StringEquals": { "__BLANK_3__": "<account-id>" },
+          "ArnLike": { "aws:SourceArn": "arn:aws:elasticmapreduce:<region>:<account-id>:*" }
+        }
+      }
+    blanks:
+      '1': { accept: ['elasticmapreduce.amazonaws.com'], hint: EMR's service name }
+      '2': { accept: ['sts:AssumeRole'], hint: Taking on a role }
+      '3': { accept: ['aws:SourceAccount'], hint: Whose account the request comes from }
+    hints: [A trust policy says who may take the role on.]
+    explanation: EMR (`elasticmapreduce.amazonaws.com`) may call `sts:AssumeRole`, but only for your account.
+
+  - id: deputy-two-tier
+    type: two-tier
+    skills: [trust-policy]
+    difficulty: 2
+    tags: [intuition]
+    lessonRef: { tab: intuition, id: trust-deputy }
+    prompt: If you delete the `Condition` block from the Studio role's trust policy, what changes?
+    options:
+      - EMR could take on your role while working for a different AWS account
+      - Nothing; the Principal already limits it to your account
+      - Your own IAM user could no longer open Studio
+    answer: 0
+    reasons:
+      - The principal `elasticmapreduce.amazonaws.com` is the service for every customer; only the conditions say whose requests count
+      - Service principals are created separately for each account
+      - Conditions are what grant users access to Studio
+    reasonAnswer: 0
+    optionFeedback:
+      1: The service principal is shared by all AWS customers; it says nothing about which account.
+      2: Opening Studio depends on the user's own policy, not on the role's trust policy.
+    reasonFeedback:
+      1: There is one EMR service principal for everyone, which is exactly why the conditions are needed.
+      2: User access comes from the user or group policy (`CreateStudioPresignedUrl`).
+    hints: [Is `elasticmapreduce.amazonaws.com` yours, or everyone's?]
+    explanation: 'Without `aws:SourceAccount`/`aws:SourceArn` the trusted service could be steered into your role for someone else: a [[confused-deputy]].'
+
+  - id: trust-vs-permissions-multi
+    type: multi
+    skills: [trust-policy, iam-roles]
+    difficulty: 1
+    tags: [term]
+    lessonRef: { tab: intuition, id: trust-deputy }
+    prompt: Which of these belong in a role's **trust** policy rather than its permissions policy? Pick all that apply.
+    options:
+      - '`"Principal": { "Service": "elasticmapreduce.amazonaws.com" }`'
+      - '`"Action": "sts:AssumeRole"`'
+      - '`"Action": ["s3:GetObject"]` on your data bucket'
+      - '`"Action": ["ec2:CreateNetworkInterface"]`'
+    answer: [0, 1]
+    optionFeedback:
+      0: The trust policy names who may take the role on, so it has a Principal.
+      1: Taking on a role is the AssumeRole action; that is all a trust policy allows.
+      2: 'Reading data is what the role may **do**: a permissions policy.'
+      3: Creating network interfaces is something the role does; it goes in the permissions (inline) policy.
+    hints: [Trust = who may become the role. Permissions = what the role may do.]
+    explanation: The [[trust-policy]] holds the Principal and `sts:AssumeRole`; everything the role does goes in its [[permissions-policy]].
+
+  # ================================================================== emr-studio
+  - id: studio-setup-order
+    type: order
+    skills: [emr-studio]
+    difficulty: 1
+    tags: [application]
+    lessonRef: { tab: intuition, id: studio-chain }
+    prompt: Put the lab's EMR Studio set-up in order.
+    items:
+      - Create the Studio service role (trust policy, inline policy, managed policies)
+      - Create an S3 bucket for the Studio
+      - Create the Studio with that role, bucket, VPC and up to 5 subnets
+      - Create the user policy and a user group with the presigned-URL policy
+      - Create an IAM user in that group
+      - Open the Studio access URL as that user and create a Workspace
+      - Attach the running cluster to the Workspace
+    hints: [The Studio needs its role and bucket before it exists; users need the Studio's ARN.]
+    explanation: Role and bucket first (the Studio form asks for them), then the Studio, then users who can open it, then a Workspace.
+
+  - id: studio-apps-multi
+    type: multi
+    skills: [emr-studio]
+    difficulty: 1
+    tags: [intuition]
+    lessonRef: { tab: intuition, id: studio-chain }
+    prompt: Which applications must a cluster run so a Studio Workspace can attach to it and run notebook cells? Pick all that apply.
+    options: [Spark, Livy, Jupyter Enterprise Gateway, AmazonCloudWatchAgent]
+    answer: [0, 1, 2]
+    optionFeedback:
+      0: Spark does the actual work.
+      1: Livy starts Spark sessions on request.
+      2: Jupyter Enterprise Gateway runs the notebook's kernel on the cluster.
+      3: The lab leaves it unticked; it collects metrics and is not needed by Studio.
+    hints: [The Spark Interactive bundle ticks exactly these.]
+    explanation: AWS requires Spark, [[livy]] and [[jupyter-enterprise-gateway]]; the Spark Interactive bundle ticks all three.
+
+  - id: cell-journey-order
+    type: order
+    skills: [emr-studio]
+    difficulty: 2
+    tags: [intuition]
+    lessonRef: { tab: intuition, id: studio-chain }
+    prompt: You press Shift+Enter on `df.count()` in a Workspace. Put the journey of that cell in order.
+    items:
+      - The Workspace sends the cell to the attached cluster
+      - Jupyter Enterprise Gateway hands it to the notebook's kernel
+      - The kernel's Spark session (started through Livy) runs it in the driver
+      - The driver asks YARN for executors and sends them tasks
+      - Executors count their slices; the driver adds the counts
+      - The result comes back to the Workspace under the cell
+    hints: [From the browser to the cluster, then down to the workers, then back.]
+    explanation: Workspace → [[jupyter-enterprise-gateway]] → Spark session via [[livy]] → [[driver]] → [[executor|executors]] → back.
+
+  - id: studio-access-mcq
+    type: mcq
+    skills: [emr-studio, policy-eval]
+    difficulty: 2
+    tags: [math]
+    lessonRef: { tab: math-code, id: studio-access }
+    prompt: The group's inline policy allows `elasticmapreduce:CreateStudioPresignedUrl` on `arn:aws:elasticmapreduce:us-east-1:111122223333:studio/es-EXAMPLESTUDIO1`. A group member tries to open a **different** Studio in the same account. What happens?
+    options:
+      - 'Denied: nothing allows it (implicit deny)'
+      - Allowed, because the action matches
+      - Denied by an explicit Deny
+      - Allowed, because both Studios are in the same account
+    answer: 0
+    optionFeedback:
+      1: The action matches, but the resource ARN names one Studio only.
+      2: No Deny statement exists; the request is refused by default.
+      3: Being in the same account doesn't widen a resource ARN.
+    hints: [A statement applies only if the action AND the resource match.]
+    explanation: The resource ARN names one Studio, so no statement applies and the [[implicit-deny]] stands.
+
+  # ================================================================== yarn-capacity
+  - id: container-numeric
+    type: numeric
+    skills: [yarn-capacity]
+    difficulty: 1
+    tags: [math]
+    generator: capacityQ
+    lessonRef: { tab: math-code, id: executor-sizing }
+    prompt: |
+      Spark asks for executors with `spark.executor.memory = {=execMemGiB}g`. How many MiB does YARN reserve for each
+      executor's container? (1 GiB = 1024 MiB. Answer to one decimal place.)
+    answer: { var: containerMiB, tol: 0.06 }
+    hints:
+      - The container holds the executor memory plus the memory overhead.
+      - 'Overhead = max(384 MiB, 10% of the executor memory).'
+    explanation: |
+      {=execMiB} MiB + overhead $\max(384,\ 0.10 \times {=execMiB}) = {=overheadMiB|1}$ MiB gives {=containerMiB|1} MiB.
+
+  - id: per-node-numeric
+    type: numeric
+    skills: [yarn-capacity]
+    difficulty: 2
+    tags: [math]
+    generator: capacityQ
+    lessonRef: { tab: math-code, id: executor-sizing }
+    prompt: |
+      Worker nodes are `{=instanceType}`: {=vcpu} vCPU, and YARN may hand out {=yarnMiB} MiB on each. Executors use
+      {=execCores} core(s) and {=execMemGiB} GiB of memory. How many executors fit on one worker node?
+    answer: { var: perNode, tol: 0 }
+    hints:
+      - 'Container = memory + max(384 MiB, 10%).'
+      - Count how many containers fit in the YARN memory, and how many executors the vCPUs allow.
+      - Take the smaller of the two.
+    explanation: |
+      Container {=containerMiB|1} MiB → by memory $\lfloor {=yarnMiB} / {=containerMiB|1} \rfloor = {=byMem}$; by vCPU
+      $\lfloor {=vcpu} / {=execCores} \rfloor = {=byCores}$. The smaller is **{=perNode}** ({=limitedBy} runs out first).
+
+  - id: slots-numeric
+    type: numeric
+    skills: [yarn-capacity]
+    difficulty: 2
+    tags: [math]
+    generator: capacityQ
+    lessonRef: { tab: math-code, id: executor-sizing }
+    prompt: |
+      A cluster has 1 primary, {=coreCount} core and {=taskCount} task nodes, all `{=instanceType}`. Each worker fits
+      {=perNode} executors. How many executors can the cluster run at once?
+    answer: { var: slots, tol: 0 }
+    hints:
+      - Which nodes run executors?
+      - Multiply executors per node by the number of those nodes.
+    explanation: 'Only core and task nodes run executors: ${=perNode} \times {=workers} = {=slots}$.'
+
+  - id: capacity-hand
+    type: hand-calc
+    skills: [yarn-capacity]
+    difficulty: 2
+    tags: [math]
+    generator: capacityQ
+    lessonRef: { tab: math-code, id: executor-sizing }
+    prompt: |
+      Size the executors for a cluster of 1 primary, {=coreCount} core and {=taskCount} task `{=instanceType}` nodes
+      ({=vcpu} vCPU and {=yarnMiB} MiB of YARN memory per node). Executors use {=execCores} core(s) and {=execMemGiB} GiB.
+    steps:
+      - prompt: Container size in MiB (one decimal place)
+        answer: { var: containerMiB, tol: 0.06 }
+        hint: 'Memory in MiB + max(384, 10%).'
+      - prompt: Executors per worker node
+        answer: { var: perNode, tol: 0 }
+        hint: The smaller of the memory fit and the vCPU fit.
+      - prompt: Executors on the whole cluster
+        answer: { var: slots, tol: 0 }
+        hint: Workers only.
+    hints:
+      - Work per node first, then multiply by the worker nodes.
+    explanation: |
+      Container {=containerMiB|1} MiB; per node $\min({=byMem}, {=byCores}) = {=perNode}$; cluster
+      ${=perNode} \times {=workers} = {=slots}$.
+
+  - id: capacity-find-error
+    type: find-error
+    skills: [yarn-capacity]
+    difficulty: 3
+    tags: [math]
+    generator: capErrQ
+    lessonRef: { tab: math-code, id: executor-sizing }
+    prompt: |
+      A classmate sized executors of {=execCores} core(s) and {=execMemGiB} GiB for 1 primary + {=coreCount} core
+      m5.xlarge nodes. Click the first wrong step.
+    steps: '@steps'
+    wrong: '@wrong'
+    fix: { var: fix, tol: 0.06 }
+    fixPrompt: What should that step's result be? (For a container, give MiB to one decimal place.)
+    hints:
+      - Check three things - the overhead, which limit to take, and which nodes run executors.
+    explanation: The correct plan gives {=correctSlots} executors on the cluster.
+
+  # ================================================================== emr-cost
+  - id: cost-numeric
+    type: numeric
+    skills: [emr-cost]
+    difficulty: 1
+    tags: [math]
+    generator: costQ
+    lessonRef: { tab: math-code, id: cluster-cost }
+    prompt: |
+      A cluster of 1 primary and {=coreCount} core `{=instanceType}` nodes runs for {=hours} hours. Each node costs
+      \${=ec2Rate} per hour for EC2 plus \${=emrRate} per hour for EMR (example rates). What is the total, in dollars?
+      (Two decimal places.)
+    answer: { var: total, tol: 0.006 }
+    hints:
+      - Add the two rates to get the price per node-hour.
+      - Every node is billed, the primary too.
+    explanation: |
+      ${=nodes} \times {=hours} \times ({=ec2Rate} + {=emrRate}) = {=nodeHours} \times {=perNodeHour|3} = {=total|2}$ dollars.
+
+  - id: cost-hand
+    type: hand-calc
+    skills: [emr-cost]
+    difficulty: 2
+    tags: [math]
+    generator: costQ
+    lessonRef: { tab: math-code, id: cluster-cost }
+    prompt: |
+      Price a run: 1 primary + {=coreCount} core `{=instanceType}` nodes for {=hours} hours, at \${=ec2Rate}/h (EC2)
+      plus \${=emrRate}/h (EMR) per node (example rates).
+    steps:
+      - prompt: Price per node-hour, in dollars (three decimal places)
+        answer: { var: perNodeHour, tol: 0.0006 }
+        hint: EC2 plus EMR.
+      - prompt: Node-hours
+        answer: { var: nodeHours, tol: 0.01 }
+        hint: Count every node.
+      - prompt: Total in dollars (two decimal places)
+        answer: { var: total, tol: 0.006 }
+    hints: [Rate, then node-hours, then multiply.]
+    explanation: '${=perNodeHour|3} \times {=nodeHours} = {=total|2}$ dollars.'
+
+  - id: idle-saving-numeric
+    type: numeric
+    skills: [emr-cost]
+    difficulty: 2
+    tags: [application]
+    generator: costQ
+    lessonRef: { tab: intuition, id: paying }
+    prompt: |
+      A research group's {=nodes}-node `{=instanceType}` cluster (\${=perNodeHour|3} per node-hour, example rate) finishes
+      its work after {=hours} hours. Without auto-termination it would sit idle for {=forgotHours} more hours before
+      someone ends it. With `IdleTimeout={=timeoutSeconds}` it shuts down after {=idleTimeoutMin} idle minutes. How many
+      dollars does auto-termination save? (Two decimal places.)
+    answer: { var: saving, tol: 0.006 }
+    hints:
+      - Both clusters bill for the work. Compare only the idle time.
+      - Auto-termination still bills the idle timeout itself.
+    explanation: |
+      Without auto-termination: \${=withoutAuto|2}. With it (work plus {=idleTimeoutMin} idle minutes): \${=withAuto|2}.
+      Saving: \${=saving|2}, the idle hours you no longer pay for on all {=nodes} nodes.
+
+  - id: billed-minimum-numeric
+    type: numeric
+    skills: [emr-cost]
+    difficulty: 2
+    tags: [math]
+    generator: billedQ
+    lessonRef: { tab: math-code, id: cluster-cost }
+    prompt: |
+      A step fails and you terminate a {=nodes}-node cluster after only {=seconds} seconds. At \${=perNodeHour|3} per
+      node-hour (example rate), how much is billed, in **cents**? (Two decimal places.)
+    answer: { var: totalCents, tol: 0.006 }
+    hints:
+      - EMR bills per second, but with a minimum per instance.
+      - The minimum is one minute.
+    explanation: |
+      Each node is billed {=billedSeconds} s (the one-minute minimum): ${=nodes} \times \frac{60}{3600} \times {=perNodeHour|3} \times 100 = {=totalCents|2}$ cents.
+
+  # ================================================================== cli-steps
+  - id: steps-completed-numeric
+    type: numeric
+    skills: [cli-steps]
+    difficulty: 2
+    tags: [code]
+    generator: stepQ
+    lessonRef: { tab: math-code, id: step-failure }
+    prompt: |
+      You add {=nSteps} steps to a cluster, all with `ActionOnFailure={=actionOnFailure}`. Step {=failAt} fails; every
+      other step would succeed if it ran. How many steps end in the COMPLETED state?
+    answer: { var: completed, tol: 0 }
+    hints:
+      - Steps run one at a time, in order.
+      - Only CONTINUE goes on after a failure.
+    explanation: |
+      The steps before step {=failAt} complete, and step {=failAt} is FAILED. With {=actionOnFailure}, the {=afterFail}
+      later step(s) {=laterFate}. So **{=completed}** complete and {=cancelled} are cancelled; the cluster ends in {=clusterState}.
+
+  - id: create-cluster-fill
+    type: code-fill
+    skills: [cli-steps]
+    difficulty: 2
+    tags: [code]
+    lang: bash
+    lessonRef: { tab: intuition, id: scripted }
+    prompt: Complete the `aws emr create-cluster` command (placeholders in angle brackets).
+    code: |
+      aws emr create-cluster \
+        --name "lab-cluster" \
+        --__BLANK_1__ emr-spark-8.1.0 \
+        --applications Name=Spark Name=Livy Name=JupyterEnterpriseGateway \
+        --instance-groups file://instance-groups.json \
+        --configurations file://emr-config.json \
+        --__BLANK_2__ Path=s3://<bucket>/code/bootstrap.sh \
+        --ec2-attributes KeyName=<key-pair> \
+        --use-default-roles \
+        --auto-termination-policy __BLANK_3__=3600
+    blanks:
+      '1': { accept: ['release-label'], hint: The EMR release }
+      '2': { accept: ['bootstrap-actions'], hint: A script on every node at start-up }
+      '3': { accept: ['IdleTimeout'], hint: Seconds of idleness }
+    hints: [Each console section has a CLI option.]
+    explanation: '`--release-label` picks the release, `--bootstrap-actions` the start-up script, `IdleTimeout` the idle seconds.'
+
+  - id: submit-step-fill
+    type: code-fill
+    skills: [cli-steps]
+    difficulty: 2
+    tags: [code]
+    lang: bash
+    lessonRef: { tab: math-code, id: step-failure }
+    prompt: Complete this step so the driver runs on the primary node and the helper modules in `src.zip` reach every executor.
+    code: |
+      aws emr add-steps --cluster-id <cluster-id> --steps \
+        Type=Spark,Name=job,ActionOnFailure=CONTINUE,Args=[--deploy-mode,__BLANK_1__,__BLANK_2__,s3://<bucket>/code/src.zip,s3://<bucket>/code/src/job.py]
+    blanks:
+      '1': { accept: ['client'], hint: Where spark-submit runs }
+      '2': { accept: ['--py-files'], hint: Ships .py and .zip files }
+    hints: [Client mode keeps the driver where spark-submit runs.]
+    explanation: '`--deploy-mode client` keeps the driver on the primary node; `--py-files` ships `src.zip` to the executors.'
+
+  - id: cli-match
+    type: match
+    skills: [cli-steps]
+    difficulty: 1
+    tags: [term]
+    lessonRef: { tab: intuition, id: scripted }
+    prompt: Match each `create-cluster` option to what it does.
+    pairs:
+      - ['--instance-groups file://groups.json', 'Machine types and counts for Primary and Core']
+      - ['--configurations file://emr-config.json', 'Settings written into Spark''s config files']
+      - ['--bootstrap-actions Path=s3://.../bootstrap.sh', 'A script run on every node before Spark is installed']
+      - ['--use-default-roles', 'The default EMR service role and EC2 instance profile']
+      - ['--log-uri s3://<bucket>/logs/', 'Where step and node logs are copied']
+    hints: [Each option mirrors one section of the console form.]
+    explanation: The options mirror the console sections; the JSON files hold what the form's fields would.
+
+  - id: deploy-mode-mcq
+    type: mcq
+    skills: [cli-steps]
+    difficulty: 1
+    tags: [code]
+    lessonRef: { tab: math-code, id: step-failure }
+    prompt: An EMR step runs `spark-submit --deploy-mode client job.py`. Where does the Spark driver run?
+    options:
+      - On the primary node, where spark-submit runs
+      - In a YARN container on a core or task node
+      - In your browser
+      - In EMR Studio
+    answer: 0
+    optionFeedback:
+      1: That is cluster mode.
+      2: Your browser only submitted the step.
+      3: Studio is not involved in a step.
+    hints: ['"Client" means: wherever the submitting program runs.']
+    explanation: In client [[deploy-mode]] the [[driver]] runs inside spark-submit, which an EMR step runs on the primary node.
+    variants:
+      - prompt: AWS recommends cluster deploy mode for notebook sessions. Why?
+        options: [It moves the driver off the primary node, easing its memory pressure, It makes executors faster, It removes the memory overhead, It lets Studio skip Livy]
+        answer: 0
+        optionFeedback:
+          1: Executors run the same either way.
+          2: Overhead applies to every executor container in both modes.
+          3: Studio still needs Livy and Jupyter Enterprise Gateway.
+        explanation: In cluster mode the [[driver]] runs in a YARN container on a worker, not on the busy [[primary-node]].
+      - prompt: The final project uses client mode for its steps. What does that buy?
+        options: [The script's printed output lands in the step's stdout log, The cluster needs no core nodes, The step can't fail, The step needs no S3 access]
+        answer: 0
+        optionFeedback:
+          1: Executors still need workers.
+          2: Steps can fail in any mode.
+          3: The script still reads S3 through the instance profile.
+        explanation: With the driver inside spark-submit on the primary, its prints go to the step's log.
+
+  - id: lifecycle-order
+    type: order
+    skills: [cli-steps]
+    difficulty: 2
+    tags: [intuition]
+    lessonRef: { tab: intuition, id: scripted }
+    prompt: Put a cluster's life in order, from `create-cluster` to the end of its work.
+    items:
+      - 'STARTING: EMR launches the EC2 machines'
+      - 'BOOTSTRAPPING: bootstrap actions run on every node'
+      - EMR installs Spark, Hadoop and the other applications
+      - 'RUNNING: steps run one at a time'
+      - 'WAITING: no steps left; the cluster idles (and bills)'
+      - 'TERMINATING, then TERMINATED: you or auto-termination ends it'
+    hints: [Bootstrap actions run before the applications are installed.]
+    explanation: Machines, then [[bootstrap-action|bootstrap actions]], then applications, then steps, then waiting until ended.
+
+  # ================================================================== level-3 case
+  - id: plan-lab-case
+    type: case
+    skills: [yarn-capacity, emr-cost, iam-roles]
+    difficulty: 3
+    tags: [application]
+    generator: caseQ
+    lessonRef: { tab: application, id: lab-cluster }
+    prompt: |
+      **Plan a lab cluster.** A study group launches 1 primary + {=coreCount} core + {=taskCount} task `{=instanceType}`
+      nodes ({=vcpu} vCPU, {=yarnMiB} MiB of YARN memory each) for {=hours} hours, at \${=perNodeHour|3} per node-hour
+      (EC2 + EMR, example rate). Executors use {=execCores} core(s) and {=execMemGiB} GiB.
+    parts:
+      - type: numeric
+        prompt: How many executors can the cluster run at once?
+        answer: { var: slots, tol: 0 }
+        misconceptions:
+          - { var: wrongWithPrimary, feedback: 'The primary node runs no executors.' }
+        explanation: 'Per node $\min({=byMem}, {=byCores}) = {=perNode}$; times {=workers} workers = {=slots}.'
+      - type: numeric
+        prompt: What does the run cost, in dollars? (Two decimal places.)
+        answer: { var: total, tol: 0.006 }
+        misconceptions:
+          - { var: wrongNoPrimary, feedback: 'The primary node is billed too.' }
+        explanation: '${=nodes} \times {=hours} \times {=perNodeHour|3} = {=total|2}$ dollars.'
+      - type: mcq
+        prompt: The first job fails with `AccessDenied` reading the group's bucket. What do you change?
+        options:
+          - The EC2 instance profile's S3 permissions
+          - The EMR service role
+          - The cluster's key pair
+          - The number of task nodes
+        answer: 0
+        optionFeedback:
+          1: The service role manages machines; Spark reads S3 with the instance profile.
+          2: Key pairs are for SSH, not S3.
+          3: More machines don't fix a permission.
+        explanation: Spark on the nodes uses the [[instance-profile]].
+    hints: [Executors per node first; only workers count; every node is billed.]
+    explanation: '{=slots} executors; {=total|2} dollars; fix the instance profile.'
+
+  # ================================================================== mock exam (exam.yaml); every item draws examData first
+  - id: exam-daemons
+    type: match
+    skills: [emr-architecture]
+    difficulty: 2
+    tags: [application]
+    generator: examQ
+    lessonRef: { tab: intuition, id: emr-big-picture }
+    prompt: |
+      The team's cluster has 1 primary, {=coreCount} core and {=taskCount} task `{=instanceType}` nodes. Match each
+      program to the node type it runs on.
+    pairs:
+      - ['YARN ResourceManager', 'Primary node']
+      - ['HDFS NameNode', 'Primary node']
+      - ['YARN NodeManager next to an HDFS DataNode', 'Core node']
+      - ['YARN NodeManager with no DataNode', 'Task node']
+    hints: [The managers live on one machine; only one kind of worker stores HDFS blocks.]
+    explanation: |
+      The [[primary-node]] runs the managers (ResourceManager, NameNode). [[core-node|Core nodes]] work and store HDFS
+      blocks; [[task-node|task nodes]] only work.
+
+  - id: exam-capacity
+    type: case
+    skills: [yarn-capacity, emr-architecture]
+    difficulty: 3
+    tags: [application]
+    generator: examQ
+    lessonRef: { tab: math-code, id: executor-sizing }
+    prompt: |
+      **The nightly job's executors.** The cluster: 1 primary, {=coreCount} core and {=taskCount} task `{=instanceType}`
+      nodes. Each worker has {=vcpu} vCPU, and YARN may hand out {=yarnMiB} MiB on it. The job asks for executors of
+      **{=execCores} core(s) and {=execMemGiB} GiB**. Overhead is max(384 MiB, 10% of the executor memory); 1 GiB = 1024 MiB.
+    parts:
+      - type: numeric
+        prompt: How many MiB does YARN reserve for one executor's container? (One decimal place.)
+        answer: { var: containerMiB, tol: 0.06 }
+        misconceptions:
+          - { var: wrongNoOverheadContainer, feedback: 'Add the overhead: memory + max(384, 10%).' }
+        explanation: '{=execMiB} + {=overheadMiB|1} = {=containerMiB|1} MiB.'
+      - type: numeric
+        prompt: How many executors fit on one worker node?
+        answer: { var: perNode, tol: 0 }
+        misconceptions:
+          - { var: wrongLarger, feedback: 'Take the smaller of the memory fit and the vCPU fit.' }
+        explanation: 'By memory $\lfloor {=yarnMiB} / {=containerMiB|1} \rfloor = {=byMem}$, by vCPU $\lfloor {=vcpu} / {=execCores} \rfloor = {=byCores}$: {=perNode}.'
+      - type: numeric
+        prompt: How many executors can the whole cluster run at once?
+        answer: { var: slots, tol: 0 }
+        misconceptions:
+          - { var: wrongWithPrimary, feedback: 'The primary node runs no executors.' }
+        explanation: '${=perNode} \times {=workers}$ core and task nodes $= {=slots}$.'
+    hints: ['Per node first: container, then the two fits, then the smaller.', 'Only core and task nodes run executors.']
+    explanation: 'Container {=containerMiB|1} MiB; {=perNode} per node ({=limitedBy} runs out first); {=slots} on the cluster.'
+
+  - id: exam-cost
+    type: case
+    skills: [emr-cost]
+    difficulty: 3
+    tags: [application]
+    generator: examQ
+    lessonRef: { tab: math-code, id: cluster-cost }
+    prompt: |
+      **The bill.** The cluster has {=nodes} `{=instanceType}` nodes (1 primary, {=coreCount} core, {=taskCount} task),
+      at \${=ec2Rate} per node-hour for EC2 plus \${=emrRate} for EMR (example rates). The nightly run takes {=hours}
+      hours.
+    parts:
+      - type: numeric
+        prompt: Price of one node for one hour, in dollars (three decimal places)?
+        answer: { var: perNodeHour, tol: 0.0006 }
+        explanation: '{=ec2Rate} + {=emrRate} = {=perNodeHour|3}.'
+      - type: numeric
+        prompt: What does one nightly run cost, in dollars? (Two decimal places.)
+        answer: { var: total, tol: 0.006 }
+        misconceptions:
+          - { var: wrongNoEmr, feedback: 'You priced EC2 only. Add the EMR fee.' }
+          - { var: wrongNoPrimaryCost, feedback: 'The primary node is billed too.' }
+        explanation: '${=nodes} \times {=hours} \times {=perNodeHour|3} = {=total|2}$ dollars.'
+      - type: numeric
+        prompt: |
+          One night nobody ends the cluster, and it sits idle {=forgotHours} hours after the run. How many dollars would
+          an idle timeout of {=idleTimeoutMin} minutes (`IdleTimeout={=timeoutSeconds}`) have saved? (Two decimal places.)
+        answer: { var: saving, tol: 0.006 }
+        misconceptions:
+          - { var: wrongSavingNoTimeout, feedback: 'The cluster still bills during the idle timeout itself.' }
+          - { var: wrongSavingOneNode, feedback: 'Every node stops when the cluster ends; multiply by all of them.' }
+        explanation: 'Forgotten: {=withoutAuto|2}; with the timeout: {=withAuto|2}; saved {=saving|2} dollars.'
+    hints: ['Every node is billed, busy or idle.', 'The timeout itself is billed idle time.']
+    explanation: 'Run: {=total|2} dollars. The idle timeout saves {=saving|2} dollars on a forgotten night.'
+
+  - id: exam-share
+    type: case
+    skills: [policy-eval]
+    difficulty: 3
+    tags: [application]
+    generator: examQ
+    lessonRef: { tab: math-code, id: evaluate-policy }
+    prompt: |
+      **Sharing the results.** The bucket `{=bucket}` is in the team's account 111122223333. The IAM user
+      `{=partnerArn}` in partner account 444455556666 tries four requests: download `results/part-00000.csv`, list
+      the bucket, upload `results/notes.txt`, and delete `results/part-00000.csv`.
+
+      The partner's own identity policy:
+
+      ```javascript
+      {=identityJson}
+      ```
+
+      The bucket policy on `{=bucket}`:
+
+      ```javascript
+      {=bucketJson}
+      ```
+    parts:
+      - type: numeric
+        prompt: How many of the four requests are allowed?
+        answer: { var: nAllowed, tol: 0 }
+        explanation: 'Allowed: {=allowedList}.'
+      - type: two-tier
+        prompt: 'The partner tries to {=tgtText}. What happens?'
+        options: ['Allowed', 'Denied by an explicit Deny', 'Denied: not allowed (implicit deny)']
+        answer: '@tgtDecIdx'
+        reasons:
+          - A Deny statement matches it
+          - Both the partner's own policy and the bucket policy allow it
+          - Only one of the two sides allows it
+          - Neither side allows it
+        reasonAnswer: '@tgtReasonIdx'
+        reasonFeedback:
+          0: A Deny counts only if its action and resource match this exact request. Check its Action list again.
+          1: Check each side on its own for this action and this resource; an Allow must match both.
+          2: Recheck which side allows it. Cross-account needs an Allow on both sides, and a matching Deny beats both.
+          3: Look again at both Action lists; a wildcard such as `s3:*Object` or `s3:Get*` may cover this request.
+        shuffle: false
+        explanation: '**{=tgtDecText}.** {=tgtReason}'
+    hints:
+      - Cross-account needs an Allow on **both** sides, and any matching Deny wins.
+      - '`s3:ListBucket` acts on the bucket ARN; the others act on an object ARN (`bucket/key`).'
+    explanation: 'Allowed requests: {=allowedList}.'
+
+  - id: exam-share-pick
+    type: mcq
+    skills: [policy-eval]
+    difficulty: 3
+    tags: [application]
+    generator: examPolicyPickQ
+    lessonRef: { tab: math-code, id: evaluate-policy }
+    prompt: |
+      Same share as before: bucket `{=bucket}` in account 111122223333, user `{=partner}` in account 444455556666.
+
+      Partner's identity policy:
+
+      ```javascript
+      {=identityJson}
+      ```
+
+      Bucket policy:
+
+      ```javascript
+      {=bucketJson}
+      ```
+
+      Exactly one of the partner's four requests is {=askWord}. Which one?
+    shuffle: false
+    hints: ['Check each request against both policies; a Deny anywhere wins.']
+    explanation: 'It is: {=answerText}, {=oddOne}. {=why}'
+
+  - id: exam-role
+    type: mcq
+    skills: [iam-roles]
+    difficulty: 2
+    tags: [application]
+    generator: examRoleQ
+    lessonRef: { tab: intuition, id: who-acts }
+    prompt: '{=scene}. Whose permissions does AWS check for this request?'
+    options:
+      - Your IAM user's policy
+      - The EMR service role
+      - The EC2 instance profile
+      - The Studio service role
+    shuffle: false
+    optionFeedback:
+      0: A user's policy covers what a person does in the console or in Studio.
+      1: The EMR service role is what EMR itself uses to manage the cluster's machines.
+      2: The instance profile is what programs running on the nodes, such as Spark, use.
+      3: The Studio service role is what EMR Studio uses when it works for a Workspace.
+    hints: ['Ask who is actually making the request: a person, EMR, Spark on a node, or Studio.']
+    explanation: 'It is {=roleName}: identify who acts, then the identity that actor uses.'
+
+  - id: exam-trust
+    type: case
+    skills: [trust-policy, iam-roles]
+    difficulty: 3
+    tags: [application]
+    generator: examQ
+    lessonRef: { tab: math-code, id: trust-check }
+    prompt: |
+      **The Studio role.** Its trust policy (example ids):
+
+      ```javascript
+      { "Effect": "Allow",
+        "Principal": { "Service": "elasticmapreduce.amazonaws.com" },
+        "Action": "sts:AssumeRole",
+        "Condition": {
+          "StringEquals": { "aws:SourceAccount": "111122223333" },
+          "ArnLike": { "aws:SourceArn": "arn:aws:elasticmapreduce:us-east-1:111122223333:*" } } }
+      ```
+
+      The service `{=trustService}` asks to take on this role while working for account **{=trustAccount}**.
+    parts:
+      - type: two-tier
+        prompt: What does AWS answer?
+        options: ['Allowed', 'Denied (implicit deny)']
+        answer: '@trustIdx'
+        reasons:
+          - The principal is the EMR service and both conditions name this account
+          - The conditions name a different account than the one the request serves
+          - The caller is not the EMR service principal
+        reasonAnswer: '@trustReasonIdx'
+        reasonFeedback:
+          0: Check each condition against the account this request serves, and the caller against the Principal.
+          1: Compare the account in the request with the one in `aws:SourceAccount`.
+          2: Compare the calling service with the Principal, `elasticmapreduce.amazonaws.com`.
+        shuffle: false
+        explanation: '**{=trustText}.**'
+      - type: mcq
+        prompt: The team wants this role to read one more S3 bucket. Which policy do they change?
+        options: [The role's permissions policy, The role's trust policy, The EC2 key pair, The cluster's release label]
+        answer: 0
+        optionFeedback:
+          1: The trust policy only says who may take the role on.
+          2: A key pair is for logging in, not for permissions.
+          3: The release picks software versions, not permissions.
+        explanation: What a role may **do** lives in its [[permissions-policy]].
+    hints: ['Every part of the statement must match: principal, action, and each condition.']
+    explanation: 'Trust policy: who may become the role. Permissions policy: what it may do.'
+
+  - id: exam-identify
+    type: code-fill
+    skills: [trust-policy, emr-architecture, emr-studio, cli-steps]
+    difficulty: 2
+    tags: [term]
+    generator: examQ
+    lang: text
+    lessonRef: { tab: intuition, id: studio-chain }
+    prompt: Identification. Type the term for each description.
+    code: |
+      1. The policy on a role that names who may take the role on: __BLANK_1__
+      2. The node type that runs executors but stores no HDFS blocks: __BLANK_2__
+      3. The deploy mode that runs the Spark driver on the primary node for an EMR step: __BLANK_3__
+      4. With Spark and Livy, the server a cluster needs before a Studio Workspace can attach: __BLANK_4__
+    blanks:
+      '1': { accept: ['trust policy', 'role trust policy'], hint: 't…' }
+      '2': { accept: ['task node', 'task nodes', 'task'], hint: 't…' }
+      '3': { accept: ['client', 'client mode'], hint: 'c…' }
+      '4': { accept: ['Jupyter Enterprise Gateway', 'JupyterEnterpriseGateway', 'JEG'], hint: 'J…' }
+    hints: ['Each answer is a term from the lessons.']
+    explanation: 'Trust policy · task node · client mode · Jupyter Enterprise Gateway.'
+
+  - id: exam-steps
+    type: case
+    skills: [cli-steps]
+    difficulty: 3
+    tags: [application]
+    generator: examQ
+    lessonRef: { tab: math-code, id: step-failure }
+    prompt: |
+      **The nightly steps.** The job is submitted as {=nSteps} EMR steps, all with
+      `ActionOnFailure={=actionOnFailure}`. Step {=failAt} fails; every other step would succeed if it ran.
+    parts:
+      - type: numeric
+        prompt: How many steps end COMPLETED?
+        answer: { var: completed, tol: 0 }
+        misconceptions:
+          - { var: wrongCountFailed, feedback: 'A FAILED step is not COMPLETED.' }
+          - { var: wrongAllAfter, feedback: 'Only CONTINUE runs the steps after a failure.' }
+        explanation: '{=completed} complete.'
+      - type: numeric
+        prompt: How many steps end CANCELLED?
+        answer: { var: cancelled, tol: 0 }
+        explanation: '{=cancelled} cancelled.'
+      - type: two-tier
+        prompt: In which state does the cluster end?
+        options: ['WAITING (still running and billing)', 'TERMINATED_WITH_ERRORS']
+        answer: '@clusterIdx'
+        reasons:
+          - Only TERMINATE_CLUSTER shuts the cluster down after a failed step
+          - Every failed step shuts the cluster down
+          - CONTINUE shuts the cluster down once the last step ends
+        reasonAnswer: 0
+        reasonFeedback:
+          1: CONTINUE and CANCEL_AND_WAIT keep the cluster.
+          2: CONTINUE just runs the next step; the cluster then waits.
+        shuffle: false
+        explanation: 'The cluster ends in {=clusterState}.'
+    hints: ['Steps run in order; ActionOnFailure decides what happens to the later ones.']
+    explanation: '{=completed} completed, {=cancelled} cancelled, cluster {=clusterState}.'

@@ -1,0 +1,235 @@
+intro: |
+  Course work on EMR asks you to launch a cluster of a given shape, run Spark on it from a notebook, and share your
+  notebook from an S3 bucket with a reviewer in another AWS account. Each part touches a different piece: the launch
+  form, the network, the roles, a bucket policy, and the bill. This case walks one study group through all of them.
+case:
+  id: lab-cluster
+  title: A study group's EMR afternoon
+  story: |
+    Three classmates must run a Spark notebook on a cluster with **at least one primary and three core nodes**, keep
+    the notebook in their own S3 bucket, and let a reviewer, an IAM user in **another account**, read it. They use the
+    lab's settings: m5.xlarge everywhere, the Spark Interactive bundle, and example rates of \$0.192 (EC2) plus
+    \$0.048 (EMR) per node-hour. Ids below are examples or placeholders.
+  data: [iampolicies]
+  derive:
+    - { fn: capacity, in: { instanceType: m5.xlarge, coreCount: 3, taskCount: 0, execCores: 2, execMemGiB: 3 }, out: plan }
+    - { fn: checkRequest, in: { policies: '@iampolicies.shareBoth', action: 's3:GetObject', resource: 'arn:aws:s3:::demo-notes/problem1.ipynb', userArn: 'arn:aws:iam::444455556666:user/reviewer', principalAccount: '444455556666', resourceAccount: '111122223333' }, out: shareOk }
+    - { fn: idleSaving, in: { instanceType: m5.xlarge, nodes: 4, workHours: 3, idleTimeoutMin: 60, forgotHours: 15 }, out: forgot }
+  cells:
+    - id: shape
+      title: The shape of the cluster
+      say: |
+        The task says "at least one primary and at least three core nodes". In the Cluster configuration section the
+        group sees three instance groups: Primary, Core and Task. They must decide what to keep and how big to make it.
+      decision:
+        prompt: Which configuration meets the task with the fewest machines?
+        type: mcq
+        options:
+          - 'Primary 1, Core size 3, Task group removed'
+          - 'Primary 1, Core size 2, Task size 1'
+          - 'Primary with high availability (3), Core size 1'
+          - 'Core size 4, no primary group'
+        answer: 0
+        optionFeedback:
+          '1': A task node is not a core node; the task asks for three core nodes.
+          '2': High availability gives three primaries, but the task needs three **core** nodes.
+          '3': Every cluster has a primary node; the form doesn't let you drop it.
+        model: |
+          One primary plus a core group of 3: four m5.xlarge machines. Task nodes don't count as core nodes, and the
+          primary group is always there.
+    - id: zone
+      title: The launch fails
+      say: |
+        Their first attempt stops at once. The console shows (illustration): *"The requested instance type m5.xlarge is
+        not supported in the requested Availability Zone."* They had picked a single subnet that happens to sit in
+        us-east-1e.
+      decision:
+        prompt: What do they change?
+        type: mcq
+        options:
+          - Choose a subnet in another Availability Zone
+          - Choose another key pair
+          - Create a new instance profile
+          - Switch to the Custom application bundle
+        answer: 0
+        optionFeedback:
+          '1': Key pairs are about logging in, not about which machines a zone offers.
+          '2': Roles are about permissions; the error is about capacity in a zone.
+          '3': Applications don't change which machines a zone offers.
+        model: A subnet fixes the Availability Zone, and us-east-1e doesn't offer m5.xlarge. Pick a subnet in another zone.
+    - id: executors
+      title: Sizing the executors
+      say: |
+        The notebook's session asks for executors of **2 cores and 3 GiB**. Each m5.xlarge worker has 4 vCPUs, and YARN
+        may hand out 12288 MiB on it. Overhead is max(384 MiB, 10%).
+      stage:
+        - id: planned
+          widget: Readout
+          hidden: true
+          props:
+            items:
+              - { label: Container (MiB), value: '@plan.containerMiB', format: 1 }
+              - { label: Executors per node, value: '@plan.perNode' }
+              - { label: Executors on the cluster, value: '@plan.slots', tone: good }
+      decision:
+        prompt: How many such executors can the cluster run at once?
+        type: mcq
+        options: ['6', '9', '8', '2']
+        answer: 0
+        optionFeedback:
+          '1': '9 counts memory only (3 per node). The vCPUs allow only 4 / 2 = 2 per node.'
+          '2': '8 counts the primary node as a worker. It runs no executors.'
+          '3': '2 is one node. Multiply by the three core nodes.'
+        model: |
+          Container 3072 + 384 = 3456 MiB → 3 fit by memory, but 4 vCPU / 2 cores = 2 by vCPU. Two per node on three
+          core nodes: 6 executors.
+    - id: access
+      title: AccessDenied
+      say: |
+        The first cell reads a course dataset from `s3://<bucket>/data/` and stops with `AccessDenied`. Someone had made
+        the cluster with an instance profile limited to "specific S3 buckets", and this bucket isn't on the list.
+      decision:
+        prompt: What do they fix?
+        type: mcq
+        options:
+          - Give the EC2 instance profile read access to that bucket
+          - Give the EMR service role read access to that bucket
+          - Give their own IAM users read access to that bucket
+          - Attach a new key pair
+        answer: 0
+        optionFeedback:
+          '1': The service role is EMR managing machines; Spark's requests don't use it.
+          '2': Their users only click; Spark on the nodes makes the request.
+          '3': Key pairs carry no permissions.
+        model: Spark runs on the nodes, so it reads S3 with the instance profile's role. That role needs the bucket.
+    - id: share
+      title: Sharing the notebook with a reviewer
+      say: |
+        The notebook now lives in their bucket `demo-notes` (account 111122223333). The reviewer is the IAM user
+        `arn:aws:iam::444455556666:user/reviewer` in another account, whose own policy already allows reading S3.
+      stage:
+        - id: shared
+          widget: Readout
+          hidden: true
+          props:
+            items:
+              - { label: 'Reviewer reads problem1.ipynb', value: '{=shareOk.decisionText}', tone: good }
+              - { label: Why, value: '{=shareOk.reason}' }
+      decision:
+        prompt: What do they add so the reviewer can read the notebook?
+        type: mcq
+        options:
+          - 'A bucket policy on `demo-notes` allowing that user `s3:GetObject` (and `s3:ListBucket` on the bucket)'
+          - Add the reviewer to their Studio user group
+          - Let the instance profile read on the reviewer's behalf
+          - Attach `AmazonS3FullAccess` to their own users
+        answer: 0
+        optionFeedback:
+          '1': A group can only hold users of its own account; the reviewer lives in another account.
+          '2': The instance profile is the cluster's identity; the reviewer doesn't use it.
+          '3': That widens their own access, not the reviewer's.
+        model: |
+          Cross-account access needs two yeses: the reviewer's own policy (already there) and a resource policy on the
+          bucket naming the reviewer. A bucket policy with the reviewer's ARN as Principal gives the second.
+    - id: forgot
+      title: The morning after
+      say: |
+        They finish after 3 hours and close their laptops. Nobody terminates the 4-node cluster, and no idle timeout was
+        set. Someone notices 15 hours later.
+      stage:
+        - id: bill
+          widget: Readout
+          hidden: true
+          props:
+            items:
+              - { label: 'Whole run, 3 h work + 15 h forgotten (USD)', value: '{=forgot.withoutAuto|2}' }
+              - { label: 'Whole run with a 60-minute idle timeout (USD)', value: '{=forgot.withAuto|2}' }
+      decision:
+        prompt: How much did the 15 forgotten hours cost, in dollars (example rates)?
+        type: mcq
+        options: ['14.40', '3.60', '11.52', '17.28']
+        answer: 0
+        optionFeedback:
+          '1': '3.60 is one node. All four nodes kept running.'
+          '2': '11.52 leaves out the EMR fee: $4 \times 15 \times 0.192$.'
+          '3': '17.28 includes the 3 working hours they meant to pay for.'
+        model: '$4 \times 15 \times (0.192 + 0.048) = 14.40$ dollars of idle time. An idle timeout of one hour would have cost 0.96 of it.'
+    - id: summary
+      title: Proving the set-up
+      say: |
+        Before they terminate, the task asks for a screenshot of the cluster's **Summary** tab. It shows the cluster's
+        status and its capacity (the instance groups and their counts).
+      decision:
+        prompt: What should the Summary tab show for the screenshot to prove the set-up?
+        type: open
+        model: |
+          A status that shows the cluster is up (Waiting or Running, not Terminated) and capacity with 1 primary and 3
+          core m5.xlarge instances. Take it before terminating, then terminate, after saving the notebook to S3.
+atScale:
+  title: The same afternoon as a script
+  body: |
+    Everything above can be scripted with the [[aws-cli]], as the final project does. The commands mirror the console:
+    `create-cluster` takes the instance groups, configurations, bootstrap action, key pair, roles and idle timeout;
+    `s3 cp` uploads code; `add-steps` runs a script with `spark-submit`; `put-bucket-policy` shares the bucket. The
+    steps run on the same nodes and use the same instance profile. **These commands were not run for this lesson**;
+    angle-bracket values are placeholders you replace with your own.
+  code:
+    - lang: bash
+      title: Launch, upload, run, share (placeholders)
+      source: |
+        aws emr create-cluster --name "<cluster-name>" --release-label <emr-release> \
+          --applications Name=Spark Name=Livy Name=JupyterEnterpriseGateway \
+          --instance-groups file://instance-groups.json \
+          --configurations file://emr-config.json \
+          --bootstrap-actions Path=s3://<bucket>/code/bootstrap.sh \
+          --ec2-attributes KeyName=<key-pair> --use-default-roles \
+          --log-uri s3://<bucket>/logs/ --auto-termination-policy IdleTimeout=3600
+
+        aws s3 cp job.py s3://<bucket>/code/src/job.py
+
+        aws emr add-steps --cluster-id <cluster-id> --steps \
+          Type=Spark,Name=job,ActionOnFailure=CONTINUE,Args=[--deploy-mode,client,s3://<bucket>/code/src/job.py]
+
+        aws s3api put-bucket-policy --bucket <bucket> --policy file://share.json
+    - lang: javascript
+      title: share.json, the bucket policy (example ids)
+      source: |
+        { "Version": "2012-10-17",
+          "Statement": [
+            { "Sid": "ReviewerReadsObjects", "Effect": "Allow",
+              "Principal": { "AWS": "arn:aws:iam::444455556666:user/reviewer" },
+              "Action": ["s3:GetObject"], "Resource": "arn:aws:s3:::<bucket>/*" },
+            { "Sid": "ReviewerListsBucket", "Effect": "Allow",
+              "Principal": { "AWS": "arn:aws:iam::444455556666:user/reviewer" },
+              "Action": ["s3:ListBucket"], "Resource": "arn:aws:s3:::<bucket>" } ] }
+    - lang: bash
+      title: bootstrap.sh, run on every node before Spark is installed (the project's pattern)
+      source: |
+        #!/bin/bash
+        set -euo pipefail
+        sudo python3 -m pip install --quiet <package>==<version> pyarrow pandas
+tradeoffs:
+  title: Choices you make on EMR
+  columns: [Choice, Option A, Option B]
+  rows:
+    - ['How you launch', 'Console: guided, one click per setting, easy to forget a setting next time', 'CLI or script: repeatable and reviewable, but you must know every option']
+    - ['How you pay for workers', 'On-Demand: never taken back, full price', 'Spot: deep discount, can be taken back; fine for task nodes, risky for core nodes']
+    - ['Where the driver runs', 'Client mode: on the primary, prints land in the step log', 'Cluster mode: in a container on a worker, eases the primary (recommended for notebooks)']
+    - ['Where results live', 'HDFS: fast, but deleted when the cluster ends', 'S3: survives the cluster, can be shared with a bucket policy']
+    - ['Ending a session', 'Terminate by hand: no idle cost, but easy to forget', 'Idle timeout: a safety net that still bills the timeout']
+connections:
+  - module: spark-df-basics
+    note: The [[driver]] and [[executor|executors]] from that module are the ones YARN places on core and task nodes here.
+  - module: spark-sql-udf
+    note: Python code you ship with `--py-files` or install with a bootstrap action is what UDFs on the executors can import.
+explainBack:
+  prompt: |
+    Explain to a classmate what happens, and whose permissions are checked, from pressing Create cluster to a reviewer in
+    another account opening your notebook.
+  rubric:
+    - The EMR service role lets EMR launch the EC2 machines in a subnet whose zone offers the instance type
+    - The primary manages (YARN, HDFS index); core nodes run executors and store HDFS; task nodes only compute
+    - Spark on the nodes reads and writes S3 with the EC2 instance profile
+    - A Studio user opens Studio through a presigned URL allowed by their group's policy, and the Workspace attaches to a cluster with Spark, Livy and Jupyter Enterprise Gateway
+    - The reviewer needs both a bucket policy naming them and their own account's permission
+    - Every node bills per second until the cluster is terminated

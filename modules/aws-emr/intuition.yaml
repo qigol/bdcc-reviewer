@@ -1,0 +1,953 @@
+scenes:
+  # ================================================================== 1. the big picture
+  - id: emr-big-picture
+    title: A cluster you rent for the afternoon
+    goal: When you rent a ready-made Spark setup from AWS, which machine does which job?
+    skills: [emr-architecture]
+    stage:
+      - id: nodes
+        widget: Tree
+        props:
+          collapsed: true
+          root:
+            id: cluster
+            label: '**Your cluster**: 1 primary + 3 core'
+            children:
+              - id: primary
+                label: '**Primary node** (m5.xlarge)'
+                note: 'YARN ResourceManager · HDFS NameNode · notebook servers'
+              - id: cores
+                label: '**Core nodes** ×3 (m5.xlarge)'
+                note: 'YARN NodeManager + HDFS DataNode on each'
+                children:
+                  - { id: core1, label: 'Core 1: executors + file blocks' }
+                  - { id: core2, label: 'Core 2: executors + file blocks' }
+                  - { id: core3, label: 'Core 3: executors + file blocks' }
+              - id: tasks
+                label: 'Task group (optional; the lab removes it)'
+                children:
+                  - { id: task1, label: '**Task node**: NodeManager only, no DataNode', note: 'executors, but no file blocks' }
+      - id: jobs
+        widget: DropBins
+        region: bottom
+        hidden: true
+        props:
+          chips:
+            - { id: rm, label: 'Hands out memory and CPU to programs (ResourceManager)' }
+            - { id: nn, label: 'Keeps the index of the cluster''s files (NameNode)' }
+            - { id: both, label: 'Runs executors **and** stores file blocks' }
+            - { id: computeonly, label: 'Runs executors but stores no file blocks' }
+            - { id: noexec, label: 'Runs no executors at all' }
+          bins:
+            - { id: primary, label: Primary node }
+            - { id: core, label: Core node }
+            - { id: task, label: Task node }
+          solution: { rm: primary, nn: primary, both: core, computeonly: task, noexec: primary }
+    beats:
+      - say: |
+          Spark needs several computers working together. Setting them up by hand takes days. **Amazon EMR** does it
+          in minutes: it rents you **EC2 instances**, virtual computers billed by the second, and installs Spark on them.
+        define: [amazon-emr, ec2-instance]
+      - say: |
+          EMR joins the machines into a **cluster**. The lab's cluster has four m5.xlarge machines. Each plays one
+          role.
+        define: [cluster]
+        do:
+          - { target: nodes, cmd: highlight, args: { sel: 'node:cluster', tone: accent } }
+      - say: |
+          One machine is the boss, the **primary node**. It runs **YARN**'s ResourceManager, which decides which program
+          gets how much memory and CPU on the other machines.
+        define: [primary-node, yarn]
+        do:
+          - { target: nodes, cmd: expand, args: { id: cluster } }
+          - { target: nodes, cmd: highlight, args: { sel: 'node:primary', tone: accent } }
+      - say: |
+          The other three are **core nodes**. Each does work and also stores blocks of files in **HDFS**, a file system
+          spread over the cluster's own disks. The primary keeps HDFS's index of which blocks live where.
+        define: [core-node, hdfs]
+        do:
+          - { target: nodes, cmd: expand, args: { id: cores } }
+          - { target: nodes, cmd: highlight, args: { sel: 'node:cores', tone: good } }
+      - say: |
+          Sometimes AWS takes a machine back, or you remove one to save money. Losing a machine that holds HDFS blocks
+          can lose files.
+        gate:
+          type: predict
+          question: Which kind of machine could you lose with **no** risk to the files stored on the cluster?
+          options:
+            - A worker that runs work but stores no file blocks
+            - Any core node, because HDFS keeps copies
+            - The primary node, because it only manages
+            - None; every machine stores part of HDFS
+          answer: 0
+          explain: A worker without a DataNode holds no blocks, so nothing stored is lost. That kind of worker has a name.
+          optionFeedback:
+            '1': A core node holds blocks on its own disks. Losing one can lose data.
+            '2': The primary holds the index of all files and runs YARN's manager. Losing it ends the cluster.
+            '3': There is a kind of worker that stores nothing.
+      - say: |
+          That worker is a **task node**: it runs work but no DataNode. Task nodes are optional, and the lab removes
+          their group. They are the safe machines to add or lose.
+        define: [task-node]
+        do:
+          - { target: nodes, cmd: expand, args: { id: tasks } }
+          - { target: nodes, cmd: highlight, args: { sel: 'node:task1', tone: good } }
+      - say: |
+          Where does Spark fit? Its **driver** plans the job and asks YARN for room. Its **executors** do the work in that
+          room, on core and task nodes only. The primary runs none.
+        define: [driver, executor]
+      - say: Sort the jobs onto the machines.
+        show: [jobs]
+        gate:
+          type: event
+          prompt: Put every job under the machine that does it.
+          target: jobs
+          event: solved
+      - say: Your turn with a fresh question.
+        gate:
+          type: practice
+          template: node-remove-mcq
+    takeaway: 'The primary manages, core nodes compute and store HDFS, task nodes only compute. Executors run on core and task nodes.'
+
+  # ================================================================== 2. the launch form
+  - id: launch-form
+    title: Filling in Create cluster
+    goal: What do you actually choose when you press Create cluster?
+    skills: [launch-settings]
+    state: { formUpTo: 0, coreSize: 3 }
+    derive:
+      - { fn: consoleForm, in: { upTo: '@formUpTo', coreSize: '@coreSize' }, out: form }
+    stage:
+      - id: form
+        widget: Matrix
+        props: { rows: '@form.matrix.rows', cols: '@form.matrix.cols', values: '@form.matrix.values', title: 'The Create cluster form, as the lab fills it', rowHeader: section }
+      - id: size
+        widget: Slider
+        region: side
+        hidden: true
+        props: { label: Core size, min: 1, max: 8, step: 1 }
+        bind: { value: coreSize }
+      - id: count
+        widget: Readout
+        region: side
+        hidden: true
+        props:
+          items:
+            - { label: EC2 machines, value: '@form.machines', tone: accent }
+            - { label: vCPUs in all, value: '@form.vcpus' }
+    beats:
+      - say: |
+          The form starts with a name and an **EMR release**: a numbered software version. Each release fixes the
+          versions it installs, so it decides which Spark your code runs on.
+        define: [emr-release]
+        set: { formUpTo: 2 }
+      - say: |
+          The **Spark Interactive** bundle ticks Spark plus two helpers that let notebooks reach it. A later lesson
+          explains the helpers.
+        set: { formUpTo: 4 }
+      - say: |
+          Next, the machines. An **instance type** is a machine size: `m5.xlarge` has 4 vCPUs (virtual processors) and
+          16 GiB of memory, at \$0.192 per hour in the lab's Region.
+        define: [instance-type]
+        set: { formUpTo: 6 }
+      - say: |
+          Machines come in **instance groups**: one group per role, all the same type inside. The lab removes the Task
+          group and sets the Core group's size to 3.
+        define: [instance-group]
+        set: { formUpTo: 8 }
+        gate:
+          type: predict
+          question: With these settings, how many EC2 machines will the cluster run?
+          answer: { value: 4, tol: 0 }
+          explain: 'Core size counts only the core group. The primary group always adds one machine: $1 + 3 = 4$.'
+      - say: |
+          Four machines, 16 vCPUs. Assignment-style tasks ask for at least one primary and three core nodes: this is that
+          cluster. Try another size.
+        show: [size, count]
+        gate:
+          type: when
+          prompt: Make it a 6-machine cluster.
+          when: 'form.machines == 6'
+          hint: The primary is always one machine.
+      - say: |
+          Back to 3. The last row is how you pay. A **Spot Instance** is spare AWS capacity at a deep discount that AWS
+          can take back; On-Demand machines are never taken back. The lab leaves Spot unticked.
+        define: [spot-instance]
+        set: { coreSize: 3, formUpTo: 9 }
+      - say: Should a long job save money with Spot core nodes?
+        gate:
+          type: practice
+          template: spot-core-two-tier
+    takeaway: 'Pick a release, a bundle, an instance type per group and a size. Machines = 1 primary + the core size (+ task nodes).'
+
+  # ================================================================== 3. network and key pair
+  - id: network-keys
+    title: Where the machines live
+    goal: Why can the same Create cluster click work in one place and fail in another?
+    skills: [launch-settings]
+    data: [subnets]
+    state: { subnet: subnet-e, reveal: false }
+    derive:
+      - { fn: subnetCheck, in: { subnets: '@subnets', subnet: '@subnet', reveal: '@reveal' }, out: sc }
+    stage:
+      - id: map
+        widget: Matrix
+        props: { rows: '@sc.matrix.rows', cols: '@sc.matrix.cols', values: '@sc.matrix.values', title: 'Default subnets in us-east-1 (illustration)', rowHeader: subnet }
+      - id: pick
+        widget: Choice
+        region: side
+        hidden: true
+        props:
+          label: Subnet for the cluster
+          style: dropdown
+          options:
+            - { value: subnet-a, label: subnet-a }
+            - { value: subnet-b, label: subnet-b }
+            - { value: subnet-c, label: subnet-c }
+            - { value: subnet-d, label: subnet-d }
+            - { value: subnet-e, label: subnet-e }
+            - { value: subnet-f, label: subnet-f }
+        bind: { value: subnet }
+      - id: result
+        widget: Readout
+        region: side
+        hidden: true
+        props:
+          items:
+            - { label: Zone, value: '{=sc.zone}' }
+            - { label: Result, value: '{=sc.verdict}', tone: accent }
+    beats:
+      - say: |
+          AWS runs its data centers in **Regions**, such as us-east-1 in northern Virginia. Each Region has several
+          **Availability Zones**: separate sites with their own power, named us-east-1a to us-east-1f.
+        define: [aws-region, availability-zone]
+      - say: |
+          Your machines live in a **VPC**, your private network in the Region. A VPC is cut into **subnets**, and each
+          subnet sits in exactly one zone. Picking a subnet picks the zone.
+        define: [vpc, subnet]
+        do:
+          - { target: map, cmd: highlight, args: { sel: 'col:zone', tone: accent } }
+      - say: |
+          The networking section asks for a VPC and a subnet. Say you pick subnet-e and keep the default m5.xlarge.
+        do:
+          - { target: map, cmd: highlight, args: { sel: 'row:subnet-e', tone: warn } }
+        gate:
+          type: predict
+          question: What happens when you press Create cluster?
+          options:
+            - 'The launch fails: that zone doesn''t offer m5.xlarge'
+            - 'It works: every zone in a Region offers the same machines'
+            - 'It works, but the machines cost more there'
+            - 'EMR quietly moves it to us-east-1a'
+          answer: 0
+          explain: Each zone offers its own list of instance types. The lab warns that us-east-1e has no m5.xlarge.
+          optionFeedback:
+            '1': Zones differ in which instance types they offer.
+            '2': On-Demand prices are set per Region; the problem is which machines the zone offers.
+            '3': EMR launches in the subnet you chose; it doesn't swap in another one for you.
+      - say: The full table shows which zones offer m5.xlarge. Choose a subnet that works.
+        set: { reveal: true }
+        show: [pick, result]
+        gate:
+          type: when
+          prompt: Pick a subnet where the cluster can start.
+          when: 'sc.ok'
+          hint: Any zone with a tick.
+      - say: |
+          The cluster runs in the one subnet you chose here. Later the form shows a second subnet list, under the service
+          role: that one says which network pieces the new role may work with, and the lab ticks them all.
+      - say: |
+          Last, a **key pair**: a public and private key for logging in to the primary node over SSH, as user `hadoop`.
+          The cluster runs without one, but then you can't log in.
+        define: [key-pair]
+      - say: Your turn.
+        gate:
+          type: practice
+          template: subnet-az-mcq
+    takeaway: 'A subnet fixes the Availability Zone, and zones differ in which instance types they offer. A key pair lets you SSH in.'
+
+  # ================================================================== 4. who acts
+  - id: who-acts
+    title: Who is asking?
+    goal: When the cluster reads your files, whose permission is being checked?
+    skills: [iam-roles]
+    stage:
+      - id: actors
+        widget: Tree
+        props:
+          collapsed: true
+          root:
+            id: account
+            label: '**Your AWS account**'
+            children:
+              - id: you
+                label: '**You**, signed in as a user'
+                children:
+                  - { id: youpol, label: 'your policy: what you may click' }
+              - id: emr
+                label: '**The EMR service**'
+                children:
+                  - { id: svcrole, label: '**EMR service role**', note: 'launch, watch and stop EC2 machines' }
+              - id: code
+                label: '**Spark, running on the nodes**'
+                children:
+                  - { id: profile, label: '**EC2 instance profile**', note: 'read and write S3 buckets' }
+      - id: whose
+        widget: DropBins
+        region: bottom
+        hidden: true
+        props:
+          chips:
+            - { id: launch, label: 'Start 4 m5.xlarge machines' }
+            - { id: stop, label: 'Shut the machines down when you terminate' }
+            - { id: read, label: 'Spark reads `s3://<bucket>/data/`' }
+            - { id: write, label: 'Spark writes results to S3' }
+            - { id: click, label: 'Press Create cluster in the console' }
+          bins:
+            - { id: user, label: 'Your user''s policy' }
+            - { id: service, label: EMR service role }
+            - { id: profile, label: EC2 instance profile }
+          solution: { launch: service, stop: service, read: profile, write: profile, click: user }
+    beats:
+      - say: |
+          Every request to AWS has a **principal**: whoever asks. It may be you, signed in, or an AWS service. An **IAM
+          policy** is a JSON document that says which requests are allowed.
+        define: [iam-principal, iam-policy]
+        do:
+          - { target: actors, cmd: expand, args: { id: account } }
+          - { target: actors, cmd: expand, args: { id: you } }
+      - say: |
+          Services need permissions too, but they are not people. They use an **IAM role**: a set of permissions nobody
+          owns. A trusted service takes it on, with **AssumeRole**, and acts with those rights for a while.
+        define: [iam-role, assume-role]
+      - say: |
+          The lab's console makes two roles. The **EMR service role** is the one EMR itself takes on, to launch, watch
+          and shut down your machines.
+        define: [emr-service-role]
+        do:
+          - { target: actors, cmd: expand, args: { id: emr } }
+          - { target: actors, cmd: highlight, args: { sel: 'node:svcrole', tone: accent } }
+      - say: |
+          Your data sits in an **S3 bucket**: a named store of files in Amazon S3 that outlives any cluster. A Spark job
+          reading `s3://<bucket>/data/` fails with `AccessDenied`.
+        define: [s3-bucket]
+        gate:
+          type: predict
+          question: Whose permissions do you fix?
+          options:
+            - The role given to the cluster's machines
+            - The role EMR uses to launch the machines
+            - Your own user's policy
+            - The bucket's name
+          answer: 0
+          explain: Spark runs **on the machines**, so its requests carry the machines' role, not EMR's and not yours.
+          optionFeedback:
+            '1': EMR's own role manages machines; it isn't what Spark uses for data.
+            '2': You only pressed buttons. The program asking S3 is Spark on the nodes.
+            '3': A name grants nothing; permissions do.
+      - say: |
+          The machines' role comes in an **EC2 instance profile**: a role handed to every machine. The lab creates one
+          with read and write access to all S3 buckets in the account.
+        define: [instance-profile]
+        do:
+          - { target: actors, cmd: expand, args: { id: code } }
+          - { target: actors, cmd: highlight, args: { sel: 'node:profile', tone: good } }
+      - say: Sort each action onto the identity whose permissions it needs.
+        show: [whose]
+        gate:
+          type: event
+          prompt: Place every action.
+          target: whose
+          event: solved
+      - say: Why not one big role for everything?
+        gate:
+          type: reflect
+          prompt: Why does EMR use a separate service role and instance profile instead of one role with all the permissions?
+          model: |
+            They are used by different actors for different jobs. The service role lets the EMR service manage EC2
+            machines; the instance profile lets your code read and write data. Keeping them apart gives each the least
+            it needs: your Spark code can't launch machines, and EMR's management role needn't read your data.
+      - say: Your turn.
+        gate:
+          type: practice
+          template: which-role-mcq
+    takeaway: 'Ask who acts. EMR managing machines uses the service role; Spark on the nodes uses the instance profile.'
+
+  # ================================================================== 5. reading a policy
+  - id: read-a-policy
+    title: How AWS says yes or no
+    goal: How does AWS decide whether one request is allowed?
+    skills: [policy-eval]
+    data: [iampolicies]
+    state: { action: 's3:PutObject' }
+    derive:
+      - { fn: checkRequest, in: { policies: '@iampolicies.denyDeletes', action: '@action', resource: 'arn:aws:s3:::demo-notes/problem1.ipynb' }, out: ev }
+      - { fn: checkRequest, in: { policies: '@iampolicies.shareBoth', action: 's3:GetObject', resource: 'arn:aws:s3:::demo-notes/problem1.ipynb', userArn: 'arn:aws:iam::444455556666:user/reviewer', principalAccount: '444455556666', resourceAccount: '111122223333' }, out: both }
+      - { fn: checkRequest, in: { policies: '@iampolicies.bucketShare', action: 's3:GetObject', resource: 'arn:aws:s3:::demo-notes/problem1.ipynb', userArn: 'arn:aws:iam::444455556666:user/reviewer', principalAccount: '444455556666', resourceAccount: '111122223333' }, out: onlyBucket }
+    stage:
+      - id: policy
+        widget: Code
+        props:
+          lang: javascript
+          title: 'A guard-rail policy on the student''s user'
+          source: |
+            { "Version": "2012-10-17",
+              "Statement": [
+                { "Sid": "NoDeletingNotebooks", "Effect": "Deny",
+                  "Action": ["s3:DeleteObject"],
+                  "Resource": "arn:aws:s3:::demo-notes/*" },
+                { "Sid": "WorkOnNotebooks", "Effect": "Allow",
+                  "Action": ["s3:*Object"],
+                  "Resource": "arn:aws:s3:::demo-notes/*" } ] }
+      - id: ask
+        widget: Choice
+        region: side
+        hidden: true
+        props:
+          label: 'Request on `demo-notes/problem1.ipynb`'
+          options:
+            - { value: 's3:PutObject', label: 's3:PutObject' }
+            - { value: 's3:DeleteObject', label: 's3:DeleteObject' }
+            - { value: 's3:ListBucket', label: 's3:ListBucket' }
+        bind: { value: action }
+      - id: table
+        widget: Matrix
+        hidden: true
+        props: { rows: '@ev.matrix.rows', cols: '@ev.matrix.cols', values: '@ev.matrix.values', title: 'Does each statement apply?', rowHeader: Sid }
+      - id: verdict
+        widget: Readout
+        region: side
+        hidden: true
+        props:
+          items:
+            - { label: Decision, value: '{=ev.decisionText}', tone: accent }
+      - id: share
+        widget: Readout
+        region: bottom
+        hidden: true
+        props:
+          items:
+            - { label: 'Reviewer reads, bucket policy + their own policy', value: '{=both.decisionText}', tone: good }
+            - { label: 'Reviewer reads, bucket policy only', value: '{=onlyBucket.decisionText}', tone: warn }
+    beats:
+      - say: |
+          Here is a policy on a student's user. It has two **statements**, each a rule with a `Sid` (its name), an
+          Effect (Allow or Deny), actions and resources.
+        define: [policy-statement]
+        do:
+          - { target: policy, cmd: highlight, args: { sel: ['line:3', 'line:6'], tone: accent } }
+      - say: |
+          An **action** names one operation: `s3:DeleteObject` is "delete one file in S3". A resource is named by its
+          **ARN**, Amazon's full resource name. `arn:aws:s3:::demo-notes/*` means every file in the bucket demo-notes.
+        define: [iam-action, arn]
+      - say: |
+          `*` is a wildcard: any run of characters. So `s3:*Object` covers `s3:GetObject`, `s3:PutObject`… A statement
+          applies only if the action **and** the resource both match. The student asks for `s3:PutObject` on
+          problem1.ipynb.
+        gate:
+          type: predict
+          question: What does AWS answer?
+          options: ['Allowed', 'Denied by the Deny statement', 'Denied, because nothing allows it']
+          answer: 0
+          explain: '`s3:*Object` matches `s3:PutObject`, the resource matches, and the Deny is only for `s3:DeleteObject`.'
+          optionFeedback:
+            '1': The Deny lists only `s3:DeleteObject`.
+            '2': '`s3:*Object` does allow it: `*` stands for `Put`.'
+      - say: |
+          Allowed. Now try a delete. Both statements match it: `s3:*Object` covers deletes too. When a Deny applies,
+          that is an **explicit deny**, and it beats every Allow.
+        define: [explicit-deny]
+        show: [table, verdict, ask]
+        gate:
+          type: when
+          prompt: Pick the request the Deny statement blocks.
+          when: 'ev.decision == ''explicit-deny'''
+          hint: Which action does the Deny list?
+      - say: |
+          `s3:ListBucket` matches neither statement: it doesn't end in `Object`. With nothing allowing it, AWS says no
+          anyway. That default is the **implicit deny**.
+        define: [implicit-deny]
+        set: { action: 's3:ListBucket' }
+      - say: |
+          A statement may also carry a **condition**: an extra test on the request, such as "the request comes from
+          account 111122223333". Every condition must hold, or the statement doesn't apply.
+        define: [policy-condition]
+      - say: |
+          Sharing with **another account** needs two yeses. A **bucket policy** on your bucket names the outside
+          reviewer, and the reviewer's own account must allow them too.
+        define: [bucket-policy]
+        show: [share]
+      - say: Decide a fresh one.
+        gate:
+          type: practice
+          template: policy-decision
+    takeaway: 'A statement applies when action, resource and conditions match. Deny beats Allow; with no Allow the answer is still no.'
+
+  # ================================================================== 6. trust and the confused deputy
+  - id: trust-deputy
+    title: Who may become the role
+    goal: The Studio role trusts the EMR service, so why does its policy name your account twice?
+    skills: [trust-policy]
+    data: [iampolicies]
+    state: { service: elasticmapreduce.amazonaws.com, sourceAccount: '444455556666' }
+    derive:
+      - { fn: checkRequest, in: { policies: '@iampolicies.studioTrust', action: 'sts:AssumeRole', resource: 'arn:aws:iam::111122223333:role/studio-service-role', service: '@service', sourceAccount: '@sourceAccount' }, out: strict }
+      - { fn: checkRequest, in: { policies: '@iampolicies.studioTrustNoCondition', action: 'sts:AssumeRole', resource: 'arn:aws:iam::111122223333:role/studio-service-role', service: '@service', sourceAccount: '@sourceAccount' }, out: loose }
+    stage:
+      - id: trust
+        widget: Code
+        props:
+          lang: javascript
+          title: 'The lab''s trust policy (example ids in place of the placeholders)'
+          source: |
+            { "Version": "2012-10-17",
+              "Statement": [{
+                "Effect": "Allow",
+                "Principal": { "Service": "elasticmapreduce.amazonaws.com" },
+                "Action": "sts:AssumeRole",
+                "Condition": {
+                  "StringEquals": { "aws:SourceAccount": "111122223333" },
+                  "ArnLike": { "aws:SourceArn": "arn:aws:elasticmapreduce:us-east-1:111122223333:*" }
+                } }] }
+      - id: who
+        widget: Choice
+        region: side
+        hidden: true
+        props:
+          label: Calling service
+          options:
+            - { value: elasticmapreduce.amazonaws.com, label: EMR }
+            - { value: ec2.amazonaws.com, label: EC2 }
+        bind: { value: service }
+      - id: whose
+        widget: Choice
+        region: side
+        hidden: true
+        props:
+          label: Working for account
+          options:
+            - { value: '111122223333', label: 'yours (111122223333)' }
+            - { value: '444455556666', label: 'someone else (444455556666)' }
+        bind: { value: sourceAccount }
+      - id: decisions
+        widget: Readout
+        region: side
+        hidden: true
+        props:
+          items:
+            - { label: 'With the conditions', value: '{=strict.decisionText}', tone: accent }
+            - { label: 'Without them', value: '{=loose.decisionText}', tone: warn }
+    beats:
+      - say: |
+          The lab's Studio role starts with a **custom trust policy**. A **trust policy** says who may take the role on:
+          here the EMR service (a service principal), for the action `sts:AssumeRole`.
+        define: [trust-policy]
+        do:
+          - { target: trust, cmd: highlight, args: { sel: ['line:4', 'line:5'], tone: accent } }
+      - say: |
+          What the role may then **do** lives elsewhere: a **permissions policy**. The lab adds an inline one (EMR reads,
+          network-interface actions) and attaches `AmazonS3FullAccess` and `AmazonElasticMapReduceEditorsRole`.
+        define: [permissions-policy]
+      - say: |
+          Now the [[policy-condition|conditions]]. `elasticmapreduce.amazonaws.com` is the same EMR for every AWS
+          customer. Suppose EMR is working for another customer, account 444455556666, and asks to take on **your**
+          role.
+        do:
+          - { target: trust, cmd: highlight, args: { sel: ['line:6', 'line:7', 'line:8'], tone: warn } }
+        gate:
+          type: predict
+          question: What does AWS answer?
+          options: ['Denied: the conditions name your account, so nothing allows it', 'Allowed: EMR is the trusted principal', 'Denied by an explicit Deny in the policy']
+          answer: 0
+          explain: 'The Allow applies only if `aws:SourceAccount` is yours. It isn''t, so no statement applies: implicit deny.'
+          optionFeedback:
+            '1': The principal matches, but every condition must hold too.
+            '2': There is no Deny statement; the request fails by default.
+      - say: |
+          Denied. Without the conditions it would be allowed: the other customer could steer EMR into your role. A
+          trusted service misused for someone else is a **confused deputy**.
+        define: [confused-deputy]
+        show: [decisions]
+      - say: Now make the strict policy say yes.
+        show: [who, whose]
+        gate:
+          type: when
+          prompt: Choose a caller and account that the trust policy allows.
+          when: 'strict.allowed'
+          hint: The right service, working for the right account.
+      - say: Why does the lab paste the account id in twice?
+        gate:
+          type: reflect
+          prompt: Why does the Studio role's trust policy need `aws:SourceAccount` and `aws:SourceArn`, when the Principal already names EMR?
+          model: |
+            The EMR service principal is shared by every AWS customer, so trusting it alone trusts EMR working for anyone.
+            The conditions add whose request it is: only EMR acting for my account (and my account's EMR resources) may
+            take on the role. That stops another customer from tricking EMR into using my role, the confused-deputy problem.
+      - say: Fill in the trust policy yourself.
+        gate:
+          type: practice
+          template: trust-fill
+    takeaway: 'Trust policy: who may become the role. Permissions policy: what it may do. Conditions on your account stop a confused deputy.'
+
+  # ================================================================== 7. studio
+  - id: studio-chain
+    title: From a notebook cell to Spark
+    goal: What happens between typing a cell in your browser and Spark running it on the cluster?
+    skills: [emr-studio]
+    stage:
+      - id: chain
+        widget: Tree
+        props:
+          collapsed: true
+          orientation: right
+          root:
+            id: browser
+            label: '**Your browser**, signed in as the lab user'
+            children:
+              - id: studio
+                label: '**EMR Studio** (its role, S3 bucket, VPC, ≤ 5 subnets)'
+                children:
+                  - id: ws
+                    label: '**Workspace**: your notebook'
+                    children:
+                      - id: attached
+                        label: '**Attached cluster**: primary node'
+                        children:
+                          - id: gateway
+                            label: 'Notebook kernel server'
+                            children:
+                              - id: session
+                                label: 'Spark session'
+                                children:
+                                  - { id: drv, label: '**Driver**' }
+                                  - { id: exe, label: '**Executors** on core nodes' }
+    beats:
+      - say: |
+          The second half of the deck sets up **EMR Studio**: a website from AWS for writing notebooks that run on EMR
+          clusters. It needs a role, an S3 bucket for backups, the VPC and up to five subnets.
+        define: [emr-studio]
+        do:
+          - { target: chain, cmd: expand, args: { id: browser } }
+      - say: |
+          Studio's role is the **Studio service role**: EMR Studio takes it on to work for your notebooks, for example to
+          set up network connections and save them to S3. Its trust policy is the one you just read.
+        define: [studio-service-role]
+        do:
+          - { target: chain, cmd: highlight, args: { sel: 'node:studio', tone: accent } }
+      - say: |
+          People get in as an **IAM user** in a **group**. The group's policies let them use Studio. One inline policy
+          allows creating a **Studio presigned URL**, a short-lived sign-in link, for that one Studio's ARN.
+        define: [iam-user-group, presigned-url]
+      - say: |
+          Signed in through the Studio access URL, you create a **Workspace**: one notebook project. Then you attach your
+          running cluster to it. Policies call Workspaces "Editors": `CreateEditor`, `AttachEditor`.
+        define: [emr-workspace]
+        do:
+          - { target: chain, cmd: expand, args: { id: studio } }
+          - { target: chain, cmd: expand, args: { id: ws } }
+      - say: |
+          On the cluster, two servers take your cell. **Jupyter Enterprise Gateway** runs the notebook's kernel there.
+          **Livy** starts Spark sessions on request. Both come with the Spark Interactive bundle.
+        define: [jupyter-enterprise-gateway, livy]
+        do:
+          - { target: chain, cmd: expand, args: { id: attached } }
+          - { target: chain, cmd: expand, args: { id: gateway } }
+      - say: |
+          A classmate launched a cluster with the **Custom** bundle and ticked only Spark and Hadoop.
+        gate:
+          type: predict
+          question: Can their Workspace attach to it and run cells?
+          options:
+            - 'No: the cluster also needs Livy and Jupyter Enterprise Gateway'
+            - 'Yes: Spark is all a notebook needs'
+            - 'Yes, if the Studio role has S3 access'
+            - 'Only if the cluster has task nodes'
+          answer: 0
+          explain: AWS requires Spark, Livy and Jupyter Enterprise Gateway on any cluster a Workspace attaches to.
+          optionFeedback:
+            '1': Without the two servers nothing on the cluster can receive the notebook's cells.
+            '2': S3 access doesn't install missing applications.
+            '3': Node types don't matter here; the applications do.
+      - say: |
+          Inside the session, Spark's driver plans the cell and its executors do the work. The result travels back the
+          same way.
+        do:
+          - { target: chain, cmd: expand, args: { id: session } }
+          - { target: chain, cmd: highlight, args: { sel: ['node:drv', 'node:exe'], tone: good } }
+      - say: Put a cell's whole journey in order.
+        gate:
+          type: practice
+          template: cell-journey-order
+    takeaway: 'Browser → Studio → Workspace → attached cluster (Jupyter Enterprise Gateway, Livy) → Spark driver → executors, and back.'
+
+  # ================================================================== 8. sizing
+  - id: sizing
+    title: How many executors fit
+    goal: How many Spark workers can three rented m5.xlarge machines really hold?
+    skills: [yarn-capacity]
+    state: { execCores: 2, execMemGiB: 4, capUpTo: 0 }
+    derive:
+      - { fn: capacitySheetLabeled, in: { instanceType: m5.xlarge, coreCount: 3, taskCount: 0, execCores: '@execCores', execMemGiB: '@execMemGiB', upTo: '@capUpTo' }, out: cap }
+    stage:
+      - id: sheet
+        widget: Matrix
+        props: { rows: '@cap.sheet.rows', cols: '@cap.sheet.cols', values: '@cap.sheet.values', title: 'One m5.xlarge worker, then the cluster', rowHeader: quantity, format: 1 }
+      - id: legend
+        widget: Text
+        region: side
+        props:
+          body: |
+            **Rows:** yarn = YARN memory per node (MiB) · overhead · container (MiB) · fit by memory · fit by vCPU ·
+            executors per node · worker nodes · executors on the cluster
+      - id: mem
+        widget: Slider
+        region: side
+        hidden: true
+        props: { label: 'executor memory (GiB)', min: 1, max: 10, step: 1 }
+        bind: { value: execMemGiB }
+      - id: cores
+        widget: Slider
+        region: side
+        hidden: true
+        props: { label: executor cores, min: 1, max: 4, step: 1 }
+        bind: { value: execCores }
+      - id: player
+        widget: StepPlayer
+        region: bottom
+        hidden: true
+        props:
+          fn: capacity
+          in: { instanceType: m5.xlarge, coreCount: 3, taskCount: 0, execCores: 2, execMemGiB: 4 }
+          roles: { sheet: sheet }
+    beats:
+      - say: |
+          YARN hands out room on each worker as **YARN containers**: a slice of one machine's memory and CPU. Each
+          executor lives in one container. On an m5.xlarge, YARN may hand out 12288 MiB, not all 16 GiB.
+        define: [yarn-container]
+        set: { capUpTo: 1 }
+      - say: |
+          A container holds more than the executor's memory. Spark adds **memory overhead**: 10% of it, but at least
+          384 MiB. Executors of 4 GiB (4096 MiB) get $\max(384, 409.6) = 409.6$ MiB extra, so 4505.6 MiB.
+        define: [memory-overhead]
+        set: { capUpTo: 3 }
+      - say: |
+          Each executor also uses 2 of the node's 4 vCPUs. Count how many fit, by memory **and** by vCPU.
+        gate:
+          type: predict
+          question: How many of these executors fit on one m5.xlarge worker?
+          answer: { value: 2, tol: 0 }
+          explain: 'By memory $\lfloor 12288 / 4505.6 \rfloor = 2$; by vCPU $\lfloor 4/2 \rfloor = 2$. Both say 2.'
+      - say: Watch the rest of the plan, through to the whole cluster.
+        show: [player]
+        gate:
+          type: event
+          prompt: Play the walk to the end.
+          target: player
+          event: done
+      - say: |
+          Two per node, three workers, six executors. The primary runs none. Now change the executors' size.
+        hide: [player]
+        set: { capUpTo: 8 }
+        show: [mem, cores]
+        gate:
+          type: when
+          prompt: Make 4 executors fit on each node.
+          when: 'cap.perNode == 4'
+          hint: Four executors need at most 1 vCPU each, and small enough containers.
+      - say: |
+          One core and at most 2 GiB does it: both limits allow 4 or more. Back to the lab's numbers; now you size one.
+        set: { execCores: 2, execMemGiB: 4 }
+        gate:
+          type: practice
+          template: per-node-numeric
+    takeaway: 'Container = memory + max(384 MiB, 10%). Per node = the smaller of the memory and vCPU fits; multiply by worker nodes only.'
+
+  # ================================================================== 9. paying
+  - id: paying
+    title: What an afternoon costs
+    goal: What does an afternoon on a cluster cost, and what does forgetting to stop it cost?
+    skills: [emr-cost]
+    state: { nodes: 4, hours: 3 }
+    derive:
+      - { fn: clusterCost, in: { instanceType: m5.xlarge, nodes: '@nodes', hours: '@hours' }, out: cc }
+      - { fn: idleSaving, in: { instanceType: m5.xlarge, nodes: 4, workHours: 3, idleTimeoutMin: 60, forgotHours: 12 }, out: idle }
+    stage:
+      - id: sheet
+        widget: Matrix
+        hidden: true
+        props: { rows: '@cc.sheet.rows', cols: '@cc.sheet.cols', values: '@cc.sheet.values', title: 'Cost worksheet (US dollars, example rates)', rowHeader: quantity, format: 4 }
+      - id: rates
+        widget: Readout
+        region: side
+        props:
+          items:
+            - { label: 'EC2, m5.xlarge (USD per hour)', value: '@cc.ec2Rate', format: 3 }
+            - { label: 'EMR fee (USD per hour, example)', value: '@cc.emrRate', format: 3 }
+      - id: hrs
+        widget: Slider
+        region: side
+        hidden: true
+        props: { label: hours running, min: 0.5, max: 16, step: 0.5 }
+        bind: { value: hours }
+      - id: idleout
+        widget: Readout
+        region: bottom
+        hidden: true
+        props:
+          items:
+            - { label: 'Forgot it for 12 h', value: '{=idle.withoutAuto|2}', tone: bad }
+            - { label: 'Idle timeout 60 min', value: '{=idle.withAuto|2}', tone: good }
+            - { label: 'Saved (dollars)', value: '{=idle.saving|2}', tone: accent }
+    beats:
+      - say: |
+          EMR bills each machine by the second, with a one-minute minimum: the EC2 price plus an EMR fee. This is
+          **per-second billing**. The rates on the right are examples for m5.xlarge; check AWS's price pages before you
+          budget.
+        define: [per-second-billing]
+      - say: The lab cluster has 4 machines and you use it for 3 hours.
+        gate:
+          type: predict
+          question: What does it cost, in dollars?
+          answer: { value: 2.88, tol: 0.01 }
+          explain: '$4 \times 3 \times (0.192 + 0.048) = 12 \times 0.24 = 2.88$ dollars.'
+      - say: Every node is billed, the primary too. Slide the hours.
+        show: [sheet, hrs]
+        gate:
+          type: when
+          prompt: Find how long the cluster can run before it costs more than 10 dollars.
+          when: 'cc.total > 10'
+          hint: Each hour costs 4 × 0.24 dollars.
+      - say: |
+          Idle hours cost the same as busy ones. **Auto-termination** ends a cluster by itself after it has been idle for
+          a set time. The final project's script sets `IdleTimeout=3600`: one idle hour.
+        define: [auto-termination]
+        set: { hours: 3 }
+        show: [idleout]
+      - say: Why does the lab end every session by terminating?
+        gate:
+          type: reflect
+          prompt: Why terminate a cluster as soon as you're done, and what must you do first?
+          model: |
+            A running cluster bills every node every second, busy or idle; a forgotten 4-node cluster costs several times
+            the work itself overnight. Terminating stops the bill. But it also deletes the machines' disks and HDFS, so save
+            notebooks and results to S3 first. An idle timeout is a safety net if you forget.
+      - say: Price one yourself.
+        gate:
+          type: practice
+          template: cost-numeric
+    takeaway: 'cost = nodes × hours × (EC2 + EMR rate). Idle time costs the same, so terminate or set an idle timeout; keep data in S3.'
+
+  # ================================================================== 10. scripted
+  - id: scripted
+    title: The same cluster from a script
+    goal: How do you launch a cluster and give it work without clicking through the console?
+    skills: [cli-steps]
+    state: { actionOnFailure: CANCEL_AND_WAIT }
+    derive:
+      - { fn: stepRun, in: { nSteps: 4, failAt: 2, actionOnFailure: '@actionOnFailure' }, out: sr }
+    stage:
+      - id: create
+        widget: Code
+        props:
+          lang: bash
+          title: 'Launch (the final project''s command, placeholders in angle brackets)'
+          source: |
+            aws emr create-cluster \
+              --name "<cluster-name>" \
+              --release-label <emr-release> \
+              --applications Name=Hadoop Name=Spark Name=Livy Name=JupyterEnterpriseGateway \
+              --instance-groups file://instance-groups.json \
+              --configurations file://emr-config.json \
+              --bootstrap-actions Path=s3://<bucket>/code/bootstrap.sh \
+              --ec2-attributes KeyName=<key-pair> \
+              --use-default-roles \
+              --log-uri s3://<bucket>/logs/ \
+              --auto-termination-policy IdleTimeout=3600
+      - id: files
+        widget: Code
+        region: side
+        props:
+          lang: javascript
+          title: 'instance-groups.json and emr-config.json (excerpt)'
+          source: |
+            [ { "InstanceGroupType": "MASTER", "InstanceCount": 1, "InstanceType": "m5.xlarge" },
+              { "InstanceGroupType": "CORE", "InstanceCount": 2, "InstanceType": "m5.xlarge" } ]
+
+            [ { "Classification": "spark",
+                "Properties": { "maximizeResourceAllocation": "true" } },
+              { "Classification": "spark-defaults",
+                "Properties": { "spark.sql.adaptive.enabled": "true" } } ]
+      - id: step
+        widget: Code
+        hidden: true
+        props:
+          lang: bash
+          title: 'Give it work: one Spark step (placeholders)'
+          source: |
+            aws emr add-steps --cluster-id <cluster-id> --steps \
+              Type=Spark,Name=job,ActionOnFailure=CONTINUE,Args=[--deploy-mode,client,--py-files,s3://<bucket>/code/src.zip,s3://<bucket>/code/src/job.py]
+      - id: steps
+        widget: Matrix
+        hidden: true
+        props: { rows: '@sr.matrix.rows', cols: '@sr.matrix.cols', values: '@sr.matrix.values', title: '4 steps, step 2 fails', rowHeader: step }
+      - id: aof
+        widget: Choice
+        region: side
+        hidden: true
+        props:
+          label: ActionOnFailure
+          options:
+            - { value: CONTINUE, label: CONTINUE }
+            - { value: CANCEL_AND_WAIT, label: CANCEL_AND_WAIT }
+            - { value: TERMINATE_CLUSTER, label: TERMINATE_CLUSTER }
+        bind: { value: actionOnFailure }
+      - id: endstate
+        widget: Readout
+        region: side
+        hidden: true
+        props:
+          items:
+            - { label: Cluster ends in, value: '{=sr.clusterState}', tone: accent }
+    beats:
+      - say: |
+          The **AWS CLI** is AWS's command-line program. `aws emr create-cluster` does what the Create cluster button
+          does: each option is one section of the form. Nothing here was run for this lesson; ids are placeholders.
+        define: [aws-cli]
+      - say: |
+          Machines go in `instance-groups.json`: MASTER is the primary group, CORE the core group. Settings go in
+          `emr-config.json` as **configuration classifications**: `spark-defaults` writes into Spark's defaults file.
+        define: [configuration-classification]
+        do:
+          - { target: create, cmd: highlight, args: { sel: ['line:5', 'line:6'], tone: accent } }
+      - say: |
+          `--bootstrap-actions` names a **bootstrap action**: a script EMR runs on every machine as it starts, before
+          the applications are installed. The project's script uses it to install Python packages everywhere.
+        define: [bootstrap-action]
+        do:
+          - { target: create, cmd: highlight, args: { sel: 'line:7', tone: accent } }
+      - say: |
+          A running cluster takes work as **EMR steps**, run one at a time. This step runs `spark-submit` in client
+          **deploy mode**: the driver runs on the primary node, so its prints land in the step's log. `--py-files` ships
+          helper code to the executors.
+        define: [emr-step, deploy-mode]
+        show: [step]
+      - say: |
+          Each step has an **ActionOnFailure**. You add 4 steps with CANCEL_AND_WAIT, and step 2 fails.
+        define: [action-on-failure]
+        gate:
+          type: predict
+          question: How many of the 4 steps end COMPLETED?
+          answer: { value: 1, tol: 0 }
+          explain: 'Step 1 completes, step 2 fails, and CANCEL_AND_WAIT cancels steps 3 and 4. The cluster keeps waiting.'
+      - say: One completed, two cancelled, and the cluster waits (and bills). Try the other settings.
+        show: [steps, aof, endstate]
+        gate:
+          type: when
+          prompt: Pick the setting that shuts the cluster down after the failure.
+          when: 'sr.terminated'
+          hint: Only one setting ends the cluster.
+      - say: Your turn with fresh numbers.
+        gate:
+          type: practice
+          template: steps-completed-numeric
+    takeaway: 'create-cluster mirrors the form; bootstrap actions run before apps; steps run in order and ActionOnFailure decides the rest.'
