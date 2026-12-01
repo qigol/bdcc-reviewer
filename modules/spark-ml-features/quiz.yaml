@@ -1,0 +1,1143 @@
+templates:
+  # =================================================================== vectors
+  - id: sparse-zeros
+    type: numeric
+    skills: [mllib-vectors]
+    difficulty: 1
+    tags: [math]
+    generator: sparseQ
+    lessonRef: { tab: math-code, id: vectors-assemble }
+    prompt: |
+      MLlib prints a [[sparse-vector]] as `{=text}`. Written out in full as a [[dense-vector]], how many of its
+      entries are `0.0`?
+    answer: { var: zeros, tol: 0.01 }
+    hints:
+      - The first number is the size. The two lists are the positions and the values that are stored.
+      - Every position that is not listed holds 0.0.
+      - Size minus the number of listed positions.
+    explanation: |
+      The vector has {=size} positions and stores {=k} of them. The other {=size} − {=k} = {=zeros} positions are
+      0.0. In full: `{=denseText}`.
+
+  - id: sparse-fill
+    type: code-fill
+    skills: [mllib-vectors]
+    difficulty: 1
+    tags: [code]
+    lessonRef: { tab: math-code, id: vectors-assemble }
+    prompt: 'Both lines build the same 5-number vector, `[0.0, 2.0, 0.0, 0.0, 7.0]`. Fill in the two method names.'
+    code: |
+      from pyspark.ml.linalg import Vectors
+      v = Vectors.__BLANK_1__(5, [1, 4], [2.0, 7.0])
+      w = Vectors.__BLANK_2__([0.0, 2.0, 0.0, 0.0, 7.0])
+    blanks:
+      '1': { accept: ['sparse'], hint: 'size, positions, values' }
+      '2': { accept: ['dense'], hint: 'every number listed' }
+    hints:
+      - The first call gives the size, then the positions, then the values.
+    explanation: '`Vectors.sparse(size, indices, values)` stores only the non-zero entries; `Vectors.dense(list)` stores every entry.'
+
+  - id: assemble-mcq
+    type: mcq
+    skills: [mllib-vectors]
+    difficulty: 1
+    tags: [code]
+    lessonRef: { tab: intuition, id: one-vector-column }
+    prompt: |
+      `taxi = spark.read.csv('taxi12.csv', header=True)` (no `inferSchema`). Then:
+      `VectorAssembler(inputCols=['trip_distance', 'fare_amount'], outputCol='features').transform(taxi).show()`.
+      What happens?
+    options:
+      - 'An error: data type string of the column is not supported'
+      - 'A `features` column such as `[1.94,11.5]` for the first trip'
+      - 'A `features` column of text such as `["1.94","11.5"]`'
+      - 'A `features` column of NULLs, because the text cannot be read'
+    answer: 0
+    optionFeedback:
+      '1': 'Without `inferSchema` every column is text, and VectorAssembler accepts only numbers, booleans and vectors.'
+      '2': 'A vector holds numbers only; there is no vector of text.'
+      '3': 'It does not quietly produce NULLs; it refuses the column before running.'
+    variants:
+      - prompt: |
+          The two columns were cast to `double` first. What does `features` hold for a trip with distance 2.5 and
+          fare 12?
+        options: ['`[2.5,12.0]`', '`[12.0,2.5]`', '`(2,[0,1],[2.5,12.0])`', '`2.5, 12.0` as two separate columns']
+        answer: 0
+        optionFeedback:
+          '1': 'The vector keeps the order of `inputCols`: distance first, then fare.'
+          '2': 'With no zeros, Spark stores and prints it as a dense vector.'
+          '3': 'VectorAssembler writes one new column holding one vector.'
+      - prompt: 'A classmate writes `VectorAssembler(inputCols=[...], outputCol=''features'').fit(taxi_num)`. What happens?'
+        options:
+          - "AttributeError: 'VectorAssembler' object has no attribute 'fit'"
+          - 'It returns a VectorAssemblerModel'
+          - 'It returns the DataFrame with the features column'
+          - 'It returns the DataFrame unchanged'
+        answer: 0
+        optionFeedback:
+          '1': 'There is nothing to learn when copying columns side by side, so VectorAssembler is a transformer only.'
+          '2': 'Only `transform` returns a DataFrame; `fit` does not exist here.'
+          '3': 'The call fails before any DataFrame is returned.'
+    explanation: |
+      VectorAssembler copies numeric columns side by side into one [[vector]], in the order of `inputCols`. It
+      refuses text columns and has no `fit`, because it learns nothing.
+
+  # =================================================================== correlation
+  - id: pearson-numeric
+    type: numeric
+    skills: [correlation]
+    difficulty: 2
+    tags: [math]
+    generator: pearsonQ
+    lessonRef: { tab: math-code, id: pearson-spearman }
+    prompt: |
+      Compute the [[pearson-correlation]] of `x` and `y`, to 2 decimal places.
+
+      {=table}
+    answer: { var: r, tol: 0.011 }
+    hints:
+      - First find the two means.
+      - For each row, multiply (x − x̄) by (y − ȳ); add these up. Also add up the squares of each gap.
+      - $r = S_{xy} / \sqrt{S_{xx} S_{yy}}$.
+    explanation: |
+      $\bar x = {=mx|3}$, $\bar y = {=my|3}$. $S_{xy} = {=sxy|3}$, $S_{xx} = {=sxx|3}$, $S_{yy} = {=syy|3}$.
+      $r = {=sxy|3} / \sqrt{ {=sxx|3} \times {=syy|3} } = {=r|3}$.
+
+  - id: spearman-handcalc
+    type: hand-calc
+    skills: [correlation]
+    difficulty: 3
+    tags: [math]
+    generator: spearmanQ
+    lessonRef: { tab: math-code, id: pearson-spearman }
+    prompt: |
+      Compute the [[spearman-correlation]] of `x` and `y` step by step (rank 1 = smallest).
+
+      {=table}
+    steps:
+      - prompt: 'Two `y` values are equal to {=tiedValue}. What [[value-rank]] does each of them get?'
+        answer: { var: tied, tol: 0.01 }
+        hint: Tied values share the average of the positions they would take.
+      - prompt: 'Now compute Spearman''s correlation to 2 decimal places.'
+        answer: { var: rho, tol: 0.011 }
+        hint: Pearson correlation of the two rank columns.
+    hints:
+      - Rank each column on its own, smallest first.
+      - Then do Pearson on the ranks instead of the values.
+    explanation: |
+      Ranks of x: {=rx}. Ranks of y: {=ry} (the two {=tiedValue}s share rank {=tied}). Pearson on the ranks
+      gives $\rho = {=rho|3}$.
+
+  - id: corr-nan-twotier
+    type: two-tier
+    skills: [correlation]
+    difficulty: 2
+    tags: [intuition]
+    lessonRef: { tab: intuition, id: moving-together }
+    prompt: |
+      In the notebook's three vectors, feature 2 is 0 in every row. What does `Correlation.corr` report for
+      features 0 and 2?
+    options: ['`nan`', '`0.0`', '`1.0`', '`-1.0`']
+    answer: 0
+    reasons:
+      - 'A feature that never changes has no spread, so the formula divides by zero.'
+      - 'A feature of zeros is unrelated to anything, so the correlation is zero.'
+      - 'Sparse vectors leave feature 2 missing, and missing values make the result undefined.'
+    reasonAnswer: 0
+    optionFeedback:
+      '1': 'No correlation would be 0.0, but here r cannot even be computed.'
+      '2': 'Only a feature with itself gives 1.0 here.'
+      '3': 'A constant cannot move opposite to anything.'
+    reasonFeedback:
+      '1': 'Zero correlation needs a spread to compare; a constant column has none, so the ratio is 0/0.'
+      '2': 'Unlisted positions of a sparse vector are 0.0, not missing. The 0/0 comes from the constant column.'
+    variants:
+      - prompt: 'Every one of 12 trips had `passenger_count = 1`. What is its Pearson correlation with `fare_amount`?'
+        options: ['`nan`', '`0.0`', '`1.0`', 'the same as with `trip_distance`']
+        answer: 0
+        reasons:
+          - 'The passenger column never changes, so its sum of squared gaps is 0 and r is 0/0.'
+          - 'Fares change but passengers do not, so they are perfectly unrelated: 0.'
+          - 'Spark ignores constant columns and returns 1 on the diagonal only.'
+        reasonAnswer: 0
+        optionFeedback:
+          '1': 'r is not even defined: the bottom of the fraction is 0.'
+          '2': '1.0 appears only on the diagonal.'
+          '3': 'It has nothing to do with the other columns.'
+        reasonFeedback:
+          '1': 'Unrelated would be 0; here the formula cannot be evaluated at all.'
+          '2': 'Spark computes every pair and prints nan for this one.'
+      - prompt: 'Two features are `x = [2, 4, 6]` and `y = [5, 5, 5]`. Which Spearman correlation does Spark report?'
+        options: ['`nan`', '`0.0`', '`1.0`', '`0.5`']
+        answer: 0
+        reasons:
+          - 'All three y values tie, so every rank is 2 and the ranks have no spread.'
+          - 'Spearman ignores ties, so only x matters and it rises steadily.'
+          - 'Ties are dropped, leaving no pairs to compare.'
+        reasonAnswer: 0
+        optionFeedback:
+          '1': 'With no spread in the ranks, r is 0/0, not 0.'
+          '2': 'y does not rise with x at all.'
+          '3': 'Nothing gives one half here.'
+        reasonFeedback:
+          '1': 'Ties are not ignored: they share an average rank.'
+          '2': 'Tied rows stay; they just share the same rank.'
+    explanation: |
+      [[pearson-correlation]] divides by $\sqrt{S_{xx} S_{yy}}$. A column that never changes has $S = 0$, so the
+      ratio is 0/0 and Spark prints `nan`. The same holds for Spearman when all ranks tie.
+
+  - id: corr-fill
+    type: code-fill
+    skills: [correlation]
+    difficulty: 1
+    tags: [code]
+    lessonRef: { tab: math-code, id: pearson-spearman }
+    prompt: 'Get the Spearman [[correlation-matrix]] of the `features` column as a matrix (not a DataFrame).'
+    code: |
+      from pyspark.ml.stat import Correlation
+      m = Correlation.corr(taxi_feat, 'features', __BLANK_1__).__BLANK_2__()[0]
+    blanks:
+      '1': { accept: ["'spearman'"], hint: 'the method name, as text' }
+      '2': { accept: ['first', 'head'], hint: 'take the one row' }
+    hints:
+      - '`Correlation.corr` returns a one-row DataFrame.'
+    explanation: |
+      The third argument picks the method (`'pearson'` is the default). The result is a DataFrame with one row
+      and one column, so `.first()[0]` takes the DenseMatrix out.
+
+  # =================================================================== summarizer, chi-square
+  - id: variance-numeric
+    type: numeric
+    skills: [summary-tests]
+    difficulty: 1
+    tags: [math]
+    generator: varianceQ
+    lessonRef: { tab: intuition, id: summaries-and-tests }
+    prompt: |
+      A feature takes the values {=values} in {=n} rows. What does [[summarizer]] report as its `variance`? Give
+      2 decimal places.
+    answer: { var: variance, tol: 0.011 }
+    hints:
+      - Find the mean, then each value's squared distance from it.
+      - Summarizer divides the total by n − 1, not n.
+    explanation: |
+      Mean {=mean|2}. Sum of squared distances {=ss|3}. Divided by $n - 1 = {=nm1}$: {=variance|3}.
+
+  - id: chisq-handcalc
+    type: hand-calc
+    skills: [summary-tests]
+    difficulty: 2
+    tags: [math]
+    generator: chiQ
+    lessonRef: { tab: math-code, id: chi-square }
+    prompt: |
+      A [[contingency-table]] of a feature (group 1 or 2) against a label (no or yes):
+
+      {=table}
+    steps:
+      - prompt: 'What is the expected count for **group 1, yes** if feature and label were unlinked? (2 dp)'
+        answer: { var: e11, tol: 0.011 }
+        hint: Row total × column total ÷ n.
+      - prompt: 'Compute the [[chi-square-test]] statistic (no correction), to 3 decimal places.'
+        answer: { var: stat, tol: 0.002 }
+        hint: Add (seen − expected)² ÷ expected over all four cells.
+    hints:
+      - Expected counts come from the totals only.
+      - Each cell adds (O − E)² / E.
+    explanation: |
+      Expected counts:
+
+      {=expTable}
+
+      Statistic $= {=stat|4}$, with 1 [[degrees-of-freedom|degree of freedom]]. Spark's p-value for it is {=p|4}.
+
+  - id: pvalue-mcq
+    type: mcq
+    skills: [summary-tests]
+    difficulty: 2
+    tags: [intuition]
+    lessonRef: { tab: intuition, id: summaries-and-tests }
+    prompt: |
+      `ChiSquareTest` of VendorID against "was the trip tipped?" on the 12 trips gives statistic 0.114, 1 degree of
+      freedom, p-value 0.735. What should you conclude?
+    options:
+      - 'No evidence of a link: counts this close to the expected ones are common when there is none'
+      - 'The vendor and tipping are independent: the test proved it'
+      - 'A strong link: 73.5% of tips depend on the vendor'
+      - 'A link, because the statistic is above 0'
+    answer: 0
+    optionFeedback:
+      '1': 'A test never proves the null hypothesis; it only fails to reject it.'
+      '2': 'A p-value is not a share of tips; it is how surprising the data would be with no link.'
+      '3': 'Some gap between seen and expected counts is always there by chance.'
+    variants:
+      - prompt: 'A chi-square test of payment type against tipping on 10,000 trips gives p-value 0.0003. What do you conclude?'
+        options:
+          - 'Reject the null hypothesis: data like this would be very rare if the two were unlinked'
+          - 'The link is weak, because 0.0003 is close to 0'
+          - 'Accept the null hypothesis, because the p-value is small'
+          - 'Payment type causes tipping'
+        answer: 0
+        optionFeedback:
+          '1': 'The p-value measures surprise, not the size of the link.'
+          '2': 'A small p-value is evidence **against** the null hypothesis.'
+          '3': 'A test of counts shows a link, not a cause.'
+      - prompt: 'ChiSquareTest returns `degreesOfFreedom: [1, 3]` for two features against a yes/no label. How many distinct values does the second feature have?'
+        options: ['4', '3', '2', '6']
+        answer: 0
+        optionFeedback:
+          '1': 'df = (values − 1) × (labels − 1) = (v − 1) × 1, so v − 1 = 3.'
+          '2': 'That would give df = 1, like the first feature.'
+          '3': '(6 − 1) × 1 = 5, not 3.'
+    explanation: |
+      The [[p-value]] is how surprising the counts would be if the [[null-hypothesis]] (no link) were true. Below
+      0.05 we reject it; above, we have no evidence of a link. Degrees of freedom are (values − 1) × (labels − 1).
+
+  - id: stats-match
+    type: match
+    skills: [summary-tests, correlation]
+    difficulty: 1
+    tags: [code]
+    lessonRef: { tab: intuition, id: summaries-and-tests }
+    prompt: Match each call with what it gives back.
+    pairs:
+      - ['`Correlation.corr(df, ''features'')`', 'A one-row DataFrame holding a matrix']
+      - ['`df.select(summarizer.summary(df.features))`', 'One struct of mean, variance, count and the rest']
+      - ['`ChiSquareTest.test(df, ''cats'', ''tipped'').first()`', 'pValues, degreesOfFreedom and statistics']
+      - ['`Vectors.sparse(4, [0, 3], [1.0, -2.0])`', 'Size 4, values only at positions 0 and 3']
+      - ['`Summarizer.mean(df.features)`', 'One vector of column averages']
+    explanation: Every MLlib statistic is computed by Spark and handed back inside a DataFrame (or a Row of it).
+
+  # =================================================================== estimators and transformers
+  - id: est-trans-mcq
+    type: mcq
+    skills: [fit-transform]
+    difficulty: 1
+    tags: [code]
+    lessonRef: { tab: intuition, id: fit-then-transform }
+    prompt: '`si_pu = StringIndexer(inputCol=''PULocationID'', outputCol=''PULocationID_index'')`. What does `type(si_pu.fit(taxi))` show?'
+    options:
+      - "`<class 'pyspark.ml.feature.StringIndexerModel'>`"
+      - "`<class 'pyspark.ml.feature.StringIndexer'>`"
+      - "`<class 'pyspark.sql.classic.dataframe.DataFrame'>`"
+      - '`NoneType`, because fit changes si_pu in place'
+    answer: 0
+    optionFeedback:
+      '1': 'fit does not return the same object: it returns a new fitted model of a different class.'
+      '2': 'Only transform returns a DataFrame.'
+      '3': 'Unlike scikit-learn habits, MLlib''s fit returns the learned model.'
+    variants:
+      - prompt: 'What does `si_pu.transform(taxi)` do, before any `fit`?'
+        options:
+          - "AttributeError: 'StringIndexer' object has no attribute 'transform'"
+          - 'It fits and transforms in one go'
+          - 'It returns taxi with an empty index column'
+          - 'It returns a StringIndexerModel'
+        answer: 0
+        optionFeedback:
+          '1': 'There is no fit_transform shortcut in MLlib, and transform does not fit.'
+          '2': 'The estimator has no transform method at all.'
+          '3': 'Only fit returns a model.'
+      - prompt: 'What does `si_model.transform(taxi)` return?'
+        options:
+          - 'A new DataFrame: every column of taxi plus PULocationID_index'
+          - 'Only the new PULocationID_index column'
+          - 'Nothing: it adds the column to taxi in place'
+          - 'A list of indices, one per row'
+        answer: 0
+        optionFeedback:
+          '1': 'transform keeps every input column and adds the output column.'
+          '2': 'DataFrames are never changed in place; you must keep the returned one.'
+          '3': 'Spark returns a DataFrame, not a Python list.'
+    explanation: |
+      An [[ml-estimator]] has `fit`, which returns a [[fitted-model]] of a new class. The model is an
+      [[ml-transformer]]: its `transform` returns a new [[dataframe]] with one more column.
+
+  - id: estimators-multi
+    type: multi
+    skills: [fit-transform]
+    difficulty: 2
+    tags: [intuition]
+    lessonRef: { tab: intuition, id: fit-then-transform }
+    prompt: Which of these must be fitted (`.fit(df)`) before they can transform?
+    options: ['StringIndexer', 'VectorAssembler', 'Tokenizer', 'IDF', 'StandardScaler', 'StopWordsRemover']
+    answer: [0, 3, 4]
+    optionFeedback:
+      '0': 'It must learn the labels and their counts from the data.'
+      '1': 'It only copies columns side by side; nothing to learn.'
+      '2': 'Splitting text needs no data to learn from.'
+      '3': 'It must count how many documents contain each term.'
+      '4': 'It must learn each feature''s standard deviation.'
+      '5': 'Its stop-word list is fixed in advance.'
+    variants:
+      - prompt: Which of these are estimators?
+        options: ['OneHotEncoder', 'HashingTF', 'CountVectorizer', 'RegexTokenizer', 'Word2Vec', 'MinMaxScaler']
+        answer: [0, 2, 4, 5]
+        optionFeedback:
+          '0': 'It learns how many categories there are (categorySizes).'
+          '1': 'A hash function needs no data; HashingTF only transforms.'
+          '2': 'It learns the vocabulary.'
+          '3': 'Splitting on a pattern learns nothing.'
+          '4': 'It learns a vector per word.'
+          '5': 'It learns each feature''s min and max.'
+      - prompt: 'Which of these objects have a `transform` method?'
+        options: ['`StringIndexer(...)`', '`StringIndexer(...).fit(df)`', '`VectorAssembler(...)`', '`IDF(...)`', '`IDF(...).fit(tf)`', '`Tokenizer(...)`']
+        answer: [1, 2, 4, 5]
+        optionFeedback:
+          '0': 'An unfitted estimator has only `fit`.'
+          '1': 'The fitted StringIndexerModel transforms.'
+          '2': 'A transformer from the start.'
+          '3': 'IDF must be fitted first.'
+          '4': 'The IDFModel transforms.'
+          '5': 'A transformer from the start.'
+    explanation: |
+      Steps that learn something from the data (labels, counts, spreads, word vectors) are [[ml-estimator|estimators]];
+      steps that follow a fixed rule are [[ml-transformer|transformers]]. A fitted model is a transformer.
+
+  - id: chain-parsons
+    type: order
+    skills: [fit-transform]
+    difficulty: 2
+    tags: [code]
+    lessonRef: { tab: math-code, id: estimator-transformer }
+    prompt: 'Build TF-IDF features from `reviews`. Pick and order the lines (two lines are decoys).'
+    code: true
+    items:
+      - |-
+        words = RegexTokenizer(inputCol='review_body', outputCol='words', pattern='\\W').transform(reviews)
+      - |-
+        filtered = StopWordsRemover(inputCol='words', outputCol='filtered').transform(words)
+      - |-
+        cv_model = CountVectorizer(inputCol='filtered', outputCol='tf').fit(filtered)
+      - |-
+        tf = cv_model.transform(filtered)
+      - |-
+        tfidf = IDF(inputCol='tf', outputCol='tfidf').fit(tf).transform(tf)
+    distractors:
+      - |-
+        tf = CountVectorizer(inputCol='filtered', outputCol='tf').transform(filtered)
+      - |-
+        tfidf = IDF(inputCol='filtered', outputCol='tfidf').fit(filtered)
+    hints:
+      - Each line's inputCol is the previous line's outputCol.
+      - Estimators need fit before transform.
+    explanation: |
+      Tokenize, remove [[stop-words]], learn the [[vocabulary]] and count, then learn the [[idf]] weights and apply
+      them. CountVectorizer has no `transform` before `fit`, and IDF needs a vector column, not a token list.
+
+  - id: chain-fill
+    type: code-fill
+    skills: [fit-transform]
+    difficulty: 2
+    tags: [code]
+    lessonRef: { tab: math-code, id: estimator-transformer }
+    prompt: |
+      `words = RegexTokenizer(inputCol='review_body', outputCol='tokens', pattern='\\W').transform(reviews)`.
+      Complete the next steps.
+    code: |
+      remover = StopWordsRemover(inputCol=__BLANK_1__, outputCol='filtered')
+      filtered = remover.transform(words)
+      cv_model = CountVectorizer(inputCol='filtered', outputCol='tf').__BLANK_2__(filtered)
+      tf = cv_model.__BLANK_3__(filtered)
+    blanks:
+      '1': { accept: ["'tokens'"], hint: 'the column the tokenizer wrote' }
+      '2': { accept: ['fit'], hint: 'CountVectorizer must learn first' }
+      '3': { accept: ['transform'] }
+    hints:
+      - 'The real error for `inputCol=''words''` here is FIELD_NOT_FOUND: no such column.'
+    explanation: |
+      The tokenizer wrote `tokens`, so the remover must read `tokens`. CountVectorizer is an estimator: `fit`
+      returns a model, and the model's `transform` adds `tf`.
+
+  # =================================================================== string indexing
+  - id: si-index-numeric
+    type: numeric
+    skills: [string-indexing]
+    difficulty: 2
+    tags: [math]
+    generator: indexQ
+    lessonRef: { tab: math-code, id: string-indexer }
+    prompt: |
+      A text column holds these {=n} values: {=values}. A default [[string-indexer]] is fitted on it. What index does
+      `'{=target}'` get?
+    answer: { var: ans, tol: 0.01 }
+    hints:
+      - Count each label.
+      - The most frequent label gets 0. Ties are broken in string order, comparing the text character by character.
+    explanation: |
+      Counts:
+
+      {=countsMd}
+
+      Order (most frequent first, ties as text): {=labelsText}. `'{=target}'` gets index {=ans}.
+
+  - id: si-invalid-mcq
+    type: mcq
+    skills: [string-indexing]
+    difficulty: 2
+    tags: [code]
+    lessonRef: { tab: intuition, id: labels-to-numbers }
+    prompt: |
+      A StringIndexer fitted on the 12 trips learned the labels `['7', '33', '41', '74', '75', '97']`, with
+      `handleInvalid='keep'`. New rows have zones `'7'`, `'132'`, `'41'`. What indices come out?
+    options: ['`0.0, 6.0, 2.0`', '`0.0, 2.0` (two rows)', 'An error: Unseen label: 132', '`0.0, NULL, 2.0`']
+    answer: 0
+    optionFeedback:
+      '1': 'That is `skip`, which drops the unseen row.'
+      '2': 'That is the default, `error`.'
+      '3': '`keep` gives unseen labels one extra index, the number of known labels.'
+    variants:
+      - prompt: 'The same new rows with `handleInvalid=''skip''`. What comes out?'
+        options: ['Two rows: `7 → 0.0`, `41 → 2.0`', 'Three rows, with `132 → 6.0`', 'An error: Unseen label: 132', 'Three rows, with `132 → NULL`']
+        answer: 0
+        optionFeedback:
+          '1': 'That is `keep`.'
+          '2': 'That is the default, `error`.'
+          '3': 'skip removes the row instead of writing NULL.'
+      - prompt: 'The same new rows with the default `handleInvalid`. What happens?'
+        options: ['An error when the rows are computed: Unseen label: 132', 'Two rows, `132` dropped', 'Three rows, `132 → 6.0`', 'The model re-fits and adds `132`']
+        answer: 0
+        optionFeedback:
+          '1': 'Dropping is `skip`, which you must ask for.'
+          '2': 'That is `keep`.'
+          '3': 'A fitted model never learns again.'
+    explanation: |
+      [[handle-invalid]]: `error` (default) stops at the unseen label, `skip` drops its row, and `keep` gives it
+      index = number of known labels (here 6).
+
+  - id: si-fill
+    type: code-fill
+    skills: [string-indexing]
+    difficulty: 1
+    tags: [code]
+    lessonRef: { tab: math-code, id: string-indexer }
+    prompt: 'Index the pickup zones so that zones never seen while fitting get their own extra index.'
+    code: |
+      si = StringIndexer(inputCol='PULocationID', outputCol='PULocationID_index',
+                         handleInvalid=__BLANK_1__)
+      si_model = si.__BLANK_2__(taxi)
+      new_idx = si_model.__BLANK_3__(new_trips)
+    blanks:
+      '1': { accept: ["'keep'"], hint: 'k…' }
+      '2': { accept: ['fit'] }
+      '3': { accept: ['transform'] }
+    hints:
+      - 'Three choices: error, skip, keep.'
+    explanation: '`keep` puts unseen labels at index = number of labels. Fit on the training data, then transform the new data with the model.'
+
+  - id: si-steps-order
+    type: order
+    skills: [string-indexing]
+    difficulty: 1
+    tags: [intuition]
+    lessonRef: { tab: intuition, id: labels-to-numbers }
+    prompt: Put what StringIndexer does in order.
+    items:
+      - fit reads the column as text and counts each label
+      - It sorts the labels, most frequent first, ties in string order
+      - It hands out 0, 1, 2, … in that order and keeps them in a model
+      - The model's transform writes each row's index as a double
+    explanation: All the learning happens in `fit`; `transform` only looks indices up.
+
+  # =================================================================== one-hot
+  - id: ohe-size-numeric
+    type: numeric
+    skills: [one-hot]
+    difficulty: 1
+    tags: [math]
+    generator: oheQ
+    lessonRef: { tab: math-code, id: one-hot-encoder }
+    prompt: |
+      A StringIndexer gave a column {=k} categories (indices 0 to {=lastIndex}). A default `OneHotEncoder` encodes
+      it. How long is each output vector?
+    answer: { var: size, tol: 0.01 }
+    hints:
+      - The default is `dropLast=True`.
+      - Which category loses its slot?
+    explanation: '{=k} categories, minus the dropped last one: vectors of length {=size}. Index {=lastIndex} becomes the all-zero vector.'
+
+  - id: ohe-vector-mcq
+    type: mcq
+    skills: [one-hot]
+    difficulty: 2
+    tags: [math]
+    generator: oheQ
+    lessonRef: { tab: math-code, id: one-hot-encoder }
+    prompt: |
+      A column has {=k} categories (indices 0 to {=lastIndex}). What does a default `OneHotEncoder` print for a row
+      with index {=index}?
+    hints:
+      - Size = categories − 1.
+    explanation: |
+      Size {=k} − 1 = {=size}. Index {=index} → `{=text}` (the last index, {=lastIndex}, has no slot and gives the
+      all-zero vector).
+
+  # =================================================================== scaling
+  - id: std-numeric
+    type: numeric
+    skills: [scaling]
+    difficulty: 2
+    tags: [application]
+    generator: stdQ
+    lessonRef: { tab: math-code, id: scalers }
+    prompt: |
+      A feature holds {=what}: {=values}. A default `StandardScaler` is fitted on it. What does value number
+      {=pos} ({=xi}) become? Give 3 decimal places.
+    answer: { var: ans, tol: 0.002 }
+    hints:
+      - By default StandardScaler only divides; it does not subtract the mean.
+      - Its standard deviation divides the squared gaps by n − 1.
+    explanation: |
+      Mean {=mean|2}; $s = \sqrt{ {=ss|3} / {=nm1} } = {=s|4}$. Scaled: ${=xi} / {=s|4} = {=ans|3}$.
+
+  - id: minmax-numeric
+    type: numeric
+    skills: [scaling]
+    difficulty: 1
+    tags: [math]
+    generator: minmaxQ
+    lessonRef: { tab: math-code, id: scalers }
+    prompt: 'A [[min-max-scaler]] is fitted on {=values}. What does {=xi} become? Give 3 decimal places.'
+    answer: { var: ans, tol: 0.002 }
+    hints:
+      - Find the minimum and the maximum.
+      - (x − min) / (max − min).
+    explanation: '$({=xi} - {=lo}) / ({=hi} - {=lo}) = {=top} / {=span} = {=ans|3}$.'
+
+  - id: scale-find-error
+    type: find-error
+    skills: [scaling]
+    difficulty: 2
+    tags: [math]
+    generator: scaleErrQ
+    lessonRef: { tab: math-code, id: scalers }
+    prompt: 'A classmate scaled the first of the values {=values} the way a default `StandardScaler` does. Which step is wrong first?'
+    steps: '@steps'
+    wrong: '@wrong'
+    fixPrompt: 'What should that step give? (3 decimal places)'
+    fix: { var: fix, tol: 0.002 }
+    hints:
+      - Check the divisor in the standard deviation.
+      - Check whether StandardScaler subtracts the mean by default.
+    explanation: 'The first slip is in {=kindText}: the right value is {=fix|3}. StandardScaler uses $n - 1$ and, by default, does not subtract the mean.'
+
+  # =================================================================== tokenizing
+  - id: token-numeric
+    type: numeric
+    skills: [tokenizing]
+    difficulty: 1
+    tags: [application]
+    generator: tokenQ
+    lessonRef: { tab: math-code, id: tokenize-filter }
+    prompt: |
+      A hotel review reads: "{=text}". It goes through `RegexTokenizer(pattern='\\W')` and then a default
+      `StopWordsRemover`. How many tokens are left?
+    answer: { var: kept, tol: 0.01 }
+    hints:
+      - Split at every character that is not a letter or digit, and drop empty pieces.
+      - Words such as *the*, *was*, *and*, *for*, *but* and *not* are on Spark's stop-word list.
+    explanation: |
+      Tokens: {=regText}. Removed as stop words: {=removedText}. Left: {=keptText} ({=kept}).
+
+  - id: tokenizer-mcq
+    type: mcq
+    skills: [tokenizing]
+    difficulty: 1
+    tags: [code]
+    lessonRef: { tab: intuition, id: words-to-tokens }
+    prompt: 'What does `Tokenizer` produce for `"Loved it! Great characters."`?'
+    options: ['`[loved, it!, great, characters.]`', '`[loved, it, great, characters]`', '`[Loved, it!, Great, characters.]`', '`[loved, great, characters]`']
+    answer: 0
+    optionFeedback:
+      '1': 'Tokenizer splits only at spaces, so punctuation stays attached.'
+      '2': 'Tokenizer lower-cases everything.'
+      '3': 'Tokenizer does not remove stop words; that is StopWordsRemover.'
+    variants:
+      - prompt: 'What does `RegexTokenizer(pattern=''\\W'')` produce for `"It was OK, not great"`?'
+        options: ['`[it, was, ok, not, great]`', '`[it, was, ok,, not, great]`', '`[ok, great]`', '`[It, was, OK, not, great]`']
+        answer: 0
+        optionFeedback:
+          '1': 'The comma is a split point, and empty pieces are dropped.'
+          '2': 'Stop words are still there until StopWordsRemover runs.'
+          '3': 'RegexTokenizer lower-cases by default.'
+      - prompt: 'What does a default `StopWordsRemover` leave from `[it, was, ok, not, great]`?'
+        options: ['`[ok, great]`', '`[not, great]`', '`[ok, not, great]`', '`[it, ok, great]`']
+        answer: 0
+        optionFeedback:
+          '1': '*not* is on Spark''s English stop-word list.'
+          '2': '*not* is removed too, which flips the meaning.'
+          '3': '*it* is a stop word.'
+    explanation: |
+      [[tokenizer]] lower-cases and splits at spaces. [[regex-tokenizer]] splits at a pattern and drops empty
+      pieces. [[stop-words]] removal deletes common words, *not* included.
+
+  # =================================================================== counts and TF-IDF
+  - id: idf-numeric
+    type: numeric
+    skills: [tf-idf]
+    difficulty: 1
+    tags: [math]
+    generator: idfQ
+    lessonRef: { tab: math-code, id: tf-idf }
+    prompt: 'A corpus has {=m} documents; a word appears in {=df} of them. What [[idf]] does Spark''s `IDF` give it? 3 decimal places.'
+    answer: { var: ans, tol: 0.002 }
+    hints:
+      - Spark adds 1 to the number of documents and to the document frequency.
+      - Natural logarithm.
+    explanation: '$\ln\frac{ {=m} + 1}{ {=df} + 1} = \ln\frac{ {=mp1} }{ {=dfp1} } = {=ans|3}$.'
+
+  - id: tfidf-handcalc
+    type: hand-calc
+    skills: [tf-idf]
+    difficulty: 2
+    tags: [math]
+    generator: idfQ
+    lessonRef: { tab: math-code, id: tf-idf }
+    prompt: 'A corpus has {=m} documents. A word appears in {=df} of them, and {=tf} times in one particular document.'
+    steps:
+      - prompt: 'Its IDF, to 3 decimal places?'
+        answer: { var: ans, tol: 0.002 }
+        hint: '$\ln((m+1)/(\text{df}+1))$'
+      - prompt: 'Its [[tf-idf]] in that document, to 3 decimal places?'
+        answer: { var: tfidf, tol: 0.003 }
+        hint: Count in the document × IDF.
+    hints:
+      - The IDF is the same for every document; the count is not.
+    explanation: 'IDF $= \ln({=mp1}/{=dfp1}) = {=ans|4}$. TF-IDF $= {=tf} \times {=ans|4} = {=tfidf|3}$.'
+
+  - id: hashing-mcq
+    type: mcq
+    skills: [tf-idf]
+    difficulty: 2
+    tags: [intuition]
+    lessonRef: { tab: intuition, id: counting-words }
+    prompt: |
+      With `HashingTF(numFeatures=16)`, the words *read*, *characters* and *stopped* all land in slot 2. What does
+      that mean for a model reading these vectors?
+    options:
+      - 'It cannot tell those three words apart: they add to the same count'
+      - 'Spark moves two of them to free slots, so nothing is lost'
+      - 'Those words are dropped from every vector'
+      - 'Slot 2 counts how many different words a review has'
+    answer: 0
+    optionFeedback:
+      '1': 'A hash function sends a word to the same slot every time; nothing moves words around.'
+      '2': 'They are not dropped; they are counted together.'
+      '3': 'Each slot is just a hash bucket shared by whatever words fall in it.'
+    variants:
+      - prompt: 'Why would you pick `HashingTF` over `CountVectorizer` for a corpus of millions of reviews?'
+        options:
+          - 'It needs no fit and stores no vocabulary, so it scales to any number of words'
+          - 'It gives each word its own slot, so it is more exact'
+          - 'It removes stop words for you'
+          - 'It weighs rare words more than common ones'
+        answer: 0
+        optionFeedback:
+          '1': 'That is CountVectorizer; hashing can make words collide.'
+          '2': 'Neither does; StopWordsRemover does.'
+          '3': 'That is IDF.'
+      - prompt: 'CountVectorizer learned the vocabulary `[great, story, boring, ...]`. What is the count vector of `[great, book, great, story]` if *book* is at position 5 of 12?'
+        options: ['`(12,[0,1,5],[2.0,1.0,1.0])`', '`(12,[0,1,5],[1.0,1.0,1.0])`', '`(4,[0,1,2],[2.0,1.0,1.0])`', '`[2.0,1.0,1.0]`']
+        answer: 0
+        optionFeedback:
+          '1': '*great* appears twice, so its count is 2.0.'
+          '2': 'The size is the vocabulary size, 12, not the review length.'
+          '3': 'The vector has one slot per vocabulary word.'
+    explanation: |
+      The [[hashing-trick]] sends each word to a slot with a fixed hash function: no fit, no stored vocabulary,
+      but different words can share a slot. [[count-vectorizer]] learns a [[vocabulary]] so each word has its own slot.
+
+  - id: stage-match
+    type: match
+    skills: [tf-idf, tokenizing]
+    difficulty: 1
+    tags: [code]
+    lessonRef: { tab: math-code, id: tf-idf }
+    prompt: Match each step with the column type it writes.
+    pairs:
+      - ['Tokenizer', 'array<string>: a list of tokens']
+      - ['CountVectorizer model', 'a sparse vector of counts']
+      - ['IDF model', 'a sparse vector of weights']
+      - ['StringIndexer model', 'double: one index per row']
+      - ['Word2Vec model', 'a dense vector of length vectorSize']
+      - ['OneHotEncoder model', 'a sparse vector with at most one 1.0']
+    pick: 5
+    explanation: Text steps write token lists; counting and weighting steps write vectors; StringIndexer writes a number.
+
+  # =================================================================== word2vec
+  - id: w2v-numeric
+    type: numeric
+    skills: [word2vec]
+    difficulty: 2
+    tags: [application]
+    generator: w2vQ
+    lessonRef: { tab: math-code, id: word2vec-average }
+    prompt: |
+      A [[word2vec]] model of food-delivery reviews learned these [[word-vector|word vectors]] (vectorSize 2):
+
+      {=vecTable}
+
+      What is the **first** number of the vector it gives the tokens {=tokens}? 3 decimal places.
+    answer: { var: ans, tol: 0.002 }
+    hints:
+      - Words without a vector add nothing.
+      - Divide the sum by the number of tokens in the row, all of them.
+    explanation: 'Sum of the first numbers of the {=kept} known words: {=sum0|3}. Divided by all {=n} tokens: {=ans|3}.'
+
+  - id: w2v-mincount-numeric
+    type: numeric
+    skills: [word2vec]
+    difficulty: 1
+    tags: [math]
+    generator: minCountQ
+    lessonRef: { tab: math-code, id: word2vec-average }
+    prompt: |
+      Word counts in a corpus:
+
+      {=countsMd}
+
+      How many of these words get a vector from `Word2Vec(minCount={=minCount})`?
+    answer: { var: kept, tol: 0.01 }
+    hints:
+      - '[[min-count]] is a minimum: "at least".'
+    explanation: 'Words appearing at least {=minCount} times are kept: {=kept}. ({=below} fall below it.)'
+
+  - id: w2v-mcq
+    type: mcq
+    skills: [word2vec]
+    difficulty: 2
+    tags: [intuition]
+    lessonRef: { tab: intuition, id: word-vectors }
+    prompt: |
+      With `minCount=2` only *great*, *story* and *boring* have vectors. Why do `[great, read, beach]` and
+      `[loved, great, characters]` get exactly the same Word2Vec vector?
+    options:
+      - 'Both are great ÷ 3: the other words have no vector but still count in the divisor'
+      - 'Word2Vec ignores word order, and both reviews are positive'
+      - 'They have the same star rating'
+      - 'Word2Vec uses only the first known word of each row'
+    answer: 0
+    optionFeedback:
+      '1': 'Order is ignored, but *read* and *loved* differ; they simply have no vectors here.'
+      '2': 'The rating is not an input to Word2Vec.'
+      '3': 'It averages every token.'
+    variants:
+      - prompt: 'Word2Vec with the default settings on the six lesson reviews reports `numWords=1`. Why?'
+        options:
+          - 'The default minCount is 5, and only great appears 5 times'
+          - 'vectorSize defaults to 1'
+          - 'The reviews were not tokenized'
+          - 'Only the first review was used'
+        answer: 0
+        optionFeedback:
+          '1': 'vectorSize is the length of each vector, not the number of words.'
+          '2': 'They were; on a text column Word2Vec raises an error instead.'
+          '3': 'All six reviews were used.'
+      - prompt: 'What happens with `Word2Vec(inputCol=''review_body'', ...)` on the raw text column?'
+        options:
+          - 'An error: the column must be array<string> but is string'
+          - 'It splits the text itself'
+          - 'It learns one vector per review'
+          - 'It learns one vector per character'
+        answer: 0
+        optionFeedback:
+          '1': 'Tokenize first; Word2Vec does not split text.'
+          '2': 'It needs token lists.'
+          '3': 'It refuses a plain string column.'
+    explanation: |
+      A row's Word2Vec vector is the sum of its known [[word-vector|word vectors]] divided by **all** its tokens.
+      Words below [[min-count]] (5 by default) have no vector. The input must be a token list.
+
+  - id: w2v-fill
+    type: code-fill
+    skills: [word2vec]
+    difficulty: 1
+    tags: [code]
+    lessonRef: { tab: math-code, id: word2vec-average }
+    prompt: 'Learn 3 numbers per word, for every word that appears at least twice.'
+    code: |
+      w2v = Word2Vec(inputCol='filtered', outputCol='vec',
+                     vectorSize=__BLANK_1__, minCount=__BLANK_2__, seed=42)
+      w2v_model = w2v.__BLANK_3__(filtered)
+    blanks:
+      '1': { accept: ['3'] }
+      '2': { accept: ['2'] }
+      '3': { accept: ['fit'] }
+    hints:
+      - vectorSize is the length of each word vector.
+    explanation: '`vectorSize` sets the vector length, `minCount` the minimum count, and `fit` learns the vectors.'
+
+  # =================================================================== mixed
+  - id: features-explain
+    type: explain
+    skills: [one-hot, string-indexing]
+    difficulty: 2
+    tags: [intuition]
+    lessonRef: { tab: intuition, id: one-hot-slots }
+    prompt: 'PULocationID holds zone numbers. Why not just cast it to double and use it as a feature, instead of StringIndexer + OneHotEncoder?'
+    model: |
+      Zone numbers are names, not amounts: zone 74 is not "twice" zone 37, and a model would read the number as a
+      size. StringIndexer turns each zone into an index, and OneHotEncoder gives each zone its own 0/1 slot, so no
+      zone is "bigger" than another. OneHotEncoder needs numeric indices, which is why StringIndexer comes first.
+    checklist:
+      - Zone numbers are categories, not quantities
+      - A single number makes a model treat zones as ordered and spaced
+      - One-hot gives each category its own slot
+      - OneHotEncoder needs the indices StringIndexer produces
+    explanation: A categorical feature needs one slot per category; casting keeps a false order.
+
+  - id: cafe-case
+    type: case
+    skills: [string-indexing, one-hot, scaling]
+    difficulty: 3
+    tags: [application]
+    generator: cafeQ
+    lessonRef: { tab: math-code, id: scalers }
+    prompt: |
+      A café in Quezon City logs {=n} orders. The drinks ordered were: {=orders}. Four menu prices are {=prices}.
+      It prepares features with a default StringIndexer and OneHotEncoder on the drink, and a default
+      StandardScaler on the price.
+    parts:
+      - prompt: 'What index does **{=target}** get?'
+        type: numeric
+        answer: { var: idx, tol: 0.01 }
+        hints: ['Most frequent first; ties in string (alphabetical) order.']
+        explanation: |
+          {=countsMd}
+
+          Order: {=labelsText}. {=target} → {=idx}.
+      - prompt: 'How long is each one-hot vector?'
+        type: numeric
+        answer: { var: size, tol: 0.01 }
+        explanation: '{=k} drinks, dropLast: {=size}.'
+      - prompt: 'The scaler''s standard deviation of the four prices is {=s|4}. What does the first price, ₱{=p0}, become? (3 dp)'
+        type: numeric
+        answer: { var: scaled, tol: 0.002 }
+        explanation: '${=p0} / {=s|4} = {=scaled|3}$ (no mean subtracted).'
+      - prompt: 'Which of the three steps had to be fitted before transforming?'
+        type: mcq
+        options: ['All three', 'Only StringIndexer', 'StringIndexer and StandardScaler only', 'None of them']
+        answer: 0
+        optionFeedback:
+          '1': 'OneHotEncoder and StandardScaler learn from the data too.'
+          '2': 'OneHotEncoder is an estimator: it learns the number of categories.'
+          '3': 'Each of them learns something (labels, category count, spread).'
+        explanation: 'StringIndexer learns labels, OneHotEncoder the category count, StandardScaler the standard deviation.'
+    hints:
+      - Work part by part; each part uses only the data in the story.
+    explanation: 'Index by frequency, one-hot with dropLast, divide by the sample standard deviation, and remember all three are estimators.'
+
+  # =================================================================== mock exam (exam.yaml; one data draw: examQ)
+  - id: exam-stats
+    type: case
+    skills: [correlation, summary-tests]
+    difficulty: 3
+    tags: [application]
+    generator: examQ
+    lessonRef: { tab: math-code, id: pearson-spearman }
+    prompt: |
+      A food-delivery app's `orders` DataFrame ({=n} orders):
+
+      {=ordersMd}
+
+      `distance_km` and `delivery_fee` were cast to double and assembled into one `features` column.
+    parts:
+      - type: numeric
+        prompt: '`Correlation.corr(df, ''features'').first()[0]`: what is the Pearson correlation of distance and fee? (2 dp)'
+        answer: { var: r, tol: 0.011 }
+        hints: ['Means first, then the sum of products of the gaps, divided by the square root of both sums of squares.']
+        explanation: '$\bar x = {=mx|3}$, $\bar y = {=my|3}$; $S_{xy} = {=sxy|3}$, $S_{xx} = {=sxx|3}$, $S_{yy} = {=syy|3}$; $r = {=r|4}$.'
+      - type: numeric
+        prompt: 'What does `Summarizer.variance` report for `distance_km` alone? (2 dp)'
+        answer: { var: distVar, tol: 0.011 }
+        hints: ['Squared gaps from the mean, divided by n − 1.']
+        explanation: 'Mean {=distMean|3}; sample variance {=distVar|4}.'
+      - type: numeric
+        prompt: '`ChiSquareTest` of `promo` (as 0/1) against `tipped`: what is the statistic? (3 dp)'
+        answer: { var: chiStat, tol: 0.002 }
+        hints: ['Expected count = row total × column total ÷ n; add (O − E)² / E over the four cells.']
+        explanation: |
+          {=chiTable}
+
+          Expected counts:
+
+          {=chiExp}
+
+          Statistic {=chiStat|4} (1 degree of freedom).
+      - type: numeric
+        prompt: 'What does the test report as `degreesOfFreedom` for `promo`?'
+        answer: { value: 1, tol: 0 }
+        hints: ['(feature values − 1) × (label values − 1).']
+        explanation: '(2 − 1) × (2 − 1) = 1. Spark''s p-value for this statistic is {=chiP|4}.'
+    hints:
+      - Every number comes from the table in the prompt.
+    explanation: 'Pearson from deviations, the sample variance with $n - 1$, and a chi-square statistic without Yates'' correction.'
+
+  - id: exam-categories
+    type: case
+    skills: [string-indexing, one-hot]
+    difficulty: 3
+    tags: [application]
+    generator: examQ
+    lessonRef: { tab: math-code, id: string-indexer }
+    prompt: |
+      The same `orders` ({=n} orders):
+
+      {=ordersMd}
+
+      A default `StringIndexer(inputCol='cuisine', outputCol='cuisine_index')` is fitted, then a default
+      `OneHotEncoder(inputCol='cuisine_index', outputCol='cuisine_ohe')`.
+    parts:
+      - type: numeric
+        prompt: 'What index does **{=target}** get?'
+        answer: { var: idx, tol: 0 }
+        hints: ['Most frequent first; equal counts in string (alphabetical) order.']
+        explanation: |
+          {=cuisineCounts}
+
+          Order: {=labelsText}, so {=target} → {=idx}.
+      - type: numeric
+        prompt: 'How long is each `cuisine_ohe` vector?'
+        answer: { var: size, tol: 0 }
+        explanation: '{=k} cuisines, and dropLast removes the last slot: {=size}.'
+      - type: mcq
+        prompt: 'Next week an order arrives with a cuisine the indexer never saw. Which `handleInvalid` gives that row its own extra index instead of failing or dropping it?'
+        options: ['`keep`', '`skip`', '`error`', '`frequencyDesc`']
+        answer: 0
+        optionFeedback:
+          '1': '`skip` drops the row.'
+          '2': '`error` (the default) stops the job.'
+          '3': 'That is a `stringOrderType`, not a `handleInvalid` value.'
+        explanation: '`keep` gives unseen labels the index {=k}, one past the known ones.'
+    hints:
+      - Count each cuisine first.
+    explanation: 'StringIndexer orders by count, ties as text; OneHotEncoder with dropLast gives categories − 1 slots.'
+
+  - id: exam-scale
+    type: case
+    skills: [scaling]
+    difficulty: 3
+    tags: [application]
+    generator: examQ
+    lessonRef: { tab: math-code, id: scalers }
+    prompt: |
+      The same `orders` ({=n} orders):
+
+      {=ordersMd}
+    parts:
+      - type: numeric
+        prompt: 'A default `StandardScaler` is fitted on `delivery_fee`. What does order 1''s fee, {=fee1}, become? (3 dp)'
+        answer: { var: feeScaled, tol: 0.002 }
+        hints: ['Sample standard deviation ($n - 1$); no mean is subtracted by default.']
+        explanation: 'Mean {=feeMean|3}, $s = {=feeS|4}$; ${=fee1} / {=feeS|4} = {=feeScaled|4}$.'
+      - type: numeric
+        prompt: 'A `MinMaxScaler` is fitted on `distance_km`. What does order {=mmOrder}''s distance, {=mmX}, become? (3 dp)'
+        answer: { var: mm, tol: 0.002 }
+        hints: ['(x − min) / (max − min).']
+        explanation: '$({=mmX} - {=lo}) / ({=hi} - {=lo}) = {=mm|4}$.'
+    hints:
+      - Both scalers learn their numbers from the whole column.
+    explanation: 'StandardScaler divides by the sample standard deviation; MinMaxScaler maps min → 0 and max → 1.'
+
+  - id: exam-tokens
+    type: numeric
+    skills: [tokenizing]
+    difficulty: 2
+    tags: [application]
+    generator: examQ
+    lessonRef: { tab: math-code, id: tokenize-filter }
+    prompt: |
+      Each order also has a review:
+
+      {=reviewsMd}
+
+      The reviews go through `RegexTokenizer(pattern='\\W')` and a default `StopWordsRemover` into `filtered`.
+      How many tokens does order {=tr}'s review leave in `filtered`?
+    answer: { var: trKept, tol: 0 }
+    hints:
+      - Split at every non-letter and drop empty pieces.
+      - Then drop stop words such as the, was, and, but, for, it, not.
+    explanation: 'Order {=tr}: [{=trKeptText}], {=trKept} tokens.'
+
+  - id: exam-text
+    type: case
+    skills: [tf-idf, word2vec]
+    difficulty: 3
+    tags: [application]
+    generator: examQ
+    lessonRef: { tab: math-code, id: tf-idf }
+    prompt: |
+      Each order also has a review:
+
+      {=reviewsMd}
+
+      The reviews went through `RegexTokenizer(pattern='\\W')` and a default `StopWordsRemover` into `filtered`.
+    parts:
+      - type: numeric
+        prompt: |
+          The `filtered` column:
+
+          {=filteredMd}
+
+          A `CountVectorizer` and an `IDF` are fitted on it. What IDF does *{=term}* get? (3 dp)
+        answer: { var: idfVal, tol: 0.002 }
+        hints: ['ln((m + 1) / (df + 1)), where df counts reviews, not occurrences.']
+        explanation: '*{=term}* is in {=df} of {=n} reviews: $\ln({=np1}/{=dfp1}) = {=idfVal|4}$.'
+      - type: numeric
+        prompt: |
+          A `Word2Vec(vectorSize=2)` model knows only these words:
+
+          {=vecMd}
+
+          What is the first number of the vector it gives order {=wr}'s tokens, {=wTokens}? (3 dp)
+        answer: { var: wAvg, tol: 0.002 }
+        hints: ['Unknown words add nothing but still count in the divisor.']
+        explanation: 'Sum of the known words'' first numbers: {=wSum|3}; divided by all {=wN} tokens: {=wAvg|4}.'
+    hints:
+      - Work from the review text in the prompt.
+    explanation: 'Tokens, then document frequencies and IDF, then the Word2Vec average over all tokens.'
+
+  - id: exam-concepts
+    type: mcq
+    skills: [fit-transform]
+    difficulty: 2
+    tags: [code]
+    generator: examQ
+    lessonRef: { tab: math-code, id: estimator-transformer }
+    prompt: |
+      For the delivery-orders features, a classmate writes
+      `ohe = OneHotEncoder(inputCol='cuisine_index', outputCol='cuisine_ohe')` and then
+      `orders_ohe = ohe.transform(orders_idx)`. What happens?
+    options:
+      - "AttributeError: 'OneHotEncoder' object has no attribute 'transform'"
+      - 'It returns orders_idx with the new cuisine_ohe column'
+      - 'It fits and transforms in one call'
+      - 'It returns a OneHotEncoderModel'
+    answer: 0
+    optionFeedback:
+      '1': 'OneHotEncoder is an estimator: it must learn the number of categories with fit first.'
+      '2': 'MLlib has no fit-and-transform in one call.'
+      '3': 'Only fit returns a model.'
+    hints:
+      - Does OneHotEncoder learn anything from the data?
+    explanation: '`ohe.fit(orders_idx)` returns a OneHotEncoderModel (it learns categorySizes); the model''s `transform` adds the column.'
+
+  - id: exam-identify
+    type: code-fill
+    skills: [fit-transform, mllib-vectors]
+    difficulty: 2
+    tags: [term]
+    generator: examQ
+    lessonRef: { tab: intuition, id: fit-then-transform }
+    lang: text
+    prompt: Fill in the missing words.
+    code: |
+      A step that must learn from the data first is an __BLANK_1__; its fit returns a fitted __BLANK_2__.
+      Most MLlib models read all of a row's features from one column of type __BLANK_3__, which VectorAssembler builds.
+    blanks:
+      '1': { accept: ['estimator'], hint: 'e…' }
+      '2': { accept: ['model'], hint: 'm…' }
+      '3': { accept: ['vector'], hint: 'v…' }
+    hints:
+      - StringIndexer is one of the first kind; StringIndexerModel is what its fit returns.
+    explanation: 'Estimators have fit, which returns a model (a transformer). Models read one vector column of features.'
