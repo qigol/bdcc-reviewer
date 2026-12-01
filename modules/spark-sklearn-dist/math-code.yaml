@@ -1,0 +1,645 @@
+sections:
+  # =================================================================== 1. fit and predict on the driver
+  - id: linear-predict
+    title: 'A fitted linear model, one prediction'
+    skills: [sklearn-fit-predict]
+    summary: |
+      `fit` learns an [[intercept]] and one [[regression-coefficient]] per [[feature]]. A [[prediction]] starts from
+      the intercept and adds each coefficient times its feature, in the column order used in `fit`.
+    keyFormula: '\hat y = b_0 + b_1 x_{pc} + b_2 x_{dist} + b_3 x_{pay}'
+    data: [trips36]
+    state: { trip: 1 }
+    derive:
+      - { fn: tripsView, in: { table: '@trips36', cols: [passenger_count, trip_distance, payment_type, total_amount], n: 8 }, out: tv }
+      - { fn: predictTrip, in: { table: '@trips36', trip: '@trip' }, out: p }
+      - { fn: realCells, in: { keys: [inf.coef] }, out: rc }
+    live:
+      - id: table
+        widget: Matrix
+        props: { rows: '@tv.rows', cols: '@tv.cols', values: '@tv.values', rowHeader: trip, title: 'The first 8 of the 36 trips' }
+      - id: pick
+        widget: Slider
+        props: { label: 'trip', min: 1, max: 8, step: 1 }
+        bind: { value: trip }
+      - id: coefs
+        widget: Text
+        props:
+          body: |
+            Real output of `print(lr_model.coef_)` and `print(lr_model.intercept_)` after fitting on all 36 trips:
+            {=rc.md}
+    steps:
+      - tex: |
+          \hat y = \anchor{b0}{b_0} + \anchor{b1}{b_1 x_{pc}} + \anchor{b2}{b_2 x_{dist}} + \anchor{b3}{b_3 x_{pay}}
+        say: |
+          $\hat y$ ("y-hat") is the guessed total. $b_0$ is the intercept; $b_1, b_2, b_3$ are the coefficients of
+          passengers ($x_{pc}$), distance ($x_{dist}$) and payment type ($x_{pay}$).
+      - tex: |
+          \hat y = \anchor{b0}{ {=p.b.0|4} } + \anchor{b1}{ {=p.b.1|4} \times {=p.x.0} } + \anchor{b2}{ {=p.b.2|4} \times {=p.x.1} } + \anchor{b3}{ ({=p.b.3|4}) \times {=p.x.2} }
+        say: 'Trip {=trip}, with the real coefficients rounded to 4 decimals.'
+      - tex: |
+          \anchor{yhat}{\hat y} = {=p.y|4} \quad (\text{real } \texttt{predict}: {=p.yReal|4};\ \text{actual total } {=p.actual})
+        say: The hand sum matches the real `predict` to 4 decimals. Step through it.
+    code:
+      lang: python
+      title: Fit on the driver (notebook), then predict one trip by hand
+      source: |
+        """Fit LinearRegression on the driver, then predict one trip by hand."""
+        import pandas as pd
+        from sklearn.linear_model import LinearRegression
+
+        features = ['passenger_count', 'trip_distance', 'payment_type']
+        pdf_trip = pd.read_csv('yellow_tripdata_2017-12.csv', nrows=1000)
+        lr_model = LinearRegression()
+        lr_model.fit(pdf_trip[features], pdf_trip['total_amount'])
+
+
+        def predict_by_hand(model, x):
+            """Add the intercept and each coefficient times its feature.
+
+            Args:
+                model: a fitted LinearRegression (coef_ in the order of `features`).
+                x: one trip's [passenger_count, trip_distance, payment_type].
+            Returns:
+                The predicted total_amount, the same as model.predict for that row.
+            Lecture: predict_by_hand(lr_model, [1, 2.63, 1]) is about 12.6643 (trip 1).
+            """
+            y = model.intercept_            # @a:b0
+            y += model.coef_[0] * x[0]      # @a:b1
+            y += model.coef_[1] * x[1]      # @a:b2
+            y += model.coef_[2] * x[2]      # @a:b3
+            return y                        # @a:yhat
+    links:
+      - { anchor: b0, label: 'intercept b₀', say: '`lr_model.intercept_`: the starting value.' }
+      - { anchor: b1, label: 'passengers term', say: '`coef_[0]` times `passenger_count`.' }
+      - { anchor: b2, label: 'distance term', say: '`coef_[1]` times `trip_distance`: the biggest effect, about \$2.87 per mile.' }
+      - { anchor: b3, label: 'payment term', say: '`coef_[2]` times `payment_type`; negative, because cash trips record no tip.' }
+      - { anchor: yhat, label: 'the prediction ŷ' }
+    trace: { fn: predictTrip, in: { table: '@trips36', trip: '@trip' } }
+    examples: [driver-fit-real, predict-trip-1]
+    pitfalls:
+      - 'Pairing a coefficient with the wrong feature: `coef_` follows the column order given to `fit`, not alphabetical order.'
+      - 'Forgetting the intercept, or dropping the minus sign of a negative coefficient.'
+    examTip: 'Write the prediction as intercept + Σ coefficient × feature, and line the coefficients up with the column list first.'
+    tryIt: [predict-numeric, predict-handcalc]
+
+  # =================================================================== 2. mapInPandas
+  - id: map-in-pandas
+    title: 'Scoring with mapInPandas: one call per partition, one yield per batch'
+    skills: [map-in-pandas-scoring]
+    summary: |
+      [[map-in-pandas]] calls `lr_predict` once per [[spark-partition]] with an [[iterator]] of pandas
+      [[batch|batches]]. The loop [[yield|yields]] one DataFrame of predictions per batch, and Spark stacks them
+      into a column named by the [[ddl-schema-string]].
+    keyFormula: '\text{predictions} = \text{stack}_{p,b}\ \text{predict}(X_{p,b})'
+    state: { batchSize: 36 }
+    derive:
+      - { fn: batchSheet, in: { sizes: [36], batchSize: '@batchSize', upTo: 0 }, out: bs }
+      - { fn: realCell, in: { key: inf.show }, out: rc }
+    live:
+      - id: table
+        widget: Matrix
+        props: { rows: '@bs.rows', cols: '@bs.cols', values: '@bs.values', rowHeader: partition, title: 'df_taxi has 1 partition of 36 rows; each cell is one batch', emptyLabel: '·' }
+      - id: size
+        widget: Slider
+        props: { label: 'maxRecordsPerBatch (36 or more: one batch, like the default 10,000)', min: 4, max: 36, step: 1 }
+        bind: { value: batchSize }
+      - id: out
+        widget: Text
+        props:
+          body: |
+            Real output of the scoring cell (the default batch size is 10,000, so the 36 rows are one batch):
+            {=rc.out}
+    steps:
+      - tex: |
+          \anchor{call}{\text{one call per partition}},\quad \anchor{batch}{X_{p,b}} = \text{batch } b \text{ of partition } p
+        say: Spark calls the function once for each partition and feeds it that partition's batches one by one.
+      - tex: |
+          \anchor{yield}{\hat y_{p,b} = \text{predict}(X_{p,b})}
+        say: Each pass of the loop predicts one batch and yields a DataFrame with one value per row.
+      - tex: |
+          \anchor{concat}{\text{prediction}} = \text{stack}(\hat y_{0,0}, \hat y_{0,1}, \dots) \;:\; {=bs.total} \text{ batch(es) here}
+        say: 'Spark stacks the yielded DataFrames into the `prediction DOUBLE` column. Change the batch size and step through.'
+    code:
+      lang: python
+      title: The notebook's distributed inference
+      source: |
+        """Score the Spark table with the driver's model, batch by batch."""
+        def lr_predict(iterator):                         # @a:call
+            """Predict every batch of one partition.
+
+            Args:
+                iterator: the partition's batches, each a pandas DataFrame
+                    with the three feature columns.
+            Returns:
+                (yields) one pandas DataFrame of predictions per batch.
+            Lecture: on the 36 trips it reproduces lr_model.predict exactly.
+            """
+            for pdf in iterator:                          # @a:batch
+                yield pd.DataFrame(lr_model.predict(pdf))  # @a:yield
+
+
+        (df_taxi
+         .select('passenger_count', 'trip_distance', 'payment_type')
+         .mapInPandas(lr_predict, "prediction DOUBLE")    # @a:concat
+         .show())
+    links:
+      - { anchor: call, label: 'one call per partition', say: 'Spark runs the function inside a task, one task per partition.' }
+      - { anchor: batch, label: 'one batch per loop pass', say: 'Each `pdf` is a pandas DataFrame of at most maxRecordsPerBatch rows.' }
+      - { anchor: yield, label: 'one DataFrame per batch', say: 'The column label is 0, not text, so Spark matches it to the schema by position.' }
+      - { anchor: concat, label: 'stacked into a new table', say: 'The schema string names and types the output column.' }
+    trace: { fn: mapTrace, in: { sizes: [36], batchSize: '@batchSize' } }
+    examples: [batches-default, map-trace-steps]
+    pitfalls:
+      - 'Calling `mapInPandas` on all 8 columns: scikit-learn refuses the 5 names it was not fitted on.'
+      - '`return` instead of `yield`: Spark wants an iterator of DataFrames (UDF_RETURN_TYPE).'
+      - 'Yielding a column named `pred` for the schema `prediction DOUBLE` (RESULT_COLUMN_NAMES_MISMATCH).'
+    examTip: '`select` the exact feature columns, loop over the iterator, `yield` a DataFrame, and give the output schema as a string.'
+    tryIt: [lr-predict-fill, yield-schema-mcq]
+
+  # =================================================================== 3. counting batches
+  - id: count-batches
+    title: 'Counting batches across partitions'
+    skills: [partitions-batches]
+    summary: |
+      Each [[spark-partition]] is cut into [[batch|batches]] of at most $B$ rows (`maxRecordsPerBatch`). Batches
+      never cross partitions, so the count is a sum of rounded-up quotients, one per partition.
+    keyFormula: '\text{batches} = \sum_p \lceil n_p / B \rceil'
+    state: { batchSize: 5 }
+    derive:
+      - { fn: batchSheet, in: { sizes: [12, 12, 12], batchSize: '@batchSize', upTo: 0 }, out: bs }
+      - { fn: batchPlan, in: { sizes: [12, 12, 12], batchSize: '@batchSize' }, out: bp }
+      - { fn: realCell, in: { key: inf.batches }, out: rc }
+    live:
+      - id: table
+        widget: Matrix
+        props: { rows: '@bs.rows', cols: '@bs.cols', values: '@bs.values', rowHeader: partition, title: 'After repartition(3): rows in each batch', emptyLabel: '·' }
+      - id: size
+        widget: Slider
+        props: { label: 'maxRecordsPerBatch (B)', min: 1, max: 12, step: 1 }
+        bind: { value: batchSize }
+      - id: out
+        widget: Text
+        props:
+          body: |
+            Real output with $B = 5$:
+            {=rc.out}
+    steps:
+      - tex: |
+          \anchor{part}{n_p} \text{ rows in partition } p, \quad \anchor{size}{B} \text{ rows per batch at most}
+        say: $n_p$ ("n sub p") is the size of partition $p$; $B$ is the batch limit.
+      - tex: |
+          \anchor{split}{\lceil n_p / B \rceil} \text{ batches in partition } p
+        say: The brackets $\lceil\ \rceil$ mean "round up". The last batch takes the leftover rows.
+      - tex: |
+          \anchor{total}{\text{batches}} = \sum_p \lceil n_p / B \rceil = {=bp.perText} = {=bp.total}
+        say: '$\sum_p$ adds over the partitions. Here 3 partitions of 12 rows.'
+    code:
+      lang: python
+      title: 'The probe: which batches does the function receive?'
+      source: |
+        """List every batch the function receives: partition, batch number, rows."""
+        from pyspark import TaskContext
+
+
+        def batch_sizes(iterator):
+            """Report the size of each batch of one partition.
+
+            Args:
+                iterator: the partition's batches (pandas DataFrames).
+            Returns:
+                (yields) one row per batch: partition id, batch number, row count.
+            Lecture: 3 partitions of 12 rows at B = 5 give 5, 5, 2 each, 9 batches.
+            """
+            part = TaskContext.get().partitionId()        # @a:part
+            for i, pdf in enumerate(iterator):            # @a:split
+                yield pd.DataFrame({'partition': [part], 'batch': [i], 'rows': [len(pdf)]})
+
+
+        spark.conf.set('spark.sql.execution.arrow.maxRecordsPerBatch', 5)   # @a:size
+        (df_taxi
+         .repartition(3)
+         .mapInPandas(batch_sizes, 'partition INT, batch INT, rows INT')
+         .orderBy('partition', 'batch')
+         .show())                                         # @a:total
+    links:
+      - { anchor: part, label: 'partition size nₚ' }
+      - { anchor: size, label: 'batch limit B', say: 'Default 10,000 rows.' }
+      - { anchor: split, label: 'batches of one partition', say: 'One loop pass per batch.' }
+      - { anchor: total, label: 'total batches' }
+    trace: { fn: batchCountTrace, in: { sizes: [12, 12, 12], batchSize: '@batchSize' } }
+    examples: [batches-real, batch-walk-9]
+    pitfalls:
+      - 'Dividing all rows at once ($\lceil 36/5 \rceil = 8$): batches never cross partitions, so it is 9.'
+      - 'Rounding down and losing the last, smaller batch.'
+      - 'Counting batches as calls: the function is called once per partition.'
+    examTip: Round up per partition, then add.
+    tryIt: [batches-numeric, batches-find-error]
+
+  # =================================================================== 4. broadcast and setup once
+  - id: broadcast-once
+    title: 'Send the model once, set it up once per partition'
+    skills: [model-shipping]
+    beyondSlides: true
+    summary: |
+      A [[broadcast-variable]] sends the model to each executor once. In an iterator [[pandas-udf]], a line before
+      the `for` loop runs once per partition (one call) and the loop body once per [[batch]].
+    keyFormula: '\text{setups} = P, \qquad \text{loop passes} = \sum_p \lceil n_p / B \rceil'
+    state: { batchSize: 5 }
+    derive:
+      - { fn: batchSheet, in: { sizes: [12, 12, 12], batchSize: '@batchSize', upTo: 0 }, out: bs }
+      - { fn: setupPlan, in: { sizes: [12, 12, 12], batchSize: '@batchSize' }, out: sp }
+      - { fn: realCell, in: { key: inf.pandas_udf }, out: rc }
+    live:
+      - id: table
+        widget: Matrix
+        props: { rows: '@bs.rows', cols: '@bs.cols', values: '@bs.values', rowHeader: partition, title: 'Loop passes per partition (3 partitions of 12 rows)', emptyLabel: '·' }
+      - id: out
+        widget: Text
+        props:
+          body: |
+            Real output (first 5 rows; the prediction column is added next to the others):
+            {=rc.out}
+    steps:
+      - tex: |
+          \anchor{bc}{\text{one copy of the model per executor}}
+        say: '`sc.broadcast(lr_model)` ships it once; functions read it with `.value`.'
+      - tex: |
+          \anchor{udf}{\text{calls}} = P,\quad \anchor{setup}{\text{setups}} = P = {=sp.before}
+        say: Code before the loop runs once per call, that is once per partition.
+      - tex: |
+          \anchor{loop}{\text{loop passes}} = \sum_p \lceil n_p / B \rceil = {=sp.inside}
+        say: The body of the loop runs once per batch. Put slow setup before the loop.
+    code:
+      lang: python
+      title: 'Broadcast + iterator pandas UDF (beyond the notebook)'
+      source: |
+        """Broadcast the model; read it once per partition in an iterator pandas UDF."""
+        from typing import Iterator, Tuple
+        from pyspark.sql.functions import pandas_udf
+
+        bc_model = sc.broadcast(lr_model)                       # @a:bc
+
+
+        @pandas_udf('double')
+        def predict_udf(batches: Iterator[Tuple[pd.Series, pd.Series, pd.Series]]) -> Iterator[pd.Series]:  # @a:udf
+            """Predict a column, batch by batch, with the broadcast model.
+
+            Args:
+                batches: tuples of three pandas Series (the feature columns), one per batch.
+            Returns:
+                (yields) one pandas Series of predictions per batch.
+            Lecture: the first five predictions equal lr_model.predict's (12.6643, 9.4757, ...).
+            """
+            model = bc_model.value                              # @a:setup
+            for pc, td, pt in batches:                          # @a:loop
+                X = pd.DataFrame({'passenger_count': pc,
+                                  'trip_distance': td,
+                                  'payment_type': pt})
+                yield pd.Series(model.predict(X))
+
+
+        (df_taxi
+         .withColumn('prediction',
+                     predict_udf('passenger_count', 'trip_distance', 'payment_type'))
+         .select('PULocationID', 'trip_distance', 'total_amount', 'prediction')
+         .show(5))
+    links:
+      - { anchor: bc, label: 'broadcast', say: 'Needs a classic SparkContext, `sc`.' }
+      - { anchor: udf, label: 'one call per partition' }
+      - { anchor: setup, label: 'setup before the loop', say: 'Runs once per partition.' }
+      - { anchor: loop, label: 'the loop', say: 'Runs once per batch.' }
+    trace: { fn: setupPlan, in: { sizes: [12, 12, 12], batchSize: '@batchSize' } }
+    examples: [setups-once-per-partition]
+    pitfalls:
+      - 'Reading the model inside the loop: harmless for `.value`, but slow work there (loading a file, building a big object) repeats for every batch.'
+      - 'Expecting `sc` on Spark Connect (Databricks serverless): `sc.broadcast` needs a classic session.'
+    examTip: The closure already carries the model; broadcast makes "once per executor" explicit and reusable.
+    tryIt: [setups-handcalc, broadcast-fill]
+
+  # =================================================================== 5. one model per zone
+  - id: fit-per-group
+    title: 'One model per zone with applyInPandas'
+    skills: [per-group-training, result-schema]
+    summary: |
+      [[group-by]] collects each zone's trips; [[apply-in-pandas]] hands each group to `fit_models` as one pandas
+      DataFrame. The function fits on that group only and returns one row, so $G$ groups give $G$ rows, typed by
+      the [[ddl-schema-string]].
+    keyFormula: 'm_g = \text{fit}(D_g)\ \text{for each group } g, \qquad \text{rows out} = G'
+    data: [trips36]
+    derive:
+      - { fn: zoneSheet, in: { table: '@trips36', upTo: 0 }, out: zs }
+      - { fn: zoneSheet, in: { table: '@trips36', upTo: 3 }, out: full }
+      - { fn: realCell, in: { key: train.show_full }, out: rc }
+    live:
+      - id: table
+        widget: Matrix
+        props: { rows: '@zs.rows', cols: '@zs.cols', values: '@zs.values', rowHeader: zone, title: 'One fitted model per pickup zone (coefficients pc, dist, pay)' }
+      - id: out
+        widget: Text
+        props:
+          body: |
+            Real output of `df_lr_models_trained.show(truncate=False)`:
+            {=rc.out}
+    steps:
+      - tex: |
+          D = \anchor{group}{D_{138} \cup D_{161} \cup D_{237}}
+        say: $D$ is the whole table; $D_g$ ("D sub g") holds the trips of zone $g$.
+      - tex: |
+          \anchor{fit}{m_g = \text{fit}(D_g)} \;\to\; \anchor{row}{(g,\ \text{coef}_g,\ b_{0,g})}
+        say: Each group gets its own model $m_g$, fitted on its 12 trips, and returns one row.
+      - tex: |
+          \anchor{rows}{\text{rows out}} = G = {=full.groups}, \quad \anchor{schema}{\texttt{PULocationID STRING, coef ARRAY<DOUBLE>, intercept DOUBLE}}
+        say: The schema string types the three returned columns. Step through the groups.
+    code:
+      lang: python
+      title: The notebook's distributed training
+      source: |
+        """Fit one LinearRegression per pickup zone with applyInPandas."""
+        def fit_models(pdf):
+            """Fit a model on one zone's trips and return its numbers.
+
+            Args:
+                pdf: all trips of one PULocationID, as a pandas DataFrame (index from 0).
+            Returns:
+                A one-row DataFrame: the zone, coef_ (3 numbers), intercept_.
+            Lecture: zone 161 gives coef [-0.3093, 2.5361, -0.5083], intercept 5.9535.
+            """
+            lr_model = LinearRegression()
+            lr_model.fit(                                  # @a:fit
+                pdf[['passenger_count', 'trip_distance', 'payment_type']],
+                pdf['total_amount']
+            )
+            return pd.DataFrame(                           # @a:row
+                [[pdf['PULocationID'][0], lr_model.coef_, lr_model.intercept_]],
+                columns=['PULocationID', 'coef', 'intercept']
+            )
+
+
+        df_lr_models_trained = (df_taxi
+         .groupby('PULocationID')                          # @a:group
+         .applyInPandas(                                   # @a:rows
+             fit_models,
+             # @a schema
+             """
+             PULocationID STRING,
+             coef ARRAY<DOUBLE>,
+             intercept DOUBLE
+             """
+             # @end
+         ))
+        df_lr_models_trained.show(truncate=False)
+    links:
+      - { anchor: group, label: 'groups by zone', say: 'Every partition held all three zones; groupby moves each zone''s trips together.' }
+      - { anchor: fit, label: 'fit on one group', say: 'A fresh LinearRegression per call.' }
+      - { anchor: row, label: 'one row back', say: '`pdf[''PULocationID''][0]` works because each group''s index starts at 0.' }
+      - { anchor: rows, label: 'G rows out' }
+      - { anchor: schema, label: 'the schema string', say: 'Text zone ids → STRING; the coef_ array → ARRAY<DOUBLE>.' }
+    trace: { fn: fitModelsTrace, in: { table: '@trips36' } }
+    examples: [zone-fits-real, zone-sheet-161, zone-walk-3]
+    pitfalls:
+      - '`coef DOUBLE` for an array: Arrow cannot convert it (real error).'
+      - '`PULocationID INT` when the zone ids are text: Arrow cannot convert ''138'' to int32 (real error).'
+      - '`df_taxi.applyInPandas(...)` without `groupby`: not supported on a DataFrame.'
+    examTip: 'One group in, one (or a few) rows out: the schema describes what you return, not what you receive.'
+    tryIt: [fit-models-fill, groups-numeric, schema-match]
+
+  # =================================================================== 6. R² per zone
+  - id: r2-per-group
+    title: 'Scoring each zone''s model: R² per group'
+    skills: [per-group-training]
+    beyondSlides: true
+    summary: |
+      A group function can return metrics instead of coefficients. [[r-squared]] compares the squared misses of the
+      zone's model with the squared spread around the zone's mean: 1 means every trip was hit exactly.
+    keyFormula: 'R^2 = 1 - \frac{\sum_i (y_i - \hat y_i)^2}{\sum_i (y_i - \bar y)^2}'
+    data: [trips36]
+    state: { zone: '161' }
+    derive:
+      - { fn: r2Sheet, in: { table: '@trips36', zone: '@zone' }, out: rs }
+      - { fn: realCell, in: { key: train.metrics }, out: rc }
+    live:
+      - id: table
+        widget: Matrix
+        props: { rows: '@rs.rows', cols: '@rs.cols', values: '@rs.values', rowHeader: trip, title: 'Zone 161: actual, predicted, squared miss, squared spread' }
+      - id: out
+        widget: Text
+        props:
+          body: |
+            Real output (the cell returns `m.score(X, y)`, the same R²):
+            {=rc.out}
+    steps:
+      - tex: |
+          \anchor{mean}{\bar y} = \frac{1}{n}\sum_i y_i = {=rs.mean|4}
+        say: $\bar y$ ("y-bar") is the zone's mean total; $n$ is its number of trips.
+      - tex: |
+          \anchor{sums}{SS_{res} = \sum_i (y_i - \hat y_i)^2 = {=rs.ssRes|4}, \quad SS_{tot} = \sum_i (y_i - \bar y)^2 = {=rs.ssTot|4}}
+        say: The model's squared misses, and the squared misses of always guessing the mean.
+      - tex: |
+          \anchor{r2}{R^2} = 1 - \frac{ {=rs.ssRes|4} }{ {=rs.ssTot|4} } = {=rs.r2|4}
+        say: The share of the spread the zone's model explains.
+    code:
+      lang: python
+      title: 'Return metrics per group (beyond the notebook)'
+      source: |
+        """Fit each zone's model and return its size and R-squared."""
+        def fit_score(pdf):
+            """Fit on one zone and score the fit on the same trips.
+
+            Args:
+                pdf: all trips of one PULocationID.
+            Returns:
+                One row: the zone, its number of trips, R-squared of its model.
+            Lecture: zone 161 has 12 trips and R-squared 0.9383.
+            """
+            X = pdf[['passenger_count', 'trip_distance', 'payment_type']]
+            y = pdf['total_amount']
+            m = LinearRegression().fit(X, y)
+            y_bar = y.mean()                               # @a:mean
+            ss_res = ((y - m.predict(X)) ** 2).sum()       # @a:sums
+            ss_tot = ((y - y_bar) ** 2).sum()              # @a:sums
+            r2 = 1 - ss_res / ss_tot                       # @a:r2
+            return pd.DataFrame({'PULocationID': [pdf['PULocationID'][0]],
+                                 'n': [len(pdf)], 'r2': [r2]})
+
+
+        (df_taxi
+         .groupby('PULocationID')
+         .applyInPandas(fit_score, 'PULocationID STRING, n INT, r2 DOUBLE')
+         .orderBy('PULocationID')
+         .show())
+    links:
+      - { anchor: mean, label: 'the mean ȳ' }
+      - { anchor: sums, label: 'two sums of squares' }
+      - { anchor: r2, label: 'R²', say: '`m.score(X, y)` returns the same number.' }
+    trace: { fn: r2Trace, in: { table: '@trips36', zone: '@zone' } }
+    examples: [zone-r2-real, r2-small]
+    pitfalls:
+      - 'Swapping the ratio: $SS_{res}/SS_{tot}$ is the share **not** explained.'
+      - 'Reading a high R² on the training trips as proof the model works on new trips: it was scored on the rows it learned from.'
+    examTip: R² = 1 − (squared misses) / (squared spread around the mean).
+    tryIt: [r2-handcalc]
+
+  # =================================================================== 7. grid search
+  - id: grid-search
+    title: 'GridSearchCV: candidates × folds + 1'
+    skills: [grid-search-cv]
+    summary: |
+      [[grid-search]] tries every combination of [[hyperparameter]] values. [[cross-validation]] fits each candidate
+      once per [[cv-fold]] and averages the scores; the best candidate is refitted on the whole [[training-set]].
+    keyFormula: '\text{fits} = \Big(\prod_h |V_h|\Big) \times k + 1'
+    derive:
+      - { fn: gridSheet, in: { upTo: 0 }, out: gs }
+      - { fn: gridSheet, in: { upTo: 9 }, out: full }
+      - { fn: splitPlan, in: { n: 36, testSize: 0.25, cv: 5 }, out: sp }
+      - { fn: realCells, in: { keys: [tune.shapes, tune.folds, tune.results] }, out: rc }
+    live:
+      - id: table
+        widget: Matrix
+        props: { rows: '@gs.rows', cols: '@gs.cols', values: '@gs.values', rowHeader: 'max_depth', title: 'Mean cross-validated R² of each candidate' }
+      - id: out
+        widget: Text
+        props:
+          body: |
+            Real outputs: the split, the fold sizes, and the search results.
+            {=rc.md}
+    steps:
+      - tex: |
+          \anchor{grid}{\text{candidates}} = |\{2, 5, 10\}| \times |\{20, 50, 100\}| = 3 \times 3 = 9
+        say: '$|V_h|$ is the number of values listed for hyperparameter $h$; $\prod$ multiplies them.'
+      - tex: |
+          \anchor{fold}{9 \times k} = 9 \times 5 = 45 \text{ fits}, \quad \anchor{mean}{\text{score} = \tfrac{1}{5}\sum_{\text{folds}} R^2}
+        say: '$k$ is `cv`. The {=sp.nTrain} training trips form folds of {=sp.foldText} rows.'
+      - tex: |
+          45 + \anchor{refit}{1} = 46 \text{ fits}; \text{ best: max\_depth } {=full.bestDepth}, \text{ n\_estimators } {=full.bestTrees}
+        say: The winner is refitted on all training trips. Step through the loops.
+    code:
+      lang: python
+      title: 'What GridSearchCV(rf, grid, cv=5).fit does, as plain loops'
+      source: |
+        """GridSearchCV written out as loops (same choice on the 27 training trips)."""
+        from itertools import product
+        from sklearn.base import clone
+        from sklearn.model_selection import KFold
+
+
+        def grid_search(rf, grid, X, y, cv=5):
+            """Cross-validate every candidate, keep the best, refit it.
+
+            Args:
+                rf: the estimator to tune; grid: lists of values per hyperparameter;
+                X, y: the training rows; cv: the number of folds.
+            Returns:
+                The refitted best model, its (max_depth, n_estimators), its mean score.
+            Lecture: picks (5, 50) with mean R-squared 0.9461, as GridSearchCV did.
+            """
+            best, best_score = None, -float('inf')
+            for depth, trees in product(grid['max_depth'], grid['n_estimators']):  # @a:grid
+                scores = []
+                for train_idx, test_idx in KFold(cv).split(X):     # @a:fold
+                    m = clone(rf).set_params(max_depth=depth, n_estimators=trees)
+                    m.fit(X.iloc[train_idx], y.iloc[train_idx])
+                    scores.append(m.score(X.iloc[test_idx], y.iloc[test_idx]))
+                mean = sum(scores) / len(scores)                    # @a:mean
+                if mean > best_score:
+                    best, best_score = (depth, trees), mean
+            final = clone(rf).set_params(max_depth=best[0], n_estimators=best[1])
+            final.fit(X, y)                                         # @a:refit
+            return final, best, best_score
+    extraCode:
+      - lang: python
+        title: The notebook's tuning cell
+        source: |
+          from sklearn.model_selection import train_test_split, GridSearchCV
+          from sklearn.ensemble import RandomForestRegressor
+          X_train, X_test, y_train, y_test = train_test_split(
+              pdf_trip[['passenger_count', 'trip_distance', 'payment_type']],
+              pdf_trip['total_amount'],
+              random_state=143
+          )
+
+          rf = RandomForestRegressor(random_state=143)
+          gscv = GridSearchCV(
+              rf,
+              {
+                  'max_depth': [2, 5, 10],
+                  'n_estimators': [20, 50, 100]
+              },
+              cv=5
+          )
+
+          with parallel_backend('spark', n_jobs=4):
+              gscv.fit(X_train, y_train)
+
+          print(gscv.best_estimator_.get_params())
+    links:
+      - { anchor: grid, label: 'every combination', say: '`product` pairs each max_depth with each n_estimators.' }
+      - { anchor: fold, label: 'one fit per fold', say: 'Fit on 4 folds, score on the fifth.' }
+      - { anchor: mean, label: 'mean score', say: 'R² for a regressor.' }
+      - { anchor: refit, label: 'the refit', say: 'GridSearchCV does this when refit=True (the default).' }
+    trace: { fn: gridTrace, in: { cv: 5 } }
+    examples: [grid-46, grid-best-real, grid-trace-46, split-36]
+    pitfalls:
+      - 'Adding the list lengths (3 + 3) instead of multiplying them.'
+      - 'Forgetting the refit, or the folds.'
+      - 'Rounding the test part down: scikit-learn takes $\lceil 0.25 n \rceil$.'
+    examTip: 'fits = (product of list lengths) × cv + 1.'
+    tryIt: [grid-fits-numeric, split-handcalc]
+
+  # =================================================================== 8. joblib on Spark
+  - id: joblib-backend
+    title: 'joblib''s Spark backend: the same fits, run as Spark tasks'
+    skills: [joblib-spark, choose-approach]
+    summary: |
+      [[joblib]] runs scikit-learn's independent fits. After `register_spark()`, the `'spark'`
+      [[parallel-backend]] runs them as Spark tasks, at most `n_jobs` at once. The results equal a plain run; only
+      where the fits run changes. Many independent fits suit this; one fit on huge data needs [[mllib]].
+    keyFormula: '\text{busiest slot} \ge \lceil \text{fits} / n_{jobs} \rceil'
+    derive:
+      - { fn: slotSheet, in: { fits: 45, nJobs: 4, upTo: 0 }, out: ss }
+      - { fn: slotPlan, in: { fits: 45, nJobs: 4 }, out: sl }
+      - { fn: realCells, in: { keys: [tune.serial] }, out: rc }
+    live:
+      - id: table
+        widget: Matrix
+        props: { rows: '@ss.rows', cols: '@ss.cols', values: '@ss.values', rowHeader: slot, title: 'The 45 search fits on 4 slots, if every fit took the same time', emptyLabel: '·' }
+      - id: out
+        widget: Text
+        props:
+          body: |
+            Real check: the same search without the Spark backend gives the same best parameters and scores.
+            {=rc.md}
+    steps:
+      - tex: |
+          \anchor{backend}{\texttt{'spark'}} \text{ backend: each fit runs as a Spark task}
+        say: The fits are the same as before; joblib only hands them to Spark instead of local processes.
+      - tex: |
+          \anchor{fits}{45} \text{ fits}, \text{ at most } \anchor{jobs}{n_{jobs} = 4} \text{ at once}
+        say: $n_{jobs}$ caps how many fits run side by side.
+      - tex: |
+          \text{busiest slot} \ge \lceil \anchor{fits}{45} / \anchor{jobs}{4} \rceil = {=sl.busiest}
+        say: Some slot must run at least 12 fits. The refit runs afterwards on the driver.
+    code:
+      lang: python
+      title: 'The notebook''s joblibspark cells'
+      source: |
+        """Run the grid search's fits on Spark through joblib."""
+        from joblib import parallel_backend
+        from joblibspark import register_spark
+
+        register_spark()                                  # @a:backend
+
+        with parallel_backend('spark', n_jobs=4):         # @a:jobs
+            gscv.fit(X_train, y_train)                    # @a:fits
+
+        print(gscv.best_estimator_.get_params())
+    links:
+      - { anchor: backend, label: 'the Spark backend', say: 'Without register_spark(), joblib does not know the name ''spark''.' }
+      - { anchor: jobs, label: 'n_jobs', say: 'How many fits may run at once.' }
+      - { anchor: fits, label: 'the 45 search fits' }
+    trace: { fn: slotTrace, in: { fits: 45, nJobs: 4 } }
+    examples: [slots-45-4]
+    pitfalls:
+      - 'Thinking Spark splits one fit''s rows: every fit still trains on its own folds on one executor.'
+      - 'Calling `parallel_backend(''spark'')` before `register_spark()`, or misspelling the name: joblib lists the backends it knows.'
+    examTip: 'joblibspark parallelizes many fits; it does not make one fit bigger. For one model on huge data, use MLlib.'
+    tryIt: [joblib-fill, slots-numeric, tool-mcq]

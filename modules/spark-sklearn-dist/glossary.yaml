@@ -1,0 +1,263 @@
+terms:
+  # ---- scene one-machine-model
+  - id: model
+    term: model
+    short: A recipe with adjustable numbers that turns the facts we know about a case into a guess about what we want to know.
+    long: |
+      Here the recipe is a [[linear-regression]]: it reads three [[feature|features]] of a taxi trip and guesses the
+      trip's total. [[training]] sets its numbers; afterwards it makes a [[prediction]] for any new trip.
+    related: [feature, target, training, prediction]
+  - id: feature
+    term: Feature
+    short: One piece of information the model reads about each case, such as a trip's distance or its number of passengers.
+    long: |
+      The notebook's model reads three features: `passenger_count`, `trip_distance` and `payment_type`. The model
+      remembers their names and order from [[training]], which matters when Spark later hands it a batch of rows.
+    related: [model, target, regression-coefficient]
+  - id: target
+    term: target
+    short: The correct answer for a training example, the value the model learns to guess. Here, a trip's total_amount.
+    related: [feature, training, prediction]
+  - id: training
+    term: training
+    aka: [fitting, fit]
+    short: Adjusting a model's numbers using examples with known answers, so its guesses get closer to those answers.
+    long: |
+      In [[scikit-learn]], training is the `fit(X, y)` call: `X` holds the [[feature|features]], `y` the
+      [[target]]. A fitted [[linear-regression]] keeps what it learned in `coef_` and `intercept_`.
+    related: [model, scikit-learn, training-set]
+  - id: scikit-learn
+    term: scikit-learn
+    aka: [sklearn]
+    short: A Python library of ready-made models, each with fit to learn from data and predict to make guesses, for data on one computer.
+    long: |
+      scikit-learn works on [[pandas]] tables and arrays in one machine's memory. Spark does not replace it here:
+      Spark only decides where and on which rows its `fit` and `predict` run.
+    related: [model, training, pandas, mllib]
+  - id: linear-regression
+    term: Linear regression
+    short: A model that predicts a number by adding up each input column times a learned weight.
+    long: |
+      $\hat y = b_0 + b_1 x_1 + b_2 x_2 + b_3 x_3$: the [[intercept]] $b_0$ plus each
+      [[regression-coefficient]] times its [[feature]]. scikit-learn's `LinearRegression` picks the numbers that make
+      the squared misses on the training rows as small as possible.
+    formula: '\hat y = b_0 + b_1 x_1 + \dots + b_k x_k'
+    related: [regression-coefficient, intercept, prediction]
+  - id: regression-coefficient
+    term: Regression coefficient
+    aka: [coefficient, coef_]
+    short: The learned weight of one feature in a linear model, how much the prediction changes when that feature goes up by 1.
+    long: |
+      `lr_model.coef_` lists one coefficient per [[feature]], in the order the columns were given to `fit`. A
+      negative coefficient lowers the [[prediction]] as its feature grows.
+    related: [linear-regression, intercept, feature]
+  - id: intercept
+    term: Intercept
+    aka: [intercept_]
+    short: The fitted line's value when every input is zero; the starting point a linear prediction adds the weighted inputs to.
+    related: [linear-regression, regression-coefficient]
+  - id: prediction
+    term: prediction
+    short: The value the model gives back for a case. We write it ŷ ("y-hat") to tell it apart from the true answer.
+    related: [model, target, linear-regression]
+  - id: pandas
+    term: pandas
+    short: "A Python library for tables and columns that fit in one computer's memory. It is imported as pd."
+    long: |
+      A pandas DataFrame is what [[scikit-learn]] reads. In this module Spark cuts its big table into pandas pieces
+      ([[batch|batches]] or groups) and hands one piece at a time to your function.
+    related: [scikit-learn, dataframe, batch]
+
+  # ---- scene score-on-spark
+  - id: dataframe
+    term: DataFrame
+    short: A table of rows with named columns. Spark spreads its rows across many computers so they can work on it together.
+    long: |
+      A Spark DataFrame lives across the [[executor|executors]], not in your notebook. A [[pandas]] DataFrame lives in
+      one computer's memory. `mapInPandas` turns pieces of the first into the second.
+    related: [driver, executor, pandas, spark-partition]
+  - id: driver
+    term: Driver
+    short: The part of Spark that plans the work, splits it into small tasks and hands them out, like a head chef.
+    long: |
+      Your notebook runs on the driver, so the model fitted in the notebook lives there. To score on the
+      [[executor|executors]], Spark has to send the model to them.
+    related: [executor, closure, broadcast-variable]
+  - id: executor
+    term: Executor
+    short: A worker on the cluster that runs tasks on its own slice of the data, like a line cook.
+    related: [driver, spark-partition]
+  - id: map-in-pandas
+    term: mapInPandas
+    short: Runs a Python function on a Spark table piece by piece; the function gets pandas DataFrames through an iterator and yields pandas DataFrames back.
+    long: |
+      `df.mapInPandas(func, schema)`: Spark calls `func` once per [[spark-partition]], with an [[iterator]] of
+      [[batch|batches]]. Every DataFrame the function [[yield|yields]] must match the [[ddl-schema-string]]. The rows
+      out need not match the rows in.
+    related: [iterator, yield, ddl-schema-string, batch]
+  - id: iterator
+    term: Iterator
+    short: 'Something a for loop can take items from one at a time. An iterator UDF receives its batches through one.'
+    related: [yield, map-in-pandas, batch]
+  - id: yield
+    term: yield
+    short: 'Like return, but the function hands back one result and keeps going, ready to hand back the next one.'
+    long: |
+      With `yield` inside the `for` loop, `lr_predict` sends back one DataFrame of predictions per [[batch]].
+      With `return`, the function stops after the first batch and hands back a single DataFrame, which Spark rejects.
+    related: [iterator, map-in-pandas]
+  - id: ddl-schema-string
+    term: DDL schema string
+    short: 'A text that lists column names and types, such as "PULocationID STRING, coef ARRAY<DOUBLE>, intercept DOUBLE".'
+    long: |
+      `mapInPandas` and `applyInPandas` cannot guess what your function returns, so you declare it. Names must match
+      the returned pandas columns, and every value must be convertible to the declared type through
+      [[apache-arrow]].
+    related: [map-in-pandas, apply-in-pandas, apache-arrow]
+
+  # ---- scene partitions-and-batches
+  - id: spark-partition
+    term: Partition (Spark)
+    aka: [partition]
+    short: One slice of a Spark table's rows, handled by one task on one executor; more slices let more workers run at once.
+    long: |
+      `df.rdd.getNumPartitions()` counts them; `repartition(3)` reshuffles the rows into 3. A partition is not a
+      group: after `repartition(3)` every partition held trips from all three pickup zones.
+    related: [executor, batch, dataframe]
+  - id: batch
+    term: Batch
+    short: A group of rows that Spark hands to Python in one go, as one pandas DataFrame; a partition is cut into one or more.
+    long: |
+      Batches hold at most `spark.sql.execution.arrow.maxRecordsPerBatch` rows (10,000 by default) and never cross a
+      [[spark-partition]]. A partition of 12 rows at 5 per batch gives batches of 5, 5 and 2.
+    formula: '\text{batches} = \sum_p \lceil n_p / B \rceil'
+    related: [spark-partition, apache-arrow, iterator]
+  - id: apache-arrow
+    term: Apache Arrow
+    short: 'A shared column format both Spark and Python understand, so many rows can cross between them in one go.'
+    related: [batch, ddl-schema-string, pandas]
+
+  # ---- scene ship-the-model
+  - id: pickle
+    term: Pickle
+    short: "Python's own way of turning a value into bytes and back, so it can be sent to another computer."
+    related: [closure, broadcast-variable]
+  - id: closure
+    term: Closure
+    short: A function together with the outside variables it uses; Spark pickles both and sends them to the executors.
+    long: |
+      `lr_predict` uses `lr_model`, which is defined outside it on the [[driver]]. Spark [[pickle|pickles]] the function
+      with that model, so each executor gets its own copy and can call `predict`.
+    related: [pickle, driver, broadcast-variable]
+  - id: broadcast-variable
+    term: Broadcast variable
+    aka: [sc.broadcast]
+    short: A read-only value that Spark sends once to every executor; tasks read it with .value instead of carrying their own copy.
+    long: |
+      `bc_model = sc.broadcast(lr_model)` ships the model once per executor. A function reads it with
+      `bc_model.value`. It needs a classic SparkContext (`sc`). It is an explicit alternative to letting the
+      [[closure]] carry the model.
+    related: [closure, pickle, executor, pandas-udf]
+  - id: pandas-udf
+    term: Pandas UDF
+    short: 'A UDF that receives a whole batch of rows as pandas objects and returns pandas objects, instead of one row at a time.'
+    long: |
+      The iterator form, `Iterator[Tuple[pd.Series, ...]] -> Iterator[pd.Series]`, adds a prediction column with
+      `withColumn` and keeps every other column. Code before its `for` loop runs once per partition.
+    related: [map-in-pandas, iterator, broadcast-variable]
+
+  # ---- scene one-model-per-zone
+  - id: group-by
+    term: groupBy
+    aka: [groupby]
+    short: Puts rows with equal values in the chosen columns into one group, so that each group can be counted or summarized.
+    related: [apply-in-pandas, spark-partition]
+  - id: apply-in-pandas
+    term: applyInPandas
+    short: 'Runs a plain Python function on each group as a whole pandas DataFrame, and stacks the DataFrames it returns.'
+    long: |
+      `df.groupby('PULocationID').applyInPandas(fit_models, schema)` fits one [[model]] per zone. Each group's
+      DataFrame starts at index 0, so `pdf['PULocationID'][0]` reads the group's key. Without
+      [[group-by]] there is no `applyInPandas` on a DataFrame.
+    related: [group-by, ddl-schema-string, map-in-pandas, r-squared]
+  - id: r-squared
+    term: R-squared
+    aka: [R², coefficient of determination]
+    short: 'The share of the ups and downs in the target that the model explains, from 0 (none) to 1 (all).'
+    formula: 'R^2 = 1 - \frac{SS_{res}}{SS_{tot}}'
+    long: |
+      $SS_{res}$ adds the squared misses (actual − [[prediction]]); $SS_{tot}$ adds the squared distances from the
+      mean. scikit-learn's `score` returns R² for regressors, and GridSearchCV ranks candidates by it.
+    related: [prediction, linear-regression, cross-validation]
+
+  # ---- scene grid-of-settings
+  - id: hyperparameter
+    term: hyperparameter
+    short: A setting we choose before or around training, such as the learning rate or dropout rate, rather than one training learns.
+    long: |
+      For a [[random-forest]], `max_depth` (how deep each tree may grow) and `n_estimators` (how many trees) are
+      hyperparameters. [[grid-search]] tries several values and keeps the best.
+    related: [random-forest, grid-search, training]
+  - id: random-forest
+    term: Random forest
+    short: Many decision trees, each trained a little differently, whose answers are averaged into one prediction.
+    related: [hyperparameter, model]
+  - id: training-set
+    term: Training set
+    short: The part of the data the model learns from.
+    long: |
+      `train_test_split` keeps 75% of the rows for training by default. [[cross-validation]] then cuts the training
+      set into [[cv-fold|folds]]; the [[test-set]] is not touched until the end.
+    related: [test-set, cross-validation]
+  - id: test-set
+    term: Test set
+    short: Data kept aside and never shown during learning, used at the end to check how well the model really does.
+    related: [training-set, grid-search]
+  - id: grid-search
+    term: Grid search
+    aka: [GridSearchCV]
+    short: Trying every combination of chosen hyperparameter values and keeping the combination with the best validation score.
+    long: |
+      Two lists of 3 values give 3 × 3 = 9 candidates. Each is scored with [[cross-validation]]; with `cv=5` that
+      is 45 fits, plus one refit of the winner on the whole [[training-set]].
+    formula: '\text{fits} = \Big(\prod_h |V_h|\Big) \times k + 1'
+    related: [hyperparameter, cross-validation, parallel-backend]
+  - id: cross-validation
+    term: Cross-validation
+    aka: [CV, k-fold cross-validation]
+    short: Scoring a model by cutting the training rows into k parts, training on k−1 of them and testing on the one left out, k times.
+    related: [cv-fold, grid-search, training-set]
+  - id: cv-fold
+    term: Fold
+    aka: [cross-validation fold]
+    short: One of the k nearly equal parts cross-validation cuts the training rows into; each part is the scoring part once.
+    long: |
+      27 rows in 5 folds: $27 = 5 \times 5 + 2$, so the first 2 folds get 6 rows and the other 3 get 5.
+    related: [cross-validation, training-set]
+
+  # ---- scene joblib-on-spark
+  - id: joblib
+    term: joblib
+    short: The Python library scikit-learn uses to run many independent jobs side by side, such as the fits of a grid search.
+    long: |
+      `n_jobs` says how many jobs may run at the same time. Where they run is decided by joblib's
+      [[parallel-backend]]: local processes by default, Spark tasks after `register_spark()`.
+    related: [parallel-backend, grid-search]
+  - id: parallel-backend
+    term: Parallel backend
+    aka: [joblibspark, register_spark]
+    short: The engine that actually runs joblib's jobs. joblibspark adds one called spark that runs them as tasks on the cluster's executors.
+    long: |
+      `register_spark()` adds the `'spark'` backend; `with parallel_backend('spark', n_jobs=4):` sends the
+      [[grid-search]]'s fits to Spark. The results are the same as a plain run: only the place where each fit runs changes.
+    related: [joblib, grid-search, executor]
+
+  # ---- scene which-tool
+  - id: mllib
+    term: MLlib
+    aka: [Spark MLlib, pyspark.ml]
+    short: Spark's own machine-learning library, whose models train on a whole distributed table at once across the cluster.
+    long: |
+      MLlib fits **one** model on data too big for one machine. Distributed [[scikit-learn]] does something else:
+      it runs many ordinary scikit-learn fits or predictions, each on data that fits in one machine.
+    related: [scikit-learn, dataframe, apply-in-pandas]

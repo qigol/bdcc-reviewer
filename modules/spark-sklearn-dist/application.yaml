@@ -1,0 +1,311 @@
+intro: |
+  Fitting a model is quick; using it on every row of a big table, fitting one per group, or trying many settings is
+  where the time goes. Spark can spread that work over a cluster while each piece stays an ordinary scikit-learn
+  call. In this case you make each decision the notebook makes, and see the real result of every wrong turn.
+case:
+  id: fleet-night
+  title: A December night shift for the fleet analytics team
+  story: |
+    A taxi fleet's analytics team has December's trip file, millions of rows, on the cluster. Tonight they must
+    (1) guess the total of every trip with last month's model, (2) give each pickup zone its own fare model, and
+    (3) tune a random forest for next month. They rehearse on our 36-trip sample, which has the same columns.
+  data: [trips36]
+  derive:
+    - { fn: realCell, in: { key: inf.read }, out: read }
+    - { fn: realCell, in: { key: inf.show }, out: ok }
+    - { fn: realCell, in: { key: inf.all_columns }, out: noSel }
+    - { fn: realCell, in: { key: inf.return_not_yield }, out: ret }
+    - { fn: realCell, in: { key: inf.wrong_name }, out: wname }
+    - { fn: realCell, in: { key: inf.batches }, out: b5 }
+    - { fn: realCell, in: { key: train.show_full }, out: zones }
+    - { fn: zoneSheet, in: { table: '@trips36', upTo: 3 }, out: zm }
+    - { fn: zonePredict, in: { table: '@trips36', zone: '138', other: '161', x: [1, 9, 1] }, out: zp }
+    - { fn: realCell, in: { key: train.bad_schema }, out: badc }
+    - { fn: realCell, in: { key: train.int_key }, out: badk }
+    - { fn: realCell, in: { key: train.no_groupby }, out: nog }
+    - { fn: realCells, in: { keys: [tune.count, tune.refit] }, out: count }
+    - { fn: realCells, in: { keys: [tune.best, tune.test_score] }, out: best }
+  cells:
+    - id: read
+      title: 1. Read the file
+      say: |
+        The team reads the CSV exactly as the notebook does: `header=True`, then `total_amount` cast with
+        `astype('float')`. Before scoring, check what the model's three [[feature|features]] look like to Spark.
+      stage:
+        - id: read-code
+          widget: Code
+          props: { source: '@read.code', lang: python, title: 'Reading the trips' }
+        - id: read-out
+          widget: Text
+          hidden: true
+          props:
+            body: |
+              Real output:
+              {=read.out}
+      decision:
+        prompt: A teammate wants `trip_distance` to arrive as a number, not text. Which one change to the read does that?
+        type: mcq
+        options:
+          - "Add `inferSchema=True` to `spark.read.csv(...)`"
+          - "Remove `header=True`"
+          - "Remove `.cache()`"
+          - "Remove `.limit(10000)`"
+        answer: 0
+        optionFeedback:
+          '1': 'Without the header, the column names are lost and every column is still text.'
+          '2': 'cache keeps the rows in memory; it never changes a type.'
+          '3': 'limit only keeps fewer rows; the types stay the same.'
+        model: |
+          With `header=True` alone every column is read as `string`; only `total_amount` is cast afterwards (the real
+          schema appears after you answer). `inferSchema=True` (or an explicit schema) makes Spark read numbers as
+          numbers. Even as text, scikit-learn converts `'2.63'` itself, so the notebook's scoring still works.
+
+    - id: score
+      title: 2. Score every trip
+      say: |
+        `lr_model` was fitted on the driver on `passenger_count`, `trip_distance` and `payment_type`. A teammate
+        offers four versions of the scoring cell. All of them define `lr_predict` with a loop over the
+        [[iterator]].
+      decision:
+        prompt: Which version scores every trip?
+        type: mcq
+        options:
+          - 'select the three features, then `mapInPandas(lr_predict, "prediction DOUBLE")`, with `yield pd.DataFrame(lr_model.predict(pdf))`'
+          - '`df_taxi.mapInPandas(lr_predict, "prediction DOUBLE")` on all columns, with the same `yield`'
+          - 'select the three features, but the loop says `return pd.DataFrame(lr_model.predict(pdf))`'
+          - 'select the three features, and yield `pd.DataFrame({''pred'': lr_model.predict(pdf)})`'
+        answer: 0
+        optionFeedback:
+          '1': 'All 8 columns reach the model, which was fitted on 3 names.'
+          '2': 'mapInPandas expects an iterator of DataFrames, not one DataFrame.'
+          '3': 'A text column name must match the schema''s name, prediction.'
+        outcomes:
+          '0':
+            say: The real run scores all 36 trips (first 20 shown).
+            stage:
+              - id: score-ok
+                widget: Text
+                props: { body: '@ok.out' }
+          '1':
+            say: The real run fails inside the executor's Python.
+            stage:
+              - id: score-nosel
+                widget: Text
+                props: { body: '@noSel.out' }
+          '2':
+            say: The real run fails when Spark checks what came back.
+            stage:
+              - id: score-ret
+                widget: Text
+                props: { body: '@ret.out' }
+          '3':
+            say: The real run fails on the column name.
+            stage:
+              - id: score-wname
+                widget: Text
+                props: { body: '@wname.out' }
+        model: |
+          Only the first works. Without `select`, scikit-learn refuses the 5 extra column names. With `return`,
+          Spark gets one DataFrame instead of an iterator (UDF_RETURN_TYPE). With a column named `pred`, the names
+          don't match the schema (RESULT_COLUMN_NAMES_MISMATCH).
+
+    - id: batches
+      title: 3. How much Python work?
+      say: |
+        On the cluster, each [[batch]] is one round trip between Spark and Python. Tonight's December file sits in 4
+        partitions of 25,000 trips, and `maxRecordsPerBatch` is left at its default, 10,000.
+      stage:
+        - id: b5-out
+          widget: Text
+          hidden: true
+          props:
+            body: |
+              The same rule on the rehearsal file (real probe, 3 partitions of 12 trips at 5 per batch):
+              {=b5.out}
+      decision:
+        prompt: How many batches does the scoring function's loop receive in all?
+        type: mcq
+        options: ['12', '10', '4', '100,000']
+        answer: 0
+        optionFeedback:
+          '1': 'That splits all 100,000 rows at once. Batches never cross a partition: 3 per partition.'
+          '2': 'That is the number of calls, one per partition.'
+          '3': 'The function gets batches of rows, never one row at a time.'
+        model: |
+          Each partition of 25,000 rows gives $\lceil 25{,}000/10{,}000 \rceil = 3$ batches (10,000, 10,000,
+          5,000), so $4 \times 3 = 12$. The function is called 4 times, once per partition.
+
+    - id: per-zone
+      title: 4. One fare model per zone
+      say: |
+        The team fits one model per pickup zone with `groupby('PULocationID').applyInPandas(fit_models, schema)`.
+        `fit_models` returns one row: `pdf['PULocationID'][0]`, `lr_model.coef_` and `lr_model.intercept_`.
+      decision:
+        prompt: Which call works?
+        type: mcq
+        options:
+          - "`.groupby('PULocationID').applyInPandas(fit_models, 'PULocationID STRING, coef ARRAY<DOUBLE>, intercept DOUBLE')`"
+          - "`.groupby('PULocationID').applyInPandas(fit_models, 'PULocationID STRING, coef DOUBLE, intercept DOUBLE')`"
+          - "`.groupby('PULocationID').applyInPandas(fit_models, 'PULocationID INT, coef ARRAY<DOUBLE>, intercept DOUBLE')`"
+          - "`df_taxi.applyInPandas(fit_models, 'PULocationID STRING, coef ARRAY<DOUBLE>, intercept DOUBLE')`"
+        answer: 0
+        optionFeedback:
+          '1': '`coef_` is an array of three numbers; DOUBLE holds one.'
+          '2': 'The zone ids are text in this table.'
+          '3': 'applyInPandas needs groups: call groupby first.'
+        outcomes:
+          '0':
+            say: The real run returns one row per zone.
+            stage:
+              - id: zone-ok
+                widget: Text
+                props: { body: '@zones.out' }
+          '1':
+            say: The real run fails converting coef.
+            stage:
+              - id: zone-badc
+                widget: Text
+                props: { body: '@badc.out' }
+          '2':
+            say: The real run fails converting PULocationID.
+            stage:
+              - id: zone-badk
+                widget: Text
+                props: { body: '@badk.out' }
+          '3':
+            say: The real run fails at once.
+            stage:
+              - id: zone-nog
+                widget: Text
+                props: { body: '@nog.out' }
+        model: |
+          The [[ddl-schema-string]] must match what `fit_models` returns: text zone ids → STRING, the `coef_` array
+          → ARRAY<DOUBLE>, the intercept → DOUBLE. And `applyInPandas` exists only after `groupby`.
+
+    - id: read-zones
+      title: 5. Read the zone models
+      say: |
+        The three zone models (real fits, rounded to 4 decimals): coefficients for passengers (pc), distance (dist)
+        and payment type (pay), and the intercept. Zone 138 is LaGuardia Airport, 161 Midtown Center, 237 Upper East
+        Side South. A dispatcher asks for a quote: 1 passenger from the airport, 9 miles, paying by card.
+      stage:
+        - id: zone-table
+          widget: Matrix
+          props: { rows: '@zm.rows', cols: '@zm.cols', values: '@zm.values', rowHeader: zone, title: 'One model per pickup zone' }
+      decision:
+        prompt: What total does the right zone's model predict for that trip?
+        type: mcq
+        options:
+          - '\${=zp.y|2}'
+          - '\${=zp.otherZone|2}'
+          - '\${=zp.noIntercept|2}'
+          - '\${=zp.signSlip|2}'
+        answer: 0
+        optionFeedback:
+          '1': 'That uses zone 161''s model. The trip starts at the airport, zone 138.'
+          '2': 'You left out the intercept.'
+          '3': 'The payment coefficient is negative: it lowers the total.'
+        model: |
+          Use zone 138's row: intercept + 0.3921 × 1 + 2.8179 × 9 + (−5.5293) × 1 = \${=zp.y|2}. Each zone has its
+          own per-mile rate; the airport's is the highest, and its payment coefficient is the most negative because
+          airport card trips tip the most.
+
+    - id: tune
+      title: 6. Tune next month's forest
+      say: |
+        For next month the team widens the notebook's grid with a fourth depth: `max_depth` [2, 5, 10, 20] ×
+        `n_estimators` [20, 50, 100], `cv=5`, inside `parallel_backend('spark', n_jobs=4)`.
+      stage:
+        - id: count-out
+          widget: Text
+          hidden: true
+          props:
+            body: |
+              For comparison, the notebook's own 3 × 3 grid (real run: candidates and splits, then whether it refitted):
+              {=count.md}
+      decision:
+        prompt: How many random forests does `gscv.fit` train in all?
+        type: mcq
+        options: ['61', '60', '12', '36']
+        answer: 0
+        optionFeedback:
+          '1': 'Add the refit of the winner on all training rows (refit=True by default).'
+          '2': 'Each candidate is fitted once per fold.'
+          '3': 'Candidates multiply: 4 × 3 = 12, not 4 + 3 = 7 (which gives 7 × 5 + 1 = 36).'
+        model: |
+          $4 \times 3 = 12$ candidates, $\times 5$ folds = 60 search fits, plus 1 refit = 61. The notebook's 3 × 3
+          grid gives 46 by the same rule.
+
+    - id: next-year
+      title: 7. Next year's request
+      say: |
+        Management now wants **one** fare model trained on every trip of the year at once, about 100 million rows
+        and far more than one machine's memory. The best grid result, for reference:
+      stage:
+        - id: best-out
+          widget: Text
+          props: { body: '@best.md' }
+      decision:
+        prompt: Which tool fits that request?
+        type: mcq
+        options:
+          - 'MLlib, which trains one model across all partitions'
+          - 'GridSearchCV on joblibspark with more candidates'
+          - 'applyInPandas grouped by month'
+          - 'toPandas() and scikit-learn on the driver'
+        answer: 0
+        optionFeedback:
+          '1': 'joblibspark spreads many fits, but each fit still needs all its rows on one machine.'
+          '2': 'That gives 12 models, not one.'
+          '3': 'toPandas() pulls every row onto the driver, which cannot hold them.'
+        model: |
+          One model over data no machine can hold is [[mllib]]'s job. The distributed scikit-learn tricks in this
+          module run many separate calls, each on data that fits in one machine.
+atScale:
+  title: The same cells on a real cluster
+  body: |
+    On the course cluster the cells are unchanged; only the data grows (10,000 rows in the notebook's
+    `limit(10000)`, millions without it).
+
+    - **Scoring.** `mapInPandas` runs one task per partition, so more partitions means more executors at work. Each
+      call handles one batch at a time, at most `spark.sql.execution.arrow.maxRecordsPerBatch` rows (10,000).
+    - **Per-group fits.** `applyInPandas` loads each group whole into one executor's memory. Spark's documentation
+      warns that very large or skewed groups can run out of memory, so this suits many groups of moderate size.
+    - **Tuning.** joblibspark turns each fit into a Spark task, at most `n_jobs` at once. It speeds up searches with
+      many slow fits on data that fits in memory. For tiny searches the overhead of starting Spark jobs can
+      outweigh the gain.
+    - **The model's trip.** The model travels pickled with the function. `sc.broadcast` sends it once per executor;
+      both need a classic SparkContext (`sc`), as on Jojie or EMR, not Databricks serverless.
+  code:
+    - lang: python
+      title: Tuning the batch size before scoring
+      source: |
+        # Smaller batches use less memory per call; larger ones mean fewer round trips.
+        spark.conf.set('spark.sql.execution.arrow.maxRecordsPerBatch', 5000)
+        (df_taxi
+         .select('passenger_count', 'trip_distance', 'payment_type')
+         .mapInPandas(lr_predict, "prediction DOUBLE")
+         .write.mode('overwrite').parquet('predictions/'))
+tradeoffs:
+  title: Five ways to use a model with Spark
+  columns: ['Approach', 'What runs in parallel', 'Must each piece fit on one machine?', 'Use it when']
+  rows:
+    - ['Plain scikit-learn on the driver', 'Nothing', 'Yes, all the data', 'The data is small and the work is one fit']
+    - ['mapInPandas + fitted model', 'Predictions on many batches', 'Yes, the model and one batch', 'Scoring a big table with an existing model']
+    - ['groupBy + applyInPandas', 'One fit per group', 'Yes, each group', 'Many groups, each needing its own model']
+    - ['GridSearchCV on joblibspark', 'The many fits of a search', 'Yes, the training set', 'Many slow fits on data that fits in memory']
+    - ['MLlib', 'One fit, spread over the partitions', 'No', 'One model on data too big for one machine']
+connections:
+  - module: spark-sql-udf
+    note: 'That module explains pandas UDF kinds, Arrow batches and applyInPandas mechanics; here the same tools carry scikit-learn models.'
+explainBack:
+  prompt: |
+    Explain to a classmate how the notebook scores every trip with a model fitted on the driver, fits one model per
+    zone, and tunes a forest on Spark. Say what runs where and what each piece must fit into.
+  rubric:
+    - 'The model is fitted on the driver and travels to the executors with the function (or by broadcast)'
+    - 'mapInPandas calls the function once per partition and its loop yields one DataFrame per batch'
+    - 'select the model''s features first, and give the output schema as a string'
+    - 'groupby + applyInPandas fits one model per group and returns one row each, typed by the schema string'
+    - 'GridSearchCV fits candidates × folds + 1 models; joblibspark runs them as Spark tasks with the same results'
+    - 'One model on data too big for one machine is a job for MLlib'

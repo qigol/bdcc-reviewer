@@ -1,0 +1,900 @@
+scenes:
+  # =================================================================== 1. a model on one machine
+  - id: one-machine-model
+    title: A model that guesses a taxi fare
+    goal: How can a program guess what a taxi trip will cost from a few facts about it?
+    skills: [sklearn-fit-predict]
+    data: [trips36]
+    state: { fstep: 0 }
+    derive:
+      - { fn: tripsView, in: { table: '@trips36', cols: [passenger_count, trip_distance, payment_type, total_amount], n: 8 }, out: tv }
+      - { fn: realCell, in: { key: inf.fit }, out: fit }
+      - { fn: realCells, in: { keys: [inf.coef] }, out: coef }
+      - { fn: predictTrip, in: { table: '@trips36', trip: 1 }, out: p }
+    stage:
+      - id: table
+        widget: Matrix
+        props: { rows: '@tv.rows', cols: '@tv.cols', values: '@tv.values', rowHeader: trip, title: 'The first 8 of our 36 sample trips' }
+      - id: fit-code
+        widget: Code
+        hidden: true
+        props: { source: '@fit.code', lang: python, title: 'Fitting on one computer (the notebook''s cell)' }
+      - id: formula
+        widget: Formula
+        hidden: true
+        props:
+          step: '@fstep'
+          steps:
+            - '\hat y = \anchor{b0}{b_0} + \anchor{b1}{b_1 x_{pc}} + \anchor{b2}{b_2 x_{dist}} + \anchor{b3}{b_3 x_{pay}}'
+            - '\hat y = \anchor{b0}{7.7989} + \anchor{b1}{0.0672\, x_{pc}} + \anchor{b2}{2.8726\, x_{dist}} \anchor{b3}{- 2.7567\, x_{pay}}'
+      - id: coef-out
+        widget: Text
+        hidden: true
+        props:
+          body: |
+            Real output of `print(lr_model.coef_)` and `print(lr_model.intercept_)`:
+            {=coef.md}
+      - id: player
+        widget: StepPlayer
+        region: bottom
+        hidden: true
+        props: { fn: predictTrip, in: { table: '@trips36', trip: 1 }, roles: { table: table, formula: formula }, speed: 0.8 }
+      - id: fit-out
+        widget: Text
+        hidden: true
+        props:
+          body: |
+            Real output of the cell: the predictions for trips 1 to 5.
+            {=fit.out}
+    beats:
+      - say: |
+          A taxi company wants to guess a trip's total before it ends. A **model** is a recipe with adjustable numbers
+          that turns facts about a trip into that guess. The facts it reads are its **features**: here, passengers,
+          distance and payment type (1 card, 2 cash).
+        define: [model, feature]
+      - say: |
+          The value we want to guess, `total_amount`, is the **target**. **Training** means adjusting the model's
+          numbers on trips whose totals we already know, so its guesses come close to them.
+        define: [target, training]
+      - say: |
+          The notebook uses **scikit-learn**, a Python library of ready-made models. It reads the file with
+          **pandas**, a library for tables held in one computer's memory, then calls `fit` with the features and the
+          target.
+        show: [fit-code]
+        define: [scikit-learn, pandas]
+      - say: |
+          `LinearRegression` is a **linear regression**: its guess is a starting number plus each feature times a
+          learned weight. $\hat y$ ("y-hat") is the guess; $x_{pc}$, $x_{dist}$, $x_{pay}$ are the three features.
+        show: [formula]
+        define: [linear-regression]
+      - say: |
+          After `fit`, `coef_` holds one **regression coefficient** per feature, in the order the columns were given.
+          `intercept_` holds the **intercept** $b_0$, the starting number. About \$2.87 per mile; cash lowers the
+          guess, because cash tips are not recorded.
+        show: [coef-out]
+        set: { fstep: 1 }
+        define: [regression-coefficient, intercept]
+      - say: |
+          The model's guess for a trip is its **prediction**. Trip 1 had 1 passenger, 2.63 miles and payment type 1.
+        define: [prediction]
+        gate:
+          type: predict
+          question: Using the rounded numbers, what total does the model predict for trip 1? Give 2 decimal places.
+          answer: { value: 12.66, tol: 0.01 }
+          explain: '$7.7989 + 0.0672 \times 1 + 2.8726 \times 2.63 - 2.7567 \times 1 = 12.66$.'
+      - say: Count along. Each step adds one term to the running total.
+        show: [player]
+        gate:
+          type: event
+          prompt: Play the four additions.
+          target: player
+          event: done
+      - say: |
+          The real `predict` agrees to 4 decimals (the actual total was \$12.38). Now predict a trip of your own with
+          fresh numbers.
+        show: [fit-out]
+        gate:
+          type: practice
+          template: predict-numeric
+    takeaway: A fitted linear model's prediction is its intercept plus each coefficient times its feature.
+
+  # =================================================================== 2. scoring on Spark with mapInPandas
+  - id: score-on-spark
+    title: Sending the model to the data
+    goal: The model fits in one computer, but the trips are spread over many. How do we guess a total for every trip?
+    skills: [map-in-pandas-scoring]
+    derive:
+      - { fn: realCell, in: { key: inf.read }, out: read }
+      - { fn: realCells, in: { keys: [inf.partitions] }, out: parts }
+      - { fn: realCell, in: { key: inf.def }, out: def }
+      - { fn: realCells, in: { keys: [inf.dtypes] }, out: dtypes }
+      - { fn: realCell, in: { key: inf.show }, out: show }
+      - { fn: realCells, in: { keys: [inf.compare] }, out: compare }
+    stage:
+      - id: read-code
+        widget: Code
+        props: { source: '@read.code', lang: python, title: 'Reading the trips into Spark (as the notebook does)' }
+      - id: schema-out
+        widget: Text
+        hidden: true
+        props:
+          body: |
+            Real output of `printSchema()`:
+            {=read.out}
+      - id: parts-out
+        widget: Text
+        hidden: true
+        props: { body: '@parts.md' }
+      - id: def-code
+        widget: Code
+        hidden: true
+        props: { source: '@def.code', lang: python, title: 'The scoring function (notebook)' }
+      - id: score-code
+        widget: Code
+        hidden: true
+        props: { source: '@show.code', lang: python, title: 'Scoring every trip' }
+      - id: dtypes-out
+        widget: Text
+        hidden: true
+        props: { body: '@dtypes.md' }
+      - id: show-out
+        widget: Text
+        hidden: true
+        props:
+          body: |
+            Real output of the scoring cell:
+            {=show.out}
+            {=compare.md}
+    beats:
+      - say: |
+          On a cluster the trips sit in a Spark **DataFrame**: a table whose rows are spread over many computers. The
+          notebook reads the file with `header=True` only, then turns `total_amount` into a number.
+        define: [dataframe]
+        gate:
+          type: predict
+          question: What type will `printSchema()` show for `passenger_count`?
+          options: ['string', 'integer', 'double', 'float']
+          answer: 0
+          optionFeedback:
+            '1': 'Without inferSchema or a schema, Spark does not look at the values; it keeps the text.'
+            '2': 'Only total_amount was converted, with astype(''float'').'
+            '3': 'float is what total_amount became; the other columns were not touched.'
+          explain: 'A CSV is text. With `header=True` alone, every column stays a string until you cast it.'
+      - say: Every column is text except `total_amount`. Keep that in mind for later.
+        show: [schema-out]
+      - say: |
+          Your notebook runs on the **driver**, which plans the work. The rows live on **executors**, the workers.
+          Spark cuts the table into **partitions**, slices that executors work on side by side. Our small file is
+          one partition.
+        show: [parts-out]
+        define: [driver, executor, spark-partition]
+      - say: |
+          **mapInPandas** hands your function the table piece by piece, each piece a pandas DataFrame. Each piece
+          is a **batch**: a group of rows sent to Python in one go.
+        hide: [schema-out]
+        show: [def-code]
+        define: [map-in-pandas, batch]
+      - say: |
+          `lr_predict` receives an **iterator**: something a `for` loop takes items from one at a time. For each
+          batch, it predicts and uses **yield**: it hands back one DataFrame and keeps going.
+        define: [iterator, yield]
+      - say: |
+          `"prediction DOUBLE"` is a **DDL schema string**: it names and types what the function yields. The
+          `select` keeps only the three features the model was fitted on.
+        show: [score-code]
+        define: [ddl-schema-string]
+        gate:
+          type: predict
+          question: Inside `lr_predict`, what does `pdf['trip_distance']` hold for trip 1?
+          options: ['The text ''2.63''', 'The number 2.63', 'The number 3, rounded', 'A Spark Column']
+          answer: 0
+          optionFeedback:
+            '1': 'Spark sends the column as it is, and here it is a string column.'
+            '2': 'Nothing rounds the values.'
+            '3': 'Inside the function, columns are plain pandas values, not Spark Columns.'
+          explain: 'The column is STRING in Spark, so pandas gets text (`object` dtype).'
+      - say: |
+          Real probe: the three columns arrive as text. scikit-learn turns text such as `'2.63'` into numbers itself,
+          so the predictions still work.
+        show: [dtypes-out]
+      - say: Here is the real scoring cell, and a check against the driver's own predictions.
+        hide: [dtypes-out]
+        show: [show-out]
+        gate:
+          type: reflect
+          prompt: Why do the executors give exactly the same predictions as `lr_model.predict` on the driver?
+          model: |
+            Spark sends the fitted model, with its coefficients and intercept, to the executors, so every executor
+            uses the very same numbers. The features are the same trips too: they arrive as text, but scikit-learn
+            converts them to the same numbers. Same numbers in, same arithmetic, same predictions.
+    takeaway: mapInPandas sends batches of rows to your function on the executors; it yields predictions, typed by a schema string.
+
+  # =================================================================== 3. three mistakes
+  - id: three-mistakes
+    title: Three small slips, three real errors
+    goal: What goes wrong if you skip the select, return instead of yield, or misname the output column?
+    skills: [map-in-pandas-scoring]
+    derive:
+      - { fn: realCell, in: { key: inf.all_columns }, out: m1 }
+      - { fn: realCell, in: { key: inf.return_not_yield }, out: m2 }
+      - { fn: realCell, in: { key: inf.wrong_name }, out: m3 }
+    stage:
+      - id: m1-code
+        widget: Code
+        props: { source: '@m1.code', lang: python, title: 'Slip 1: no select' }
+      - id: m1-out
+        widget: Text
+        hidden: true
+        props: { body: '@m1.out' }
+      - id: m2-code
+        widget: Code
+        hidden: true
+        props: { source: '@m2.code', lang: python, title: 'Slip 2: return instead of yield' }
+      - id: m2-out
+        widget: Text
+        hidden: true
+        props: { body: '@m2.out' }
+      - id: m3-code
+        widget: Code
+        hidden: true
+        props: { source: '@m3.code', lang: python, title: 'Slip 3: a different column name' }
+      - id: m3-out
+        widget: Text
+        hidden: true
+        props: { body: '@m3.out' }
+    beats:
+      - say: First slip. The `select` is gone, so `lr_predict` gets all 8 columns of `df_taxi`.
+        gate:
+          type: predict
+          question: What happens?
+          options:
+            - 'scikit-learn raises an error about feature names'
+            - 'It works: the model picks the three columns it knows'
+            - 'It works: the extra columns are ignored by Spark'
+            - 'Spark rejects the schema string before running anything'
+          answer: 0
+          optionFeedback:
+            '1': 'The model never picks columns; it checks the names it gets.'
+            '2': 'Spark passes every column of the DataFrame you call mapInPandas on.'
+            '3': 'The schema describes the output, so it cannot fail because of extra inputs.'
+          explain: 'The model remembers the 3 column names it was fitted on and refuses 5 new ones.'
+      - say: |
+          The real error comes from inside the executor's Python: `ValueError: The feature names should match`,
+          then the 5 unseen names. Spark wraps it in a `PythonException`.
+        show: [m1-out]
+      - say: Second slip. The function uses `return` instead of `yield` inside the loop.
+        hide: [m1-code, m1-out]
+        show: [m2-code]
+        gate:
+          type: predict
+          question: What happens?
+          options:
+            - 'Spark complains that the result is not an iterator of DataFrames'
+            - 'Only the first batch of each partition is scored'
+            - 'It works exactly as with yield'
+            - 'scikit-learn complains about feature names'
+          answer: 0
+          optionFeedback:
+            '1': 'Spark checks what it gets back before using it.'
+            '2': 'The function now returns one DataFrame, which is not what mapInPandas expects.'
+            '3': 'The columns are right this time.'
+          explain: 'mapInPandas wants an iterator of DataFrames; a returned DataFrame is iterated as its column labels.'
+      - say: |
+          `UDF_RETURN_TYPE`: "should be iterator of pandas.DataFrame, but is iterator of int". Spark looped over the
+          returned DataFrame and found its column label, the integer 0.
+        show: [m2-out]
+      - say: 'Third slip. The yielded column is named `pred`, but the schema says `prediction DOUBLE`.'
+        hide: [m2-code, m2-out]
+        show: [m3-code]
+        gate:
+          type: predict
+          question: What happens?
+          options:
+            - 'An error: the column names do not match the schema'
+            - 'Spark renames pred to prediction'
+            - 'Spark adds a second, empty column'
+            - 'It works because there is only one column'
+          answer: 0
+          optionFeedback:
+            '1': 'Spark never renames a text column for you.'
+            '2': 'Spark checks the names; it does not pad the output.'
+            '3': 'A text name must match even when there is one column.'
+          explain: 'With text column names, Spark matches the output to the schema by name.'
+      - say: |
+          `RESULT_COLUMN_NAMES_MISMATCH: Missing: prediction. Unexpected: pred.` The notebook's own version yields a
+          column labelled `0`; a label that is not text is matched by position, so it works.
+        show: [m3-out]
+        gate:
+          type: practice
+          template: lr-predict-fill
+    takeaway: Select the model's features, yield inside the loop, and name the output column as the schema does.
+
+  # =================================================================== 4. partitions and batches
+  - id: partitions-and-batches
+    title: How many times does the function run?
+    goal: If the table is split into slices, and each slice into smaller pieces, how often does your code run?
+    skills: [partitions-batches]
+    state: { batchSize: 5, batchUpTo: 0 }
+    derive:
+      - { fn: realCells, in: { keys: [inf.batches_one] }, out: one }
+      - { fn: realCells, in: { keys: [inf.zones_in_partitions] }, out: zones }
+      - { fn: realCell, in: { key: inf.batches }, out: real5 }
+      - { fn: batchSheet, in: { sizes: [12, 12, 12], batchSize: '@batchSize', upTo: '@batchUpTo' }, out: bs }
+      - { fn: batchPlan, in: { sizes: [12, 12, 12], batchSize: '@batchSize' }, out: bp }
+    stage:
+      - id: one-out
+        widget: Text
+        props: { body: '@one.md' }
+      - id: zones-out
+        widget: Text
+        hidden: true
+        props: { body: '@zones.md' }
+      - id: sheet
+        widget: Matrix
+        hidden: true
+        props: { rows: '@bs.rows', cols: '@bs.cols', values: '@bs.values', rowHeader: partition, title: 'Rows in each batch (3 partitions of 12)', emptyLabel: '·' }
+      - id: player
+        widget: StepPlayer
+        region: bottom
+        hidden: true
+        props: { fn: batchWalk, in: { sizes: [12, 12, 12], batchSize: 5 }, roles: { sheet: sheet }, speed: 1 }
+      - id: real5-out
+        widget: Text
+        hidden: true
+        props:
+          body: |
+            Real output with `maxRecordsPerBatch` set to 5:
+            {=real5.out}
+      - id: size
+        widget: Slider
+        region: side
+        hidden: true
+        props: { label: 'maxRecordsPerBatch', min: 1, max: 12, step: 1 }
+        bind: { value: batchSize }
+      - id: count
+        widget: Readout
+        region: side
+        hidden: true
+        props:
+          items:
+            - { label: Calls (one per partition), value: '@bp.calls' }
+            - { label: Batches in all, value: '@bp.total', tone: accent }
+    beats:
+      - say: |
+          A probe function reports each batch it gets. On our one-partition table: one call, one batch of all 36
+          rows. Batches travel in **Apache Arrow**, a column format both Spark and Python read. A batch holds at
+          most `maxRecordsPerBatch` rows, 10,000 by default.
+        define: [apache-arrow]
+      - say: '`repartition(3)` deals the 36 rows into 3 partitions of 12. The table also has 3 pickup zones of 12 trips.'
+        gate:
+          type: predict
+          question: Does each partition end up holding one pickup zone?
+          options:
+            - 'No: every partition gets trips from all three zones'
+            - 'Yes: one zone per partition, since both are 3 × 12'
+            - 'Yes, but only after a sort by zone'
+            - 'No: one partition gets all the airport trips'
+          answer: 0
+          optionFeedback:
+            '1': 'Equal sizes are a coincidence; repartition never looks at the zone column.'
+            '2': 'repartition does not sort; and even sorted, it deals rows out round-robin.'
+            '3': 'Nothing in repartition looks at the zone.'
+          explain: repartition deals rows out without looking at any column.
+      - say: Real count per partition and zone. Each partition holds 4 trips of every zone, so partitions are not zones.
+        show: [zones-out]
+      - say: Now set `maxRecordsPerBatch` to 5. Every partition of 12 rows is cut into batches of at most 5.
+        hide: [one-out, zones-out]
+        gate:
+          type: predict
+          question: How many batches does the function receive in all?
+          answer: { value: 9, tol: 0 }
+          explain: 'Each partition: $\lceil 12/5 \rceil = 3$ batches (5, 5, 2). Three partitions: 9.'
+      - say: Count along, partition by partition, batch by batch.
+        show: [sheet, player]
+        gate:
+          type: event
+          prompt: Play all the batches.
+          target: player
+          event: done
+      - say: |
+          The real probe agrees: 5, 5, 2 in each partition, 9 batches. The function was called 3 times, once per
+          partition; its loop ran 9 times.
+        show: [real5-out]
+      - say: Change the batch size. Batches never cross a partition, so each partition is cut on its own.
+        hide: [player, real5-out]
+        set: { batchUpTo: 99 }
+        show: [size, count]
+        gate:
+          type: when
+          prompt: Find a batch size that gives exactly 6 batches in all.
+          when: 'bp.total == 6'
+          hint: Each partition must give 2 batches.
+      - say: 'Any size from 6 to 11 works: $\lceil 12/B \rceil = 2$ per partition. Now count for a new table.'
+        set: { batchSize: 6 }
+        gate:
+          type: practice
+          template: batches-numeric
+    takeaway: One call per partition; the loop runs once per batch, and each partition is cut into batches on its own.
+
+  # =================================================================== 5. getting the model there
+  - id: ship-the-model
+    title: How the model reaches the executors
+    goal: The model was fitted in your notebook. How does a worker on another computer get it?
+    skills: [model-shipping]
+    derive:
+      - { fn: realCell, in: { key: inf.def }, out: def }
+      - { fn: realCells, in: { keys: [inf.broadcast] }, out: bc }
+      - { fn: realCell, in: { key: inf.pandas_udf }, out: pu }
+      - { fn: setupPlan, in: { sizes: [12, 12, 12], batchSize: 5 }, out: sp }
+    stage:
+      - id: def-code
+        widget: Code
+        props: { source: '@def.code', lang: python, title: 'lr_predict uses lr_model, defined outside it' }
+      - id: bc-out
+        widget: Text
+        hidden: true
+        props: { body: '@bc.md' }
+      - id: beyond
+        widget: Callout
+        hidden: true
+        props:
+          kind: beyond
+          title: Beyond the notebook
+          body: The notebook lets the function carry the model. `sc.broadcast` and the pandas UDF below are extra ways to do it, each a real run.
+      - id: pu-code
+        widget: Code
+        hidden: true
+        props: { source: '@pu.code', lang: python, title: 'Read the broadcast model once per partition' }
+      - id: pu-out
+        widget: Text
+        hidden: true
+        props: { body: '@pu.out' }
+      - id: setups
+        widget: Readout
+        region: side
+        hidden: true
+        props:
+          items:
+            - { label: 'model = bc_model.value runs', value: '@sp.before', tone: good }
+            - { label: 'the loop body runs', value: '@sp.inside' }
+    beats:
+      - say: |
+          Executors are separate programs, often on other computers. To run `lr_predict` there, Spark turns it into
+          bytes with **pickle**, Python's way of packing a value. The function goes together with the outside
+          variables it uses, here `lr_model`: that bundle is a **closure**.
+        define: [pickle, closure]
+        gate:
+          type: predict
+          question: So where does the executor's `lr_model` come from?
+          options:
+            - 'A copy unpacked from the pickled function'
+            - 'The executor fits its own model on its partition'
+            - 'It asks the driver for each prediction'
+            - 'It reads the notebook''s memory'
+          answer: 0
+          optionFeedback:
+            '1': 'Nothing in lr_predict calls fit.'
+            '2': 'Predictions are computed on the executor, from its own copy.'
+            '3': 'Another computer cannot read your notebook''s memory; values must be sent as bytes.'
+          explain: The fitted numbers travel inside the pickled closure.
+      - say: |
+          A **broadcast variable** makes this explicit: `sc.broadcast(lr_model)` sends the model once to every
+          executor, and functions read it with `.value`. Same predictions, as the real run shows.
+        show: [bc-out, beyond]
+        define: [broadcast-variable]
+      - say: |
+          A **pandas UDF** can add the prediction as a new column and keep the others. Its iterator form gets the
+          batches one by one, like `lr_predict`. The line `model = bc_model.value` sits **before** the loop.
+        hide: [bc-out]
+        show: [pu-code]
+        define: [pandas-udf]
+        gate:
+          type: predict
+          question: With 3 partitions of 12 rows and batches of at most 5, how many times does `model = bc_model.value` run?
+          answer: { value: 3, tol: 0 }
+          explain: The UDF is called once per partition, and that line runs once per call. The loop body runs 9 times.
+      - say: Once per partition for the setup line, once per batch for the loop body. The real output keeps every column.
+        show: [setups, pu-out]
+        gate:
+          type: practice
+          template: setups-handcalc
+      - say: Why does the position of a line matter so much?
+        gate:
+          type: reflect
+          prompt: Why put slow setup work, such as loading a model from a file, before the `for` loop instead of inside it?
+          model: |
+            Code before the loop runs once per call, that is once per partition. Code inside the loop runs once per
+            batch, which can be many times per partition. Slow setup before the loop is paid once per partition;
+            inside the loop it would be repeated for every batch, for the same result.
+    takeaway: The model travels pickled inside the function, or once per executor by broadcast; setup before the loop runs once per partition.
+
+  # =================================================================== 6. one model per zone
+  - id: one-model-per-zone
+    title: One model for every pickup zone
+    goal: Airport trips are long and city trips are short. Can each zone get its own fare model, all at once?
+    skills: [per-group-training, result-schema]
+    data: [trips36]
+    state: { zoneUpTo: 0 }
+    derive:
+      - { fn: tripsView, in: { table: '@trips36', cols: [PULocationID, passenger_count, trip_distance, payment_type, total_amount], n: 36 }, out: tv }
+      - { fn: zoneSheet, in: { table: '@trips36', upTo: '@zoneUpTo' }, out: zs }
+      - { fn: realCells, in: { keys: [train.def, train.apply] }, out: fm }
+      - { fn: realCell, in: { key: train.show_full }, out: full }
+      - { fn: realCells, in: { keys: [train.index] }, out: idx }
+      - { fn: realCell, in: { key: train.bad_schema }, out: bad }
+      - { fn: realCell, in: { key: train.int_key }, out: intk }
+      - { fn: realCells, in: { keys: [train.metrics] }, out: met }
+    stage:
+      - id: trips
+        widget: Matrix
+        props: { rows: '@tv.rows', cols: '@tv.cols', values: '@tv.values', rowHeader: trip, title: 'All 36 trips: the three zones take turns' }
+      - id: fm-code
+        widget: Text
+        hidden: true
+        props: { body: '@fm.md' }
+      - id: sheet
+        widget: Matrix
+        region: side
+        hidden: true
+        props: { rows: '@zs.rows', cols: '@zs.cols', values: '@zs.values', rowHeader: zone, title: 'One model per zone' }
+      - id: player
+        widget: StepPlayer
+        region: bottom
+        hidden: true
+        props: { fn: zoneWalk, in: { table: '@trips36' }, roles: { sheet: sheet, trips: trips }, speed: 0.8 }
+      - id: full-out
+        widget: Text
+        hidden: true
+        props:
+          body: |
+            Real output of `df_lr_models_trained.show(truncate=False)`:
+            {=full.out}
+      - id: idx-out
+        widget: Text
+        hidden: true
+        props: { body: '@idx.md' }
+      - id: bad-code
+        widget: Code
+        hidden: true
+        props: { source: '@bad.code', lang: python, title: 'coef declared as DOUBLE' }
+      - id: bad-out
+        widget: Text
+        hidden: true
+        props:
+          body: |
+            Last line of the real error with `coef DOUBLE`:
+            ```text
+            {=bad.final}
+            ```
+            With `PULocationID INT` instead:
+            ```text
+            {=intk.final}
+            ```
+      - id: met-out
+        widget: Text
+        hidden: true
+        props: { body: '@met.md' }
+    beats:
+      - say: |
+          Zone 138 is LaGuardia Airport; 161 and 237 are in Manhattan. One fare model for all may fit none of them
+          well. **groupBy** puts the rows with the same `PULocationID` into one group, one group per zone.
+        define: [group-by]
+      - say: |
+          **applyInPandas** hands each group to `fit_models` as one whole pandas DataFrame. The function fits a fresh
+          `LinearRegression` on that zone's trips and returns one row: the zone, `coef_` and `intercept_`.
+        show: [fm-code]
+        define: [apply-in-pandas]
+        gate:
+          type: predict
+          question: How many rows will `df_lr_models_trained` have?
+          options: ['3', '36', '1', '12']
+          answer: 0
+          optionFeedback:
+            '1': 'fit_models returns one row per group, not one per trip.'
+            '2': 'groupby makes one group per zone, so one model per zone.'
+            '3': '12 is the number of trips in each zone.'
+          explain: Three zones, three calls, one row each.
+      - say: Count along. Each zone's trips are collected, then fitted on their own.
+        show: [sheet, player]
+        gate:
+          type: event
+          prompt: Play the three fits.
+          target: player
+          event: done
+      - say: |
+          The real output. The airport model charges the most per mile (2.82 vs 2.54 and 2.74). Its payment
+          coefficient is −5.53: airport card trips tip well. Without `truncate=False`, `show()` cuts the arrays at
+          20 characters.
+        hide: [fm-code]
+        show: [full-out]
+      - say: |
+          Why does `pdf['PULocationID'][0]` read the zone? Each group's DataFrame is numbered from 0, as the real
+          probe shows, so row label 0 always exists.
+        hide: [full-out]
+        show: [idx-out]
+      - say: 'The schema string must match what `fit_models` returns. Suppose someone writes `coef DOUBLE`.'
+        hide: [idx-out]
+        show: [bad-code]
+        gate:
+          type: predict
+          question: What happens on `show()`?
+          options:
+            - 'An error: the array cannot be converted to a double'
+            - 'Spark keeps the first coefficient'
+            - 'Spark adds the coefficients up'
+            - 'The coef column is NULL'
+          answer: 0
+          optionFeedback:
+            '1': 'Spark never picks one element for you.'
+            '2': 'Spark converts values; it never adds them.'
+            '3': 'This path raises an error instead of filling NULLs.'
+          explain: '`coef_` is an array of three numbers; only `ARRAY<DOUBLE>` can hold it.'
+      - say: |
+          Both are real errors from the executor. Text zone ids also need `STRING`: declaring `INT` fails, because
+          Arrow does not parse '138' into a number.
+        show: [bad-out]
+      - say: |
+          A group function can return a score instead. **R-squared** is the share of a zone's ups and downs in
+          total that its model explains: 1 is perfect, 0 is no better than the mean.
+        hide: [bad-code, bad-out]
+        show: [met-out]
+        define: [r-squared]
+        gate:
+          type: practice
+          template: groups-numeric
+      - say: Why bother with one model per zone?
+        gate:
+          type: reflect
+          prompt: Why fit one model per zone with applyInPandas instead of one model on all trips with the zone id as a fourth feature?
+          model: |
+            A per-zone model gives every zone its own intercept and its own per-mile rate. A single linear model
+            would treat the zone id as a number, as if zone 237 were "more" than 161, and share one rate for all.
+            applyInPandas also fits the zones side by side on the executors, each on data that fits in memory.
+    takeaway: groupby + applyInPandas fits one model per group; the schema string must match the row each call returns.
+
+  # =================================================================== 7. grid search
+  - id: grid-of-settings
+    title: Trying every setting fairly
+    goal: A model has knobs we set ourselves. How do we pick their best values without fooling ourselves?
+    skills: [grid-search-cv]
+    state: { gridUpTo: 0 }
+    derive:
+      - { fn: realCell, in: { key: tune.fit }, out: tf }
+      - { fn: realCells, in: { keys: [tune.shapes, tune.folds] }, out: shapes }
+      - { fn: realCells, in: { keys: [tune.best, tune.test_score] }, out: best }
+      - { fn: gridSheet, in: { upTo: '@gridUpTo' }, out: gs }
+    stage:
+      - id: tune-code
+        widget: Code
+        props: { source: '@tf.code', lang: python, title: 'The notebook''s tuning cell' }
+      - id: shapes-out
+        widget: Text
+        hidden: true
+        props: { body: '@shapes.md' }
+      - id: grid
+        widget: Matrix
+        region: side
+        hidden: true
+        props: { rows: '@gs.rows', cols: '@gs.cols', values: '@gs.values', rowHeader: 'max_depth', title: 'Mean CV R² per candidate' }
+      - id: player
+        widget: StepPlayer
+        region: bottom
+        hidden: true
+        props: { fn: gridWalk, in: { cv: 5 }, roles: { grid: grid }, speed: 1 }
+      - id: best-out
+        widget: Text
+        hidden: true
+        props: { body: '@best.md' }
+    beats:
+      - say: |
+          The notebook tunes a **random forest**: many decision trees whose answers are averaged. `max_depth` (how
+          deep a tree may grow) and `n_estimators` (how many trees) are **hyperparameters**: settings we choose,
+          not numbers training learns.
+        define: [random-forest, hyperparameter]
+      - say: |
+          `train_test_split` puts 25% of the rows aside as the **test set**, never shown while choosing. The other
+          75%, 27 of our 36 trips, are the **training set**.
+        define: [test-set, training-set]
+      - say: |
+          **Grid search** tries every combination: 3 depths × 3 tree counts = 9 candidates. Each is judged with
+          **cross-validation**: cut the training rows into 5 **folds**, train on 4, score on the fifth, five times.
+        define: [grid-search, cross-validation, cv-fold]
+        gate:
+          type: predict
+          question: The 27 training rows are cut into 5 folds as evenly as possible. How many rows are in the first fold?
+          answer: { value: 6, tol: 0 }
+          explain: '$27 = 5 \times 5 + 2$: the first 2 folds get 6 rows, the other 3 get 5.'
+      - say: The real split and fold sizes.
+        show: [shapes-out]
+      - say: Each candidate is fitted once per fold. Then the best candidate is fitted once more on all 27 training trips.
+        gate:
+          type: predict
+          question: How many random forests does `gscv.fit` train in all?
+          answer: { value: 46, tol: 0 }
+          explain: '$9 \times 5 = 45$ search fits, plus 1 refit: 46.'
+      - say: Count along, candidate by candidate. Each cell is the mean $R^2$ of its 5 folds.
+        hide: [shapes-out]
+        show: [grid, player]
+        gate:
+          type: event
+          prompt: Play the nine candidates.
+          target: player
+          event: done
+      - say: |
+          The best mean score is max_depth 5 with 50 trees. The refitted winner then scores once on the 9 test
+          trips. Now count the fits for another grid.
+        show: [best-out]
+        gate:
+          type: practice
+          template: grid-fits-numeric
+      - say: One more question about fairness.
+        gate:
+          type: reflect
+          prompt: Why does grid search score the candidates on folds of the training set instead of on the test set?
+          model: |
+            If we picked the winner by its test score, the test set would have helped choose the model, so its score
+            would look better than the model really is on new trips. Folds give each candidate a fair score using
+            only training rows, and the test set stays untouched for one honest check at the end.
+    takeaway: Grid search fits candidates × folds models, plus one refit; the test set is used once, at the end.
+
+  # =================================================================== 8. joblib on Spark
+  - id: joblib-on-spark
+    title: Spreading the 45 fits over the cluster
+    goal: The grid search's fits don't depend on each other. Can the cluster run them side by side?
+    skills: [joblib-spark]
+    state: { nJobs: 4 }
+    derive:
+      - { fn: realCells, in: { keys: [tune.import, tune.register] }, out: imp }
+      - { fn: realCells, in: { keys: [tune.serial] }, out: serial }
+      - { fn: realCells, in: { keys: [tune.unknown_backend] }, out: typo }
+      - { fn: slotPlan, in: { fits: 45, nJobs: '@nJobs' }, out: sl }
+      - { fn: slotSheet, in: { fits: 45, nJobs: '@nJobs' }, out: ss }
+    stage:
+      - id: imp-out
+        widget: Text
+        props: { body: '@imp.md' }
+      - id: serial-out
+        widget: Text
+        hidden: true
+        props: { body: '@serial.md' }
+      - id: slots
+        widget: Matrix
+        hidden: true
+        props: { rows: '@ss.rows', cols: '@ss.cols', values: '@ss.values', rowHeader: slot, title: 'The 45 fits on n_jobs slots (if every fit took the same time)', emptyLabel: '·' }
+      - id: jobs
+        widget: Slider
+        region: side
+        hidden: true
+        props: { label: n_jobs, min: 1, max: 10, step: 1 }
+        bind: { value: nJobs }
+      - id: busiest
+        widget: Readout
+        region: side
+        hidden: true
+        props:
+          items:
+            - { label: 'Fits on the busiest slot', value: '@sl.busiest', tone: accent }
+      - id: typo-out
+        widget: Text
+        hidden: true
+        props: { body: '@typo.md' }
+    beats:
+      - say: |
+          scikit-learn runs the 45 independent fits with **joblib**, a library for running many jobs side by side.
+          `n_jobs` says how many may run at the same time.
+        define: [joblib]
+      - say: |
+          Where the jobs run is joblib's **parallel backend**. `register_spark()` from joblibspark adds one named
+          `'spark'`; inside `with parallel_backend('spark', n_jobs=4):` the fits become Spark tasks on the executors.
+        define: [parallel-backend]
+        gate:
+          type: predict
+          question: Compared with the same search run without Spark, what changes?
+          options:
+            - 'Only where the fits run; the winner and the scores are the same'
+            - 'The scores change, because each executor sees different rows'
+            - 'The winner may change, because fits finish in a different order'
+            - 'GridSearchCV becomes an MLlib model'
+          answer: 0
+          optionFeedback:
+            '1': 'Each fit still gets its own training folds.'
+            '2': 'The winner is chosen from all scores after every fit is done, whatever the order.'
+            '3': 'It is still scikit-learn; joblib only decides where each fit runs.'
+          explain: Every fit computes the same thing wherever it runs.
+      - say: 'The real check prints `(True, True)`: same best parameters, same mean scores.'
+        show: [serial-out]
+      - say: With `n_jobs=4`, at most 4 fits run at once. Picture 4 slots sharing out the 45 fits.
+        hide: [imp-out]
+        gate:
+          type: predict
+          question: At least how many fits must the busiest slot run?
+          answer: { value: 12, tol: 0 }
+          explain: '$45 / 4 = 11.25$, so some slot runs at least $\lceil 11.25 \rceil = 12$.'
+      - say: Change `n_jobs` and watch the slots.
+        hide: [serial-out]
+        show: [slots, jobs, busiest]
+        gate:
+          type: when
+          prompt: Find an n_jobs that leaves exactly 9 fits on the busiest slot.
+          when: 'sl.busiest == 9'
+          hint: 45 divided by what gives 9?
+      - say: |
+          Five slots, nine fits each. A misspelt backend name fails at once, and the error lists the names joblib
+          knows; `'spark'` is there only after `register_spark()`.
+        set: { nJobs: 5 }
+        show: [typo-out]
+        gate:
+          type: practice
+          template: slots-numeric
+    takeaway: joblibspark runs the same independent fits as Spark tasks, at most n_jobs at once; the results don't change.
+
+  # =================================================================== 9. which tool
+  - id: which-tool
+    title: Which tool for which job?
+    goal: Spark, scikit-learn, or both? How do you choose for a real job?
+    skills: [choose-approach]
+    stage:
+      - id: beyond
+        widget: Callout
+        props:
+          kind: beyond
+          title: Beyond the notebook
+          body: The notebook shows the three techniques; this comparison is a summary of what each one spreads over the cluster.
+      - id: bins
+        widget: DropBins
+        hidden: true
+        props:
+          chips:
+            - { id: stores, label: 'One small model per store, 2,000 stores' }
+            - { id: score, label: 'Score 500 million rows with a fitted scikit-learn model' }
+            - { id: clicks, label: 'One model on 2 TB of clicks' }
+            - { id: tune, label: 'Tune a forest on 5,000 rows, 100 candidates' }
+            - { id: once, label: 'One model on 10,000 rows, once' }
+          bins:
+            - { id: apply, label: 'applyInPandas + scikit-learn' }
+            - { id: map, label: 'mapInPandas + fitted model' }
+            - { id: mllib, label: 'MLlib' }
+            - { id: joblib, label: 'joblibspark' }
+            - { id: plain, label: 'Plain scikit-learn' }
+          solution: { stores: apply, score: map, clicks: mllib, tune: joblib, once: plain }
+          check: instant
+    beats:
+      - say: |
+          Spark also has its own library, **MLlib**, whose models train on a whole distributed table at once. Every
+          technique in this module does something else: it runs many ordinary scikit-learn calls, each on data that
+          fits in one machine.
+        define: [mllib]
+        gate:
+          type: predict
+          question: A store chain wants one sales model per store, 2,000 stores, each store's rows fitting in memory. Which fits best?
+          options:
+            - 'groupby(''store'').applyInPandas with a scikit-learn fit'
+            - 'One MLlib model on all stores'
+            - 'mapInPandas with one model fitted on the driver'
+            - 'GridSearchCV on joblibspark'
+          answer: 0
+          optionFeedback:
+            '1': 'That gives one model for all stores.'
+            '2': 'mapInPandas scores with an existing model; it fits nothing per store.'
+            '3': 'That tunes one model; it does not make 2,000 of them.'
+          explain: Many groups, each small enough for one machine, is applyInPandas' job.
+      - say: Sort each job into the tool that fits it.
+        show: [bins]
+        gate:
+          type: event
+          prompt: Place every job.
+          target: bins
+          event: solved
+      - say: Ask two questions. Is it one model or many independent pieces of work? Does each piece fit on one machine?
+        gate:
+          type: practice
+          template: tool-mcq
+      - say: Say it in your own words.
+        gate:
+          type: reflect
+          prompt: What exactly does Spark spread over the cluster when you use it with scikit-learn?
+          model: |
+            Not one fit. Spark runs many separate scikit-learn calls side by side: predictions on many batches
+            (mapInPandas), one fit per group (applyInPandas), or the many fits of a grid search (joblibspark). Each
+            call still runs on one machine with its own rows. One model on data no machine can hold needs MLlib.
+    takeaway: Many small independent fits or predictions → distributed scikit-learn; one model on huge data → MLlib.
