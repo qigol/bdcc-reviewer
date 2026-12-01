@@ -1,0 +1,621 @@
+sections:
+  # ------------------------------------------------------------------ 1. launch and cost
+  - id: launch-cost
+    title: What the instance costs
+    skills: [ec2-launch, ec2-cost]
+    summary: |
+      A month's bill has three lines. Compute is the [[on-demand-rate]] times the hours the instance runs. Storage is the
+      [[ebs-volume]] size times a monthly rate, all month. A public IPv4 address is billed per hour while attached. Drag
+      the running hours and watch which lines move.
+    keyFormula: '\text{bill} = r_{\text{inst}}\,h_{\text{run}} + G\,r_{\text{GB}} + r_{\text{IP}}\,h_{\text{IP}}'
+    data: [deck, rates]
+    state: { runHours: 80, elasticIp: false }
+    derive:
+      - { fn: ec2Cost, in: { rate: '@deck.linuxRate', runHours: '@runHours', storageGiB: '@deck.storageGiB', storageRate: '@rates.storageRate', ipv4Rate: '@rates.ipv4Rate', hoursPerMonth: '@rates.hoursPerMonth', elasticIp: '@elasticIp' }, out: bill }
+    live:
+      - id: hours
+        widget: Slider
+        props: { label: 'Running hours this month', min: 0, max: 730, step: 10 }
+        bind: { value: runHours }
+      - id: eip
+        widget: Choice
+        props:
+          label: Public address
+          options:
+            - { value: false, label: 'Auto-assigned (released on stop)' }
+            - { value: true, label: 'Elastic IP (kept all month)' }
+        bind: { value: elasticIp }
+      - id: bill
+        widget: Readout
+        props:
+          items:
+            - { label: 'Compute (USD)', value: '@bill.compute', format: 2 }
+            - { label: 'Storage (USD)', value: '@bill.storage', format: 2 }
+            - { label: 'Public IPv4 (USD)', value: '@bill.ipv4', format: 2 }
+            - { label: 'Month total (USD)', value: '@bill.total', format: 2, tone: accent }
+    steps:
+      - tex: |
+          \text{bill} = \text{compute} + \text{storage} + \text{public IPv4}
+        say: |
+          Three separate meters. Each one runs for a different stretch of the month, and that is the whole trick.
+      - tex: |
+          \anchor{compute}{r_{\text{inst}} \times h_{\text{run}}} + \anchor{storage}{G \times r_{\text{GB}}} + \anchor{ipv4}{r_{\text{IP}} \times h_{\text{IP}}} = \anchor{total}{\text{bill}}
+        say: |
+          $r_{\text{inst}}$ is the instance's hourly rate and $h_{\text{run}}$ its running hours. $G$ is the volume in GiB
+          and $r_{\text{GB}}$ its rate per GB-month. $h_{\text{IP}}$ is running hours for an auto-assigned address, or all
+          730 hours for a reserved address (an Elastic IP, met in the last lesson).
+      - tex: |
+          \anchor{compute}{ {=deck.linuxRate|4} \times {=bill.run} } + \anchor{storage}{ {=deck.storageGiB} \times {=rates.storageRate} } + \anchor{ipv4}{ {=rates.ipv4Rate|3} \times {=bill.ipHours} } = \anchor{total}{ {=bill.total|2f} }
+        say: |
+          Live: the lecture's t2.xlarge (the rate on its console card) and its 100 GiB volume, in US dollars.
+          The storage and IPv4 rates are AWS's published example rates. Your region's prices may differ.
+    code:
+      lang: python
+      title: A month's bill
+      source: |
+        def monthly_cost(rate, run_hours, gib, gib_rate, ipv4_rate, hours=730, elastic_ip=False):
+            """Estimate one instance's bill for a month, in dollars.
+
+            Args:
+                rate: On-Demand price per running hour (t2.xlarge Linux: 0.1856 on the lecture's console card).
+                run_hours: hours the instance was running.
+                gib, gib_rate: EBS volume size and price per GB-month.
+                ipv4_rate: price per hour of an attached public IPv4 address.
+                hours: hours in the month (AWS uses 730).
+                elastic_ip: True if an Elastic IP is held all month.
+
+            Returns:
+                The total in dollars.
+            """
+            compute = rate * run_hours  # @a:compute
+            storage = gib * gib_rate  # @a:storage
+            # @a ipv4
+            ip_hours = hours if elastic_ip else run_hours
+            ipv4 = ipv4_rate * ip_hours
+            # @end
+            return compute + storage + ipv4  # @a:total
+    links:
+      - { anchor: compute, label: Compute, say: 'Only running hours count. A stopped instance adds nothing here.' }
+      - { anchor: storage, label: Storage, say: 'The volume exists all month, so it is billed all month.' }
+      - { anchor: ipv4, label: Public IPv4, say: 'An auto-assigned address is released on stop; an Elastic IP is held, and billed, all month.' }
+      - { anchor: total, label: Month total }
+    trace: { fn: ec2Cost, in: { rate: '@deck.linuxRate', runHours: '@runHours', storageGiB: '@deck.storageGiB', storageRate: '@rates.storageRate', ipv4Rate: '@rates.ipv4Rate', hoursPerMonth: '@rates.hoursPerMonth', elasticIp: '@elasticIp' } }
+    examples: [card-eight-hours, deck-always-on, deck-eighty-hours, budget-thirty]
+    pitfalls:
+      - Billing compute for all 730 hours when the instance was stopped most of the month.
+      - Forgetting the volume. Storage is billed every month the volume exists, running or not.
+      - Prorating storage by running hours. A GB-month is a month of the volume existing.
+    examTip: 'Write the bill as three lines, each with its own hours: running, whole month, running (or whole month for an Elastic IP).'
+    tryIt: [compute-cost, month-cost, bill-handcalc]
+
+  # ------------------------------------------------------------------ 2. keys and permissions
+  - id: ssh-key
+    title: Locking the key and logging in
+    skills: [key-ssh, chmod-octal]
+    summary: |
+      `chmod 600` gives the [[pem-file]] mode `rw-------`: only you can read it. Each digit is a sum: read 4, write 2,
+      execute 1, for owner, group and others in that order. [[ssh]] refuses a [[private-key]] file whose group or others
+      digit is not 0. Then `ssh -i` logs you in as `ubuntu` at the [[public-dns]] name.
+    keyFormula: '\text{digit} = 4r + 2w + 1x'
+    data: [deck]
+    state: { mode: '600' }
+    derive:
+      - { fn: chmod, in: { mode: '@mode' }, out: c }
+    live:
+      - id: pick
+        widget: Choice
+        props:
+          label: chmod mode
+          options:
+            - { value: '600', label: '600' }
+            - { value: '400', label: '400' }
+            - { value: '644', label: '644' }
+            - { value: '700', label: '700' }
+            - { value: '755', label: '755' }
+        bind: { value: mode }
+      - id: perms
+        widget: Matrix
+        props: { rows: '@c.matrix.rows', cols: '@c.matrix.cols', values: '@c.matrix.values', title: 'Who may do what', rowHeader: who }
+      - id: verdict
+        widget: Readout
+        props:
+          items:
+            - { label: rwx, value: '`{=c.rwx}`' }
+            - { label: ssh, value: '{=c.verdict}', tone: accent }
+    steps:
+      - tex: |
+          \texttt{chmod}\;\anchor{owner}{6}\,\anchor{group}{0}\,\anchor{others}{0}\;\texttt{my\_key.pem}
+        say: |
+          Three digits, one each for the owner (you), the file's group, and every other user of the computer.
+      - tex: |
+          \text{digit} = 4\,r + 2\,w + 1\,x \qquad \anchor{owner}{6 = 4 + 2 \Rightarrow \texttt{rw-}} \qquad \anchor{group}{0 \Rightarrow \texttt{---}} \qquad \anchor{others}{0 \Rightarrow \texttt{---}}
+        say: |
+          $r$, $w$ and $x$ are 1 when that permission is on: read, write, execute. Each digit is their weighted sum, so
+          every digit from 0 to 7 means exactly one combination.
+      - tex: |
+          \anchor{ssh}{\texttt{ssh -i my\_key.pem ubuntu@<public-dns>}}
+        say: |
+          `-i` names the identity (key) file and `ubuntu` is the Ubuntu [[ami]]'s user. Live: mode {=c.mode} is
+          `{=c.rwx}`, and {=c.verdict}.
+    code:
+      lang: bash
+      title: 'For Linux/Mac: in the folder that holds the key'
+      source: |
+        # Owner: read + write (6). Group and others: nothing (0).
+        # @a owner
+        # @a group
+        # @a others
+        chmod 600 my_key.pem
+        # @end
+        # @end
+        # @end
+        ls -l my_key.pem       # should start with -rw-------
+        ssh -i my_key.pem ubuntu@<public-dns>  # @a:ssh
+        # First connection: type yes to trust the instance's fingerprint.
+    links:
+      - { anchor: owner, label: Owner digit, say: 'You. 6 = read 4 + write 2.' }
+      - { anchor: group, label: Group digit, say: 'Users in the file''s group. Must be 0 for a key.' }
+      - { anchor: others, label: Others digit, say: 'Every other user of the computer, such as other students on a shared server like Jojie. Must be 0.' }
+      - { anchor: ssh, label: The login, say: 'ssh offers the private key; the instance checks it against the public key it stores.' }
+    trace: { fn: chmod, in: { mode: '@mode' } }
+    examples: [chmod-600, chmod-644, chmod-400, chmod-walk-steps, rwx-644]
+    pitfalls:
+      - 'Weighting the letters 1, 2, 4. It is r = 4, w = 2, x = 1, so `rw-` is 6.'
+      - 'Reading the digits as others, group, owner. The first digit is the owner.'
+      - 'Leaving a downloaded or uploaded key at a mode like 644. ssh prints a warning that the file is too open and ignores the key.'
+    examTip: 'For a private key, the last two digits must be 0. Both 600 (the lecture) and 400 (AWS''s docs) work.'
+    tryIt: [chmod-octal, chmod-handcalc, ssh-code]
+
+  # ------------------------------------------------------------------ 3. install chain
+  - id: install-stack
+    title: The install chain
+    skills: [install-chain]
+    summary: |
+      Each install step hands something to a later one. [[apt]] needs Anaconda's repository before it can install
+      [[conda]]. conda makes the bdcc [[conda-environment]]. Spark needs a [[jvm]]. `SPARK_HOME` and [[path-variable|PATH]]
+      in [[bashrc]] point shells at Spark. pyspark must be inside bdcc. Pick a step to skip and see what breaks first.
+    keyFormula: '\text{repo} \to \text{conda} \to \text{env} \to \text{Java} \to \text{Spark} \to \text{SPARK\_HOME} \to \text{pyspark}'
+    state: { skip: none }
+    derive:
+      - { fn: installCheck, in: { skip: '@skip' }, out: ic }
+    live:
+      - id: skipper
+        widget: Choice
+        props:
+          label: Skip this step
+          style: dropdown
+          options:
+            - { value: none, label: 'nothing' }
+            - { value: repo, label: 'Anaconda key + apt source' }
+            - { value: conda, label: 'apt install conda' }
+            - { value: env, label: 'conda create -n bdcc' }
+            - { value: java, label: 'openjdk-17' }
+            - { value: spark, label: 'download + untar Spark' }
+            - { value: bashrc, label: '.bashrc exports' }
+            - { value: source, label: 'source .bashrc' }
+            - { value: pyspark, label: 'conda install pyspark' }
+            - { value: collab, label: 'jupyter-collaboration' }
+        bind: { value: skip }
+      - id: steps
+        widget: Matrix
+        props: { rows: '@ic.matrix.rows', cols: '@ic.matrix.cols', values: '@ic.matrix.values', title: 'Install steps', rowHeader: step }
+      - id: symptom
+        widget: Readout
+        props:
+          items:
+            - { label: First sign of trouble, value: '{=ic.symptom}', tone: warn }
+    steps:
+      - tex: |
+          \anchor{repo}{\text{trust + list Anaconda's repo}} \to \anchor{conda}{\texttt{apt install conda}} \to \anchor{env}{\texttt{conda create -n bdcc}}
+        say: |
+          A signing key lets apt check that packages really come from Anaconda. The `tee` line adds the repository to
+          apt's list, and `apt update` reads it. Only then can apt find `conda`.
+      - tex: |
+          \anchor{java}{\text{JVM}} \to \anchor{spark}{\text{Spark folder}} \to \anchor{bashrc}{\texttt{SPARK\_HOME}, \texttt{PATH}} \to \anchor{source}{\texttt{source .bashrc}}
+        say: |
+          Spark runs on Java. `tar xzvf` unpacks the download: x extract, z gunzip, v list files, f the file.
+          Exports in `.bashrc` apply to future shells; `source` applies them now.
+      - tex: |
+          \anchor{pyspark}{\texttt{pyspark} \in \text{bdcc}} \quad + \quad \anchor{collab}{\texttt{jupyter-collaboration}}
+        say: |
+          The notebook's Python is bdcc's, so pyspark must be installed there. Collaboration is optional. Live: skipping
+          **{=ic.skip}** first shows up at **{=ic.firstFailure}**.
+    code:
+      lang: bash
+      title: 'Install software (one-time, on the instance)'
+      source: |
+        # @a repo
+        curl https://repo.anaconda.com/pkgs/misc/gpgkeys/anaconda.asc | gpg --dearmor > conda.gpg
+        sudo install -o root -g root -m 644 conda.gpg /usr/share/keyrings/conda-archive-keyring.gpg
+        echo "deb [arch=amd64 signed-by=/usr/share/keyrings/conda-archive-keyring.gpg] https://repo.anaconda.com/pkgs/misc/debrepo/conda stable main" | sudo tee -a /etc/apt/sources.list.d/conda.list
+        sudo apt update
+        # @end
+        # @a conda
+        sudo apt install conda
+        source /opt/conda/etc/profile.d/conda.sh
+        # @end
+        # @a env
+        conda init
+        conda create -n bdcc jupyterlab python ipykernel notebook numpy pandas matplotlib
+        # @end
+        sudo apt-get install openjdk-17-jre-headless  # @a:java
+        # @a spark
+        wget <link copied from spark.apache.org/downloads.html>
+        tar xzvf <downloaded file>
+        # @end
+        # @a bashrc
+        # add at the end of ~/.bashrc:
+        #   export SPARK_HOME=<absolute dirpath of spark>
+        #   export PATH=$SPARK_HOME/bin:$PATH
+        # @end
+        source .bashrc  # @a:source
+        conda install -n bdcc -c conda-forge pyspark  # @a:pyspark
+        conda install -c conda-forge -n bdcc jupyter-collaboration  # @a:collab
+    links:
+      - { anchor: repo, label: Repository, say: 'The key (`gpg --dearmor`, `install -m 644`) plus the `deb` line in `/etc/apt/sources.list.d/`.' }
+      - { anchor: conda, label: conda, say: '`source conda.sh` loads the conda command into this shell.' }
+      - { anchor: env, label: The bdcc environment, say: '`conda init` sets up future shells; `create -n bdcc` makes the environment with JupyterLab.' }
+      - { anchor: java, label: Java runtime, say: 'Java 17, runtime only, no graphics ("headless").' }
+      - { anchor: spark, label: Spark, say: '`wget` downloads; `tar xzvf` unpacks into a folder in your home.' }
+      - { anchor: bashrc, label: Environment variables, say: 'SPARK_HOME names the folder; PATH gets its bin folder in front.' }
+      - { anchor: source, label: Reload, say: 'Runs .bashrc in the current shell.' }
+      - { anchor: pyspark, label: pyspark in bdcc, say: 'From the conda-forge channel (`-c`), into bdcc (`-n`).' }
+      - { anchor: collab, label: Collaboration, say: 'Real-time shared editing in JupyterLab. Nothing else depends on it.' }
+    trace: { fn: installCheck, in: { skip: '@skip' } }
+    examples: [install-all, install-skip-java, install-skip-repo, install-skip-pyspark, install-skip-collab]
+    pitfalls:
+      - 'Editing `.bashrc` and expecting the current shell to change. Run `source .bashrc` or log in again.'
+      - 'Installing pyspark into the base environment while the notebook runs in bdcc: `import pyspark` fails.'
+      - 'Skipping Java. Every install succeeds and the failure only appears when a SparkSession starts.'
+    examTip: 'Ask of each step: what does it give a later step? That gives you the order and the first error.'
+    tryIt: [install-parsons, bashrc-code, skip-symptom-match]
+
+  # ------------------------------------------------------------------ 4. serving Jupyter
+  - id: run-jupyter
+    title: Serving JupyterLab
+    skills: [jupyter-serve]
+    summary: |
+      Inside a [[screen-session]], activate bdcc, make a [[self-signed-certificate]] with openssl, set a password, and start
+      [[jupyterlab]] with `--ip 0.0.0.0` and the certificate files, so it serves [[https]] on [[network-port|port]] 8888 to
+      outside callers. Ctrl+a, d leaves it running. Switch the [[listen-address]] to see who can connect.
+    keyFormula: '\texttt{jupyter lab --no-browser --ip 0.0.0.0 --certfile jupyter.pem --keyfile jupyter.key}'
+    state: { bindIp: 0.0.0.0 }
+    derive:
+      - { fn: jupyterServe, in: { bindIp: '@bindIp', tls: true }, out: js }
+    live:
+      - id: bindpick
+        widget: Choice
+        props:
+          label: '--ip'
+          options:
+            - { value: 0.0.0.0, label: '0.0.0.0' }
+            - { value: localhost, label: 'left out (localhost)' }
+        bind: { value: bindIp }
+      - id: cmds
+        widget: Matrix
+        props: { rows: '@js.matrix.rows', cols: '@js.matrix.cols', values: '@js.matrix.values', title: 'The lines, in order', rowHeader: line }
+      - id: reach
+        widget: Readout
+        props:
+          items:
+            - { label: Accepts connections from, value: '{=js.reach}' }
+            - { label: Your laptop's browser, value: '{=js.fromLaptop}', tone: accent }
+    steps:
+      - tex: |
+          \anchor{screen}{\texttt{screen}} \;\to\; \anchor{activate}{\texttt{conda activate bdcc}}
+        say: |
+          Start a session that survives logout, then switch to the environment that has JupyterLab.
+      - tex: |
+          \anchor{cert}{\texttt{openssl req -x509 -nodes -days 365 -newkey rsa:2048 -keyout jupyter.key -out jupyter.pem}}
+        say: |
+          `req -x509`: output a finished certificate, not a request. `-nodes`: don't put a passphrase on the key.
+          `-days 365`: valid one year. `-newkey rsa:2048`: make a new 2048-bit RSA key. `-keyout` and `-out` name the files.
+      - tex: |
+          \anchor{password}{\texttt{jupyter lab password}} \;\to\; \anchor{serve}{\texttt{jupyter lab --no-browser --ip 0.0.0.0 ...}} \;\to\; \anchor{detach}{\text{Ctrl+a, d}}
+        say: |
+          The password is stored hashed in `~/.jupyter`. `--no-browser`: the instance has no screen to open one on.
+          `--ip 0.0.0.0`: listen on every address. Live: {=js.fromLaptop}.
+    code:
+      lang: bash
+      title: 'Set up Jupyter security, then run Jupyter'
+      source: |
+        screen  # @a:screen
+        conda activate bdcc  # @a:activate
+        # @a cert
+        openssl req -x509 -nodes -days 365 -newkey rsa:2048 \
+            -keyout jupyter.key -out jupyter.pem
+        # @end
+        jupyter lab password  # @a:password
+        # @a serve
+        jupyter lab --no-browser --ip 0.0.0.0 \
+            --certfile jupyter.pem --keyfile jupyter.key
+        # @end
+        # press Ctrl+a, then d, to detach  # @a:detach
+    links:
+      - { anchor: screen, label: screen, say: 'Press Enter at its welcome text. `screen -r` reattaches later.' }
+      - { anchor: activate, label: Activate bdcc, say: 'Without it, `jupyter` may not be found.' }
+      - { anchor: cert, label: Certificate and key, say: 'Two files: jupyter.key (private key) and jupyter.pem (certificate).' }
+      - { anchor: password, label: Password, say: 'Asked once, typed twice. Without HTTPS it would travel in plain text.' }
+      - { anchor: serve, label: Start the server, say: 'Jupyter serves on port 8888.' }
+      - { anchor: detach, label: Detach, say: 'Jupyter keeps running; you can close ssh.' }
+    trace: { fn: jupyterServe, in: { bindIp: '@bindIp', tls: true } }
+    examples: [serve-deck, serve-localhost]
+    pitfalls:
+      - 'Leaving out `--ip 0.0.0.0`. Jupyter then listens on localhost only, and your browser gets "connection refused".'
+      - 'Starting Jupyter outside screen. It stops when your ssh connection closes.'
+      - 'Typing `http://`. With `--certfile` Jupyter speaks HTTPS only.'
+      - 'Mixing up `jupyter.pem` (this certificate) with your ssh key `my_key.pem`. Both are PEM files, but they are different things.'
+    examTip: 'Name each flag''s job: no-browser (no screen), ip (who may connect), certfile and keyfile (HTTPS).'
+    tryIt: [jupyter-code, openssl-code, screen-mcq]
+
+  # ------------------------------------------------------------------ 5. security group
+  - id: sg-match
+    title: How a security group decides
+    skills: [security-group]
+    summary: |
+      For each [[inbound-rule]] the [[security-group]] checks the protocol, then whether the port is in the rule's range,
+      then whether the caller's address is inside the source [[cidr-block]]. The first match lets the connection in; no
+      match drops it silently, which the caller sees as a [[connection-timeout]].
+    keyFormula: '\text{allowed} = \exists\,\text{rule}: \text{proto} = p \,\wedge\, \text{port} \in [lo, hi] \,\wedge\, \text{ip} \in \text{CIDR}'
+    data: [deckrules]
+    state: { port: 8888, sourceIp: 203.0.113.25 }
+    derive:
+      - { fn: sgMatch, in: { rules: '@deckrules', port: '@port', sourceIp: '@sourceIp' }, out: m }
+    live:
+      - id: portpick
+        widget: Choice
+        props:
+          label: Port
+          options:
+            - { value: 22, label: '22' }
+            - { value: 8888, label: '8888' }
+            - { value: 4040, label: '4040' }
+            - { value: 8080, label: '8080' }
+        bind: { value: port }
+      - id: who
+        widget: Choice
+        props:
+          label: Caller
+          options:
+            - { value: 203.0.113.25, label: 'you, 203.0.113.25' }
+            - { value: 198.51.100.77, label: 'a stranger, 198.51.100.77' }
+        bind: { value: sourceIp }
+      - id: rules
+        widget: Matrix
+        props: { rows: '@m.matrix.rows', cols: '@m.matrix.cols', values: '@m.matrix.values', title: 'Inbound rules (lecture)', rowHeader: rule }
+      - id: verdict
+        widget: Readout
+        props:
+          items:
+            - { label: Verdict, value: '{=m.verdict}', tone: accent }
+    steps:
+      - tex: |
+          \text{allowed} \iff \text{some rule matches on all three}
+        say: Rules only allow. There are no deny rules, so the order of the rules does not matter.
+      - tex: |
+          \anchor{proto}{\text{proto} = \text{TCP}} \;\wedge\; \anchor{port}{lo \le \text{port} \le hi} \;\wedge\; \anchor{src}{\text{ip} \in a.b.c.d/n} \;\Rightarrow\; \anchor{allow}{\text{let in}} \qquad \text{else} \;\anchor{deny}{\text{drop}}
+        say: |
+          $a.b.c.d/n$ fixes the first $n$ of the address's 32 bits. An address is inside if its first $n$ bits match, so the
+          block holds $2^{32-n}$ addresses: one for /32, all $2^{32}$ for /0.
+      - tex: |
+          \text{port } {=port},\ \text{from } {=sourceIp} \;\Rightarrow\; \text{ {=m.verdict} }
+        say: Live, on the lecture's three rules. Try the stranger on port 8888, then a port nobody opened.
+    code:
+      lang: python
+      title: An inbound check
+      source: |
+        import ipaddress
+
+        def allowed(rules, port, protocol, source_ip):
+            """Does any inbound rule let this connection in?
+
+            Args:
+                rules: dicts with "protocol", "ports" (lo, hi) and "source" (a CIDR such as "0.0.0.0/0").
+                port, protocol, source_ip: the arriving connection.
+
+            Returns:
+                True if a rule matches; False means the packet is dropped without a reply.
+            """
+            for rule in rules:
+                if rule["protocol"] != protocol:  # @a:proto
+                    continue
+                lo, hi = rule["ports"]
+                if not lo <= port <= hi:  # @a:port
+                    continue
+                if ipaddress.ip_address(source_ip) in ipaddress.ip_network(rule["source"]):  # @a:src
+                    return True  # @a:allow
+            return False  # @a:deny
+    links:
+      - { anchor: proto, label: Protocol, say: 'Jupyter, the Spark UI and SSH all use TCP.' }
+      - { anchor: port, label: Port range, say: 'A single port is a range from 8888 to 8888.' }
+      - { anchor: src, label: Source, say: 'Anywhere-IPv4 is 0.0.0.0/0; "My IP" is your address /32.' }
+      - { anchor: allow, label: Let in }
+      - { anchor: deny, label: Dropped, say: 'Nothing is sent back, so the caller waits and times out.' }
+    trace: { fn: sgMatch, in: { rules: '@deckrules', port: '@port', sourceIp: '@sourceIp' } }
+    examples: [sg-deck-8888, sg-deck-4040, sg-deck-8080, sg-narrow, cidr-anywhere, cidr-one, cidr-24]
+    pitfalls:
+      - 'Checking only the port. The source must match in the same rule.'
+      - 'Adding an outbound rule for replies. Security groups are stateful: replies go out on their own.'
+      - 'Leaving 0.0.0.0/0 on ports you do not need open. Every scanner on the internet can then try them.'
+    examTip: 'Addresses in a /n block: $2^{32-n}$. /32 is one address, /24 is 256, /0 is all of them.'
+    tryIt: [cidr-size, sg-count, sg-stateful-mcq]
+
+  # ------------------------------------------------------------------ 6. the request path
+  - id: request-path
+    title: Where a browser request goes
+    skills: [request-path]
+    summary: |
+      `https://<public-dns>:8888` passes six checks in order: the name, the instance's state, the [[security-group]], a
+      program listening on the port, the HTTPS handshake, and finally the page. Where it stops decides what you see: a
+      [[connection-timeout]], [[connection-refused]], a protocol error, or the login page after a certificate warning.
+    keyFormula: '\text{name} \to \text{running} \to \text{SG} \to \text{listener} \to \text{TLS} \to \text{page}'
+    state: { fault: none, target: jupyter }
+    derive:
+      - { fn: scenario, in: { fault: '@fault', target: '@target' }, out: f }
+    live:
+      - id: faultpick
+        widget: Choice
+        props:
+          label: What is wrong
+          style: dropdown
+          options:
+            - { value: none, label: 'nothing' }
+            - { value: stopped, label: 'instance stopped' }
+            - { value: no-rule, label: 'no inbound rule for the port' }
+            - { value: localhost, label: 'Jupyter without --ip 0.0.0.0' }
+            - { value: http, label: 'typed http:// for Jupyter' }
+            - { value: old-dns, label: 'old DNS name after a restart' }
+            - { value: no-session, label: 'no SparkSession running' }
+        bind: { value: fault }
+      - id: targetpick
+        widget: Choice
+        props:
+          label: Visiting
+          options:
+            - { value: jupyter, label: 'Jupyter :8888' }
+            - { value: spark, label: 'Spark UI :4040' }
+        bind: { value: target }
+      - id: hops
+        widget: Matrix
+        props: { rows: '@f.matrix.rows', cols: '@f.matrix.cols', values: '@f.matrix.values', title: '{=f.shownUrl}', rowHeader: hop }
+      - id: seen
+        widget: Readout
+        props:
+          items:
+            - { label: The browser shows, value: '{=f.symptom}', tone: accent }
+    steps:
+      - tex: |
+          \anchor{url}{\underbrace{\texttt{https}}_{\text{scheme}}\texttt{://}\underbrace{\texttt{<public-dns>}}_{\text{host}}\texttt{:}\underbrace{\texttt{8888}}_{\text{port}}}
+        say: The URL names the protocol, the computer and the program (by its port).
+      - tex: |
+          \anchor{dns}{\text{name} \to \text{IP}} \to \anchor{instance}{\text{running?}} \to \anchor{sg}{\text{rule?}} \to \anchor{listener}{\text{listening?}} \to \anchor{tls}{\text{https?}} \to \anchor{app}{\text{page}}
+        say: |
+          A failure before the instance answers (old name, stopped, no rule) gives a time-out. A failure at the listener gives
+          a refusal. A scheme mismatch gives a protocol error.
+      - tex: |
+          \text{{=f.fault}} \;\Rightarrow\; \text{stops at: {=f.failAt}}
+        say: 'Live: {=f.symptom}'
+    code:
+      lang: python
+      title: A model of one visit
+      source: |
+        def visit(url, inst, rules, my_ip):
+            """Follow one browser request and say where it stops.
+
+            Args:
+                url: such as "https://<public-dns>:8888".
+                inst: the instance - public_dns, state, and listening {port: program}
+                      (a program bound to localhost is not listening for outside callers).
+                rules, my_ip: the security group's inbound rules and the caller's address.
+
+            Returns:
+                What the browser shows.
+            """
+            scheme, host, port = parse(url)  # @a:url
+            if host != inst.public_dns:  # @a:dns
+                return "time-out (old or wrong name)"
+            if inst.state != "running":  # @a:instance
+                return "time-out (nothing answers)"
+            if not allowed(rules, port, "TCP", my_ip):  # @a:sg
+                return "time-out (dropped by the security group)"
+            prog = inst.listening.get(port)  # @a:listener
+            if prog is None:
+                return "connection refused"
+            if (scheme == "https") != prog.tls:  # @a:tls
+                return "protocol error"
+            return prog.page  # @a:app
+    links:
+      - { anchor: url, label: URL, say: 'Without a port, https means 443 and http means 80, so Jupyter''s 8888 must be typed.' }
+      - { anchor: dns, label: Name lookup, say: 'The public DNS name changes after a stop and start.' }
+      - { anchor: instance, label: Instance state }
+      - { anchor: sg, label: Security group, say: 'Uses the check from the previous section.' }
+      - { anchor: listener, label: Listener, say: 'Jupyter on 8888 with --ip 0.0.0.0; the Spark UI on 4040 only while a SparkSession runs.' }
+      - { anchor: tls, label: HTTPS, say: 'Jupyter with a certificate wants https; the Spark UI wants http. A self-signed certificate brings a browser warning.' }
+      - { anchor: app, label: The page, say: 'Jupyter''s login page asks for the password you set.' }
+    trace: { fn: scenario, in: { fault: '@fault', target: '@target' } }
+    examples: [visit-healthy, visit-spark-ui, visit-stopped, visit-no-rule, visit-localhost, visit-http, visit-old-dns, visit-no-session]
+    pitfalls:
+      - 'Reading a time-out as "Jupyter crashed". A crashed or unbound program gives a refusal; a time-out points at the firewall, the state or the name.'
+      - 'Using https:// for the Spark UI. It serves plain HTTP.'
+      - 'Bookmarking the public DNS name. It changes after a stop and start.'
+    examTip: 'Time-out: no reply (firewall, stopped, wrong name). Refused: the instance replied, but nothing listens.'
+    beyondSlides: true
+    tryIt: [which-port, symptom-mcq, request-order]
+
+  # ------------------------------------------------------------------ 7. stop and start
+  - id: stop-start
+    title: Stopping, starting and terminating
+    skills: [instance-lifecycle]
+    summary: |
+      Stop moves the instance to stopped: no compute billing, the public IP is released, and the [[ebs-volume]] stays.
+      Start gives it a new public IP and [[public-dns]] name; the [[private-ip-address]] stays. Terminate deletes it and its
+      root volume for good. Pick a sequence and watch the [[instance-state]] and addresses.
+    keyFormula: '\text{stopped month} = G \times r_{\text{GB}} \;(+\; 730\,r_{\text{IP}} \text{ with an Elastic IP})'
+    state: { actions: [stop, start] }
+    derive:
+      - { fn: lifecycle, in: { actions: '@actions' }, out: lc }
+    live:
+      - id: plan
+        widget: Choice
+        props:
+          label: After launch
+          style: dropdown
+          options:
+            - { value: [stop, start], label: 'stop, start' }
+            - { value: [reboot], label: 'reboot' }
+            - { value: [stop, start, stop, start], label: 'stop, start, stop, start' }
+            - { value: [stop, terminate], label: 'stop, terminate' }
+            - { value: [terminate, start], label: 'terminate, start' }
+        bind: { value: actions }
+      - id: timeline
+        widget: Matrix
+        props: { rows: '@lc.matrix.rows', cols: '@lc.matrix.cols', values: '@lc.matrix.values', title: 'The instance over time', rowHeader: step }
+    steps:
+      - tex: |
+          \anchor{launch}{\text{pending} \to \text{running}} \qquad \anchor{reboot}{\text{running} \to \text{running}}
+        say: A reboot restarts the operating system but keeps the same instance and addresses.
+      - tex: |
+          \anchor{stop}{\text{running} \to \text{stopping} \to \text{stopped}} \qquad \anchor{start}{\text{stopped} \to \text{pending} \to \text{running}}
+        say: |
+          While stopped, only storage (and any [[elastic-ip]]) is billed. Each start borrows a fresh public address.
+      - tex: |
+          \anchor{terminate}{\text{running or stopped} \to \text{shutting-down} \to \text{terminated}}
+        say: 'Live: final state **{=lc.final}**, {=lc.distinctPublic} different public addresses, root volume kept: {=lc.ebsKept}.'
+    code:
+      lang: python
+      title: What each console action does
+      source: |
+        def apply(inst, action):
+            """Apply one Instance state action from the console.
+
+            Args:
+                inst: has state, public_ip, private_ip and ebs (the root volume).
+                action: "stop", "start", "reboot" or "terminate".
+            """
+            if inst.state == "terminated":
+                raise ValueError("a terminated instance cannot come back")
+            if action == "stop":  # @a:stop
+                inst.state, inst.public_ip = "stopped", None  # compute billing ends; EBS kept
+            elif action == "start":  # @a:start
+                inst.state, inst.public_ip = "running", new_public_ip()  # private_ip unchanged
+            elif action == "reboot":  # @a:reboot
+                pass  # same instance, same addresses
+            elif action == "terminate":  # @a:terminate
+                inst.state, inst.public_ip, inst.ebs = "terminated", None, None
+
+        inst = launch("t2.xlarge", ami="ubuntu-26.04", storage_gib=100)  # @a:launch
+    links:
+      - { anchor: launch, label: Launch, say: 'Pending while AWS finds a host, then running.' }
+      - { anchor: stop, label: Stop, say: 'Instance state > Stop instance, then confirm.' }
+      - { anchor: start, label: Start, say: 'Instance state > Start instance. Copy the new Public IPv4 DNS.' }
+      - { anchor: reboot, label: Reboot }
+      - { anchor: terminate, label: Terminate, say: 'The root volume is deleted by default.' }
+    trace: { fn: lifecycle, in: { actions: '@actions' } }
+    examples: [life-stop-start, life-reboot, life-terminate, deck-stopped-month, deck-stopped-month-eip]
+    pitfalls:
+      - 'Thinking a stopped instance is free. The EBS volume (and any Elastic IP) is still billed.'
+      - 'Reusing yesterday''s URL. The public DNS name changes on each start without an Elastic IP.'
+      - 'Terminating to "pause". Terminate deletes the root volume with your installs and notebooks.'
+      - 'Expecting Jupyter to be running after a start. A stop shuts the operating system down, screen sessions included: start Jupyter in screen again.'
+    examTip: 'Stop to pause (pay storage), terminate to end (keep nothing; release any Elastic IP separately).'
+    tryIt: [stopped-cost, lifecycle-mcq, stop-multi]
