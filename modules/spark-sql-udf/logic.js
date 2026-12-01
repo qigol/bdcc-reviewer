@@ -2945,6 +2945,119 @@ export default function register(sdk) {
    }
   };
 
+  // ---- REAL_405 BEGIN: real outputs added 2026-12-01, copied by script (build_real405.js) from the harness JSON.
+  // Runtime: PySpark 4.0.5, classic local[4], Python 3.12.3, Linux (WSL Ubuntu 24.04), OpenJDK 17,
+  // pandas 2.3.3, pyarrow 26.0.1, session time zone UTC, run date 2026-12-01. A different runtime from REAL
+  // (PySpark 4.3.0): these keys start with "v2." and the lessons label their output "PySpark 4.0.5".
+  const REAL_405 = {
+   "v2.dot_sql": {
+    "code": "spark.sql(\"\"\"\nSELECT user.screen_name, user.statuses_count\nFROM tweets\nORDER BY statuses_count DESC\nLIMIT 3\n\"\"\").show()",
+    "out": "+-----------+--------------+\n|screen_name|statuses_count|\n+-----------+--------------+\n|      hugod|          5010|\n|    elena_r|          3000|\n|      fhall|          2200|\n+-----------+--------------+\n\n",
+    "err": null
+   },
+   "v2.explode_rows": {
+    "code": "spark.sql(\"\"\"\nSELECT id, EXPLODE(entities.hashtags) AS tag\nFROM tweets\n\"\"\").show()",
+    "out": "+----------------+---------+\n|              id|      tag|\n+----------------+---------+\n|1178762251000001|{commute}|\n|1178762251000002| {summer}|\n|1178762251000002| {Manila}|\n|1178762251000004|   {food}|\n|1178762251000005|{commute}|\n|1178762251000005| {Manila}|\n|1178762251000008|   {food}|\n+----------------+---------+\n\n",
+    "err": null
+   },
+   "v2.explode_text": {
+    "code": "spark.sql(\"\"\"\nSELECT id, tag.text AS hashtag\nFROM (\n    SELECT id, EXPLODE(entities.hashtags) AS tag\n    FROM tweets\n)\n\"\"\").show()",
+    "out": "+----------------+-------+\n|              id|hashtag|\n+----------------+-------+\n|1178762251000001|commute|\n|1178762251000002| summer|\n|1178762251000002| Manila|\n|1178762251000004|   food|\n|1178762251000005|commute|\n|1178762251000005| Manila|\n|1178762251000008|   food|\n+----------------+-------+\n\n",
+    "err": null
+   },
+   "v2.explode_country": {
+    "code": "spark.sql(\"\"\"\nSELECT country, COUNT(*) AS tags\nFROM (\n    SELECT place.country_code AS country,\n           EXPLODE(entities.hashtags) AS tag\n    FROM tweets\n)\nGROUP BY country\nORDER BY tags DESC, country\n\"\"\").show()",
+    "out": "+-------+----+\n|country|tags|\n+-------+----+\n|     PH|   5|\n|   NULL|   1|\n|     JP|   1|\n+-------+----+\n\n",
+    "err": null
+   },
+   "v2.hour_sets": {
+    "code": "spark.sql(\"\"\"\nSELECT DATE_TRUNC('hour', lpep_pickup_datetime) AS hour,\n       COUNT(*) AS n_trips,\n       ARRAY_SORT(COLLECT_SET(DOLocationID)) AS dropoffs\nFROM trips\nGROUP BY 1\nORDER BY 1\n\"\"\").show(truncate=False)",
+    "out": "+-------------------+-------+------------------------------------------------+\n|hour               |n_trips|dropoffs                                        |\n+-------------------+-------+------------------------------------------------+\n|2017-10-02 08:00:00|11     |[41, 75, 137, 140, 166, 179, 223, 238, 260, 261]|\n|2017-10-02 10:00:00|1      |[143]                                           |\n+-------------------+-------+------------------------------------------------+\n\n",
+    "err": null
+   },
+   "v2.hour_list": {
+    "code": "spark.sql(\"\"\"\nSELECT DATE_TRUNC('hour', lpep_pickup_datetime) AS hour,\n       COLLECT_LIST(PULocationID) AS all_zones,\n       ARRAY_SORT(COLLECT_SET(PULocationID)) AS zones\nFROM trips\nGROUP BY 1\nORDER BY 1\n\"\"\").show(truncate=False)",
+    "out": "+-------------------+----------------------------------------+-----------------------+\n|hour               |all_zones                               |zones                  |\n+-------------------+----------------------------------------+-----------------------+\n|2017-10-02 08:00:00|[41, 97, 7, 7, 74, 33, 41, 7, 75, 74, 7]|[7, 33, 41, 74, 75, 97]|\n|2017-10-02 10:00:00|[33]                                    |[33]                   |\n+-------------------+----------------------------------------+-----------------------+\n\n",
+    "err": null
+   },
+   "v2.years": {
+    "code": "spark.sql(\"\"\"\nSELECT CAST(SUBSTRING(user.created_at, -4) AS INT) AS year,\n       COUNT(*) AS tweets,\n       COUNT(DISTINCT place.country_code) AS countries\nFROM tweets\nGROUP BY 1\nORDER BY 1\n\"\"\").show()",
+    "out": "+----+------+---------+\n|year|tweets|countries|\n+----+------+---------+\n|2014|     1|        0|\n|2015|     2|        1|\n|2016|     2|        2|\n|2018|     1|        1|\n|2019|     2|        1|\n+----+------+---------+\n\n",
+    "err": null
+   },
+   "v2.substring_demo": {
+    "code": "spark.sql(\"\"\"\nSELECT user.created_at, SUBSTRING(user.created_at, -4) AS last4, SUBSTRING(user.created_at, 5, 3) AS month\nFROM tweets\nLIMIT 2\n\"\"\").show(truncate=False)",
+    "out": "+------------------------------+-----+-----+\n|created_at                    |last4|month|\n+------------------------------+-----+-----+\n|Mon Mar 02 08:00:00 +0000 2015|2015 |Mar  |\n|Tue Jun 14 10:30:00 +0000 2016|2016 |Jun  |\n+------------------------------+-----+-----+\n\n",
+    "err": null
+   },
+   "v2.rlike_raw": {
+    "code": "spark.sql(r\"\"\"\nSELECT id, text RLIKE '(?i)\\\\bmanila\\\\b' AS says_manila\nFROM tweets\n\"\"\").show()",
+    "out": "+----------------+-----------+\n|              id|says_manila|\n+----------------+-----------+\n|1178762251000001|      false|\n|1178762251000002|       true|\n|1178762251000003|      false|\n|1178762251000004|      false|\n|1178762251000005|       true|\n|1178762251000006|      false|\n|1178762251000007|      false|\n|1178762251000008|      false|\n+----------------+-----------+\n\n",
+    "err": null
+   },
+   "v2.rlike_plain": {
+    "code": "spark.sql(\"\"\"\nSELECT id, text RLIKE '(?i)\\\\bmanila\\\\b' AS says_manila\nFROM tweets\n\"\"\").show()",
+    "out": "+----------------+-----------+\n|              id|says_manila|\n+----------------+-----------+\n|1178762251000001|      false|\n|1178762251000002|      false|\n|1178762251000003|      false|\n|1178762251000004|      false|\n|1178762251000005|      false|\n|1178762251000006|      false|\n|1178762251000007|      false|\n|1178762251000008|      false|\n+----------------+-----------+\n\n",
+    "err": null
+   },
+   "v2.rlike_group": {
+    "code": "spark.sql(r\"\"\"\nSELECT CASE WHEN text RLIKE '(?i)\\\\bfood\\\\b' THEN 'food' ELSE 'other' END AS topic,\n       COUNT(*) AS n\nFROM tweets\nGROUP BY 1\nORDER BY 1\n\"\"\").show()",
+    "out": "+-----+---+\n|topic|  n|\n+-----+---+\n| food|  2|\n|other|  6|\n+-----+---+\n\n",
+    "err": null
+   },
+   "v2.regexp_count": {
+    "code": "spark.sql(r\"\"\"\nSELECT id, REGEXP_COUNT(text, '\\\\S+') AS words,\n       REGEXP_EXTRACT(text, '#(\\\\w+)', 1) AS first_tag\nFROM tweets\n\"\"\").show()",
+    "out": "+----------------+-----+---------+\n|              id|words|first_tag|\n+----------------+-----+---------+\n|1178762251000001|   10|  commute|\n|1178762251000002|    4|   summer|\n|1178762251000003|    4|         |\n|1178762251000004|    4|     food|\n|1178762251000005|   11|  commute|\n|1178762251000006|    4|         |\n|1178762251000007|    2|         |\n|1178762251000008|    8|     food|\n+----------------+-----+---------+\n\n",
+    "err": null
+   },
+   "v2.regexp_count_plain": {
+    "code": "spark.sql(\"\"\"\nSELECT id, REGEXP_COUNT(text, '\\\\S+') AS words\nFROM tweets\n\"\"\").show()",
+    "out": "+----------------+-----+\n|              id|words|\n+----------------+-----+\n|1178762251000001|    1|\n|1178762251000002|    0|\n|1178762251000003|    0|\n|1178762251000004|    0|\n|1178762251000005|    0|\n|1178762251000006|    0|\n|1178762251000007|    0|\n|1178762251000008|    0|\n+----------------+-----+\n\n",
+    "err": null
+   },
+   "v2.text_lines": {
+    "code": "spark.read.text('notes/*.txt').createOrReplaceTempView('notes')\nspark.sql(\"SELECT * FROM notes\").show(truncate=False)",
+    "out": "+------------------------+\n|value                   |\n+------------------------+\n|Sunny.                  |\n|Beach trip with friends.|\n|Home by nine.           |\n|Rain in Manila.         |\n|Traffic again on EDSA.  |\n+------------------------+\n\n",
+    "err": null
+   },
+   "v2.text_whole": {
+    "code": "spark.read.text('notes/*.txt', wholetext=True).createOrReplaceTempView('notes')\nspark.sql(r\"\"\"\nSELECT REGEXP_EXTRACT(INPUT_FILE_NAME(), '([0-9]+)[.]txt$', 1) AS day,\n       REGEXP_COUNT(value, '\\\\S+') AS words\nFROM notes\nORDER BY day\n\"\"\").show()",
+    "out": "+---+-----+\n|day|words|\n+---+-----+\n|  1|    7|\n|  2|    8|\n+---+-----+\n\n",
+    "err": null
+   },
+   "v2.center_udf": {
+    "code": "import pandas as pd\nfrom pyspark.sql.functions import pandas_udf\n\n@pandas_udf('double')\ndef center(s: pd.Series) -> pd.Series:\n    \"\"\"Subtract the mean of the values the function receives.\"\"\"\n    return s - s.mean()\n\ntrips.select('trip_distance', center('trip_distance').alias('centered')).show()",
+    "out": "+-------------+------------------+\n|trip_distance|          centered|\n+-------------+------------------+\n|         1.94|-1.540833333333333|\n|         5.08| 1.599166666666667|\n|          9.8| 6.319166666666668|\n|         0.37|-3.110833333333333|\n|          1.4|-2.080833333333333|\n|          8.1| 4.619166666666667|\n|         1.76|-1.720833333333333|\n|         1.51|-1.970833333333333|\n|         1.56|-1.920833333333333|\n|          1.0|-2.480833333333333|\n|         2.15|-1.330833333333333|\n|          7.1|3.6191666666666666|\n+-------------+------------------+\n\n",
+    "err": null
+   },
+   "v2.center_batch5": {
+    "code": "spark.conf.set(\"spark.sql.execution.arrow.maxRecordsPerBatch\", \"5\")\ntrips.select('trip_distance', center('trip_distance').alias('centered')).show()\nspark.conf.unset(\"spark.sql.execution.arrow.maxRecordsPerBatch\")",
+    "out": "+-------------+------------------+\n|trip_distance|          centered|\n+-------------+------------------+\n|         1.94|            -1.778|\n|         5.08|             1.362|\n|          9.8| 6.082000000000001|\n|         0.37|            -3.348|\n|          1.4|            -2.318|\n|          8.1|             5.314|\n|         1.76|            -1.026|\n|         1.51|            -1.276|\n|         1.56|            -1.226|\n|          1.0|            -1.786|\n|         2.15|            -2.475|\n|          7.1|2.4749999999999996|\n+-------------+------------------+\n\n",
+    "err": null
+   },
+   "v2.center_fix": {
+    "code": "from pyspark.sql import functions as F\nm = trips.agg(F.avg('trip_distance')).first()[0]\nprint(m)\ntrips.select('trip_distance', (F.col('trip_distance') - m).alias('centered')).show()",
+    "out": "3.480833333333333\n+-------------+------------------+\n|trip_distance|          centered|\n+-------------+------------------+\n|         1.94|-1.540833333333333|\n|         5.08| 1.599166666666667|\n|          9.8| 6.319166666666668|\n|         0.37|-3.110833333333333|\n|          1.4|-2.080833333333333|\n|          8.1| 4.619166666666667|\n|         1.76|-1.720833333333333|\n|         1.51|-1.970833333333333|\n|         1.56|-1.920833333333333|\n|          1.0|-2.480833333333333|\n|         2.15|-1.330833333333333|\n|          7.1|3.6191666666666666|\n+-------------+------------------+\n\n",
+    "err": null
+   },
+   "v2.pack_struct": {
+    "code": "@pandas_udf('struct<dist: double, fare: double>')\ndef pack(d: pd.Series, f: pd.Series) -> pd.DataFrame:\n    \"\"\"Two columns in, one struct column out.\"\"\"\n    return pd.DataFrame({'dist': d, 'fare': f})\n\npacked = trips.select(pack('trip_distance', 'fare_amount').alias('t'))\npacked.printSchema()\npacked.show(3)",
+    "out": "root\n |-- t: struct (nullable = true)\n |    |-- dist: double (nullable = true)\n |    |-- fare: double (nullable = true)\n\n+------------+\n|           t|\n+------------+\n|{1.94, 11.5}|\n|{5.08, 22.0}|\n| {9.8, 34.5}|\n+------------+\nonly showing top 3 rows\n",
+    "err": null
+   },
+   "v2.pack_field": {
+    "code": "packed.select('t.fare').show(3)",
+    "out": "+----+\n|fare|\n+----+\n|11.5|\n|22.0|\n|34.5|\n+----+\nonly showing top 3 rows\n",
+    "err": null
+   },
+   "v2.none_udf_fixed": {
+    "code": "@udf('string', useArrow=False)\ndef lower_country(c):\n    if c is None:\n        return None\n    return c.lower()\n\ntweets.select('id', lower_country('place.country_code').alias('cc')).show()",
+    "out": "+----------------+----+\n|              id|  cc|\n+----------------+----+\n|1178762251000001|  ph|\n|1178762251000002|  ph|\n|1178762251000003|  us|\n|1178762251000004|  jp|\n|1178762251000005|  ph|\n|1178762251000006|  us|\n|1178762251000007|NULL|\n|1178762251000008|NULL|\n+----------------+----+\n\n",
+    "err": null
+   }
+  };
+  // ---- REAL_405 END
+
   // ==========================================================================================
   // MODULE spark-sql-udf: user-defined functions, the four pandas UDF kinds, and spark.sql.
   // Every output a learner sees is either copied from REAL (real PySpark 4.3.0 runs, local[*],
@@ -2972,7 +3085,7 @@ export default function register(sdk) {
   // ---- small helpers -------------------------------------------------------------------------
   const txt = (s) => dfToTextBlock(String(s));
   const realEntry = (k) => {
-    const e = REAL[k];
+    const e = REAL[k] || REAL_405[k];
     if (!e) throw new Error('REAL has no entry ' + k);
     return e;
   };
@@ -3432,6 +3545,86 @@ export default function register(sdk) {
   }
 
   // ==========================================================================================
+  // Arrays, hours and text in SQL (added 2026-12-01). Real outputs: REAL_405 (PySpark 4.0.5).
+  // ==========================================================================================
+  const tagsOf = (i) => (val(TWEETS, i, 'entities').hashtags || []).map((h) => h.text);
+  const cmpNullsFirst = (a, b) => (a === b ? 0 : a === null ? -1 : b === null ? 1 : a < b ? -1 : 1);
+  // One real cell chosen with a Choice: options maps each choice value to a REAL key.
+  function realPick({ options, pick }) {
+    const key = options[pick];
+    if (!key) throw new Error('realPick: no option ' + pick);
+    return realCells({ keys: [key] });
+  }
+  // The 8 tweets: country, hashtag list, and (up to tweet upTo) how many rows EXPLODE makes from each.
+  function tagsView({ upTo = 8 }) {
+    const counts = TWEETS.rows.map((r, i) => tagsOf(i).length);
+    const values = TWEETS.rows.map((r, i) => [
+      country(i) === null ? null : tex(country(i)),
+      tex('[' + tagsOf(i).join(', ') + ']'),
+      i < upTo ? tex(counts[i]) : '',
+    ]);
+    const shown = counts.slice(0, upTo);
+    return {
+      rows: tripNums(TWEETS.rows.length), cols: ['country_code', 'hashtags', 'rows made'], values, emptyLabel: 'NULL',
+      counts, total: counts.reduce((s, n) => s + n, 0), soFar: shown.reduce((s, n) => s + n, 0), empty: counts.filter((n) => n === 0).length,
+      sum: shown.join(' + '),
+    };
+  }
+  // EXPLODE(entities.hashtags) in a subquery, then GROUP BY country, ORDER BY tags DESC, country.
+  // Checked against REAL v2.explode_country (examples tags-by-country-show).
+  function tagsByCountry() {
+    const m = new Map();
+    TWEETS.rows.forEach((r, i) => {
+      const n = tagsOf(i).length;
+      if (n) m.set(country(i), (m.get(country(i)) || 0) + n);
+    });
+    const list = [...m.entries()].map(([c, n]) => ({ country: c, tags: n })).sort((a, b) => b.tags - a.tags || cmpNullsFirst(a.country, b.country));
+    const t = dfFromRows([['country', 'string'], ['tags', 'bigint']], list.map((x) => [x.country, x.tags]));
+    const all = [...new Set(TWEETS.rows.map((r, i) => country(i)))];
+    const missing = all.filter((c) => !m.has(c));
+    return { list, n: list.length, missing: missing.map((c) => (c === null ? 'NULL' : c)).join(', '), showText: showText(t), show: txt(showText(t)) };
+  }
+  // roles: table (live Matrix of tagsView). Explode tweet by tweet, then one group per country, then the order.
+  function explodeSqlTrace() {
+    const v = tagsView({});
+    const g = tagsByCountry();
+    let rows = 0;
+    const trace = [{ label: '`EXPLODE(entities.hashtags)`: one row per hashtag; `place.country_code` is copied onto each.', code: 'explode', math: 'explode', vars: { rows }, ops: [{ role: 'table', cmd: 'clear' }] }];
+    TWEETS.rows.forEach((r, i) => {
+      const n = v.counts[i];
+      rows += n;
+      const c = country(i) === null ? 'NULL' : country(i);
+      trace.push({
+        label: n ? `Tweet ${i + 1} (${c}): ${n} hashtag${n > 1 ? 's' : ''}, so ${n} row${n > 1 ? 's' : ''}. $${rows}$ so far.` : `Tweet ${i + 1} (${c}): empty list, so no row. Still $${rows}$.`,
+        code: 'explode', math: 'explode', vars: { tweet: i + 1, rows },
+        ops: [{ role: 'table', cmd: 'highlight', args: { sel: 'row:' + (i + 1) } }, { role: 'table', cmd: 'annotate', args: { sel: 'cell:' + (i + 1) + ',rows made', text: n + ' rows' } }],
+      });
+    });
+    g.list.forEach((x) => {
+      const c = x.country === null ? 'NULL' : x.country;
+      const ids = TWEETS.rows.map((r, i) => i).filter((i) => country(i) === x.country && v.counts[i] > 0).map((i) => 'row:' + (i + 1));
+      trace.push({ label: `\`GROUP BY country\`: ${c} gets ${x.tags} row${x.tags > 1 ? 's' : ''}.`, code: 'group', math: 'group', vars: { country: c, tags: x.tags }, ops: [{ role: 'table', cmd: 'highlight', args: { sel: ids } }] });
+    });
+    trace.push({ label: `\`ORDER BY tags DESC, country\`: ties go by country, and NULL sorts first. ${g.missing} has no row at all.`, code: 'order', math: 'order', vars: { groups: g.n } });
+    return { trace, rows, groups: g.n };
+  }
+  // DATE_TRUNC('hour', ...) groups with COUNT(*) and ARRAY_SORT(COLLECT_SET(col)) (checked against REAL v2.hour_sets).
+  function hourSets({ col = 'DOLocationID' }) {
+    const m = new Map();
+    ALL.forEach((i) => {
+      const ts = String(val(TRIPS, i, 'lpep_pickup_datetime'));
+      const hour = ts.slice(0, 13) + ':00:00';
+      if (!m.has(hour)) m.set(hour, []);
+      m.get(hour).push(val(TRIPS, i, col));
+    });
+    const groups = [...m.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([hour, vs]) => {
+      const set = [...new Set(vs)].sort((p, q) => p - q);
+      return { hour, n: vs.length, list: vs, set, nSet: set.length };
+    });
+    return { groups, first: groups[0] };
+  }
+
+  // ==========================================================================================
   // Checks: engine text vs real text (examples.yaml)
   // ==========================================================================================
   const ENGINE_OF = {
@@ -3456,6 +3649,7 @@ export default function register(sdk) {
     'app.c5.typed': () => rateOrder({ asText: false }).showText,
     'setup.trips_schema': () => schemaText({ which: 'trips' }).text,
     'setup.tweets_schema': () => schemaText({ which: 'tweets' }).text,
+    'v2.explode_country': () => tagsByCountry().showText,
   };
   function realMatch({ key }) {
     const f = ENGINE_OF[key];
@@ -3686,9 +3880,177 @@ export default function register(sdk) {
     }
   }
 
+  // EXPLODE(hashtags) on a small tweet table: rows in all (difficulty 1) or rows for one country (2+).
+  function explodeCountQ({ rng, difficulty }) {
+    const POOL = ['food', 'commute', 'Manila', 'summer', 'music', 'rain'];
+    const CC = ['PH', 'US', 'JP'];
+    for (;;) {
+      const n = difficulty === 1 ? 5 : 7;
+      const rows = Array.from({ length: n }, () => {
+        const k = rng.int(0, 3);
+        const tags = [];
+        while (tags.length < k) { const t = pick1(rng, POOL); if (tags.indexOf(t) < 0) tags.push(t); }
+        return { c: pick1(rng, CC), tags };
+      });
+      const target = difficulty === 1 ? null : pick1(rng, CC);
+      const mine = target === null ? rows : rows.filter((r) => r.c === target);
+      const answer = mine.reduce((s, r) => s + r.tags.length, 0);
+      const tweetsN = mine.length;
+      const empties = mine.filter((r) => r.tags.length === 0).length;
+      const keepEmpty = answer + empties;
+      if (!empties || tweetsN === answer || tweetsN === keepEmpty || answer === 0 || mine.length < 2) continue;
+      const table = mdTable(['tweet', 'country_code', 'hashtags'], rows.map((r, i) => [i + 1, r.c, '[' + r.tags.join(', ') + ']']));
+      const ask = target === null
+        ? 'How many rows does it return?'
+        : `The rows are then grouped with \`GROUP BY country\` and counted with \`COUNT(*)\`. What count does **${target}** get?`;
+      return {
+        vars: { table, ask, answer, tweetsN, keepEmpty, empties, target: target || 'all', parts: mine.map((r) => r.tags.length).join(' + ') },
+        misconceptions: [
+          { var: 'tweetsN', feedback: 'That counts tweets. EXPLODE makes one row per hashtag, so a tweet with 2 hashtags gives 2 rows.', for: 'answer' },
+          { var: 'keepEmpty', feedback: 'A tweet with an empty list gives no row at all; it is not kept as one empty row.', for: 'answer' },
+        ],
+      };
+    }
+  }
+  // ARRAY_SORT(COLLECT_SET(zone)) per DATE_TRUNC hour: how many zones are in one hour's list?
+  function collectSetQ({ rng, difficulty }) {
+    const ZS = [7, 41, 74, 75, 97, 166];
+    for (;;) {
+      const n = difficulty === 1 ? 6 : 8;
+      const rows = Array.from({ length: n }, () => ({ h: rng.int(8, 9), m: rng.int(0, 59), z: pick1(rng, ZS) }));
+      const hour = pick1(rng, [8, 9]);
+      const zones = rows.filter((r) => r.h === hour).map((r) => r.z);
+      const set = [...new Set(zones)].sort((p, q) => p - q);
+      const allSet = new Set(rows.map((r) => r.z)).size;
+      if (zones.length < 3 || set.length === zones.length || allSet === set.length || allSet === zones.length) continue;
+      const hh = String(hour).padStart(2, '0');
+      const table = mdTable(['trip', 'lpep_pickup_datetime', 'PULocationID'], rows.map((r, i) => [i + 1, `2017-10-02 ${String(r.h).padStart(2, '0')}:${String(r.m).padStart(2, '0')}:00`, r.z]));
+      return {
+        vars: { table, hourText: `2017-10-02 ${hh}:00:00`, answer: set.length, listN: zones.length, allSet, setText: '[' + set.join(', ') + ']', listText: zones.join(', ') },
+        misconceptions: [
+          { var: 'listN', feedback: 'That counts the trips in the hour, like COLLECT_LIST. COLLECT_SET keeps each zone once.', for: 'answer' },
+          { var: 'allSet', feedback: 'That counts different zones over every hour. GROUP BY makes one list per hour.', for: 'answer' },
+        ],
+      };
+    }
+  }
+
+  // ==========================================================================================
+  // MOCK EXAM (exam.yaml, added 1.2.0). One data draw per seed (examData), shared by the story
+  // and every exam template through examQ. Rules follow the lessons and the real runs:
+  // - return types: the PySpark 4.3 recordings (REAL udf.* / ar.*): pickle int -> NULL, Arrow int -> cast;
+  // - pandas UDF batches: s.mean() is the batch mean (REAL_405 v2.center_batch5, PySpark 4.0.5);
+  // - EXPLODE drops empty lists, GROUP BY keeps a NULL group (v2.explode_country, engine twin tagsByCountry);
+  // - COLLECT_SET drops repeats (v2.hour_sets), COUNT(DISTINCT) skips NULL (v2.years).
+  // ==========================================================================================
+  function fnv(s) {
+    let h = 0x811c9dc5;
+    for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+    return h.toString(16).padStart(8, '0');
+  }
+  const EX_ZONES = [7, 41, 74, 75, 97, 166];
+  const EX_TAGS = ['food', 'commute', 'Manila', 'summer', 'music', 'rain'];
+  const EX_CC = ['PH', 'US', 'JP', null];
+  function examData(rng) {
+    for (;;) {
+      const n = 7;
+      const trips = Array.from({ length: n }, (_, i) => ({
+        trip: i + 1, hour: rng.pick([8, 9]), min: rng.int(0, 59), zone: rng.pick(EX_ZONES),
+        dist: rng.int(4, 90) / 10, fare: rng.int(9, 60) / 2,
+      }));
+      const B = rng.pick([2, 3, 4]);
+      const nBatches = Math.ceil(n / B);
+      const tk = rng.int(1, n);
+      const bIdx = Math.floor((tk - 1) / B);
+      const batch = trips.slice(bIdx * B, bIdx * B + B);
+      const mean = (xs) => xs.reduce((s, x) => s + x, 0) / xs.length;
+      const batchMean = mean(batch.map((t) => t.dist));
+      const allMean = mean(trips.map((t) => t.dist));
+      const centerK = trips[tk - 1].dist - batchMean;
+      const centerAll = trips[tk - 1].dist - allMean;
+      if (batch.length < 2 || Math.abs(centerK - centerAll) < 0.05) continue;
+      // hour sets: an hour whose zones repeat
+      const H = rng.pick([8, 9]);
+      const zonesH = trips.filter((t) => t.hour === H).map((t) => t.zone);
+      const setH = [...new Set(zonesH)];
+      const zonesAll = new Set(trips.map((t) => t.zone)).size;
+      if (zonesH.length < 3 || setH.length === zonesH.length || zonesAll === setH.length || zonesAll === zonesH.length) continue;
+      // tweets
+      const tweets = Array.from({ length: 7 }, (_, i) => ({
+        tweet: i + 1, cc: rng.pick(EX_CC), tags: rng.sample(EX_TAGS, rng.pick([0, 0, 1, 1, 2, 3])), year: rng.pick([2015, 2016, 2018]),
+      }));
+      const rowsAll = tweets.reduce((s, t) => s + t.tags.length, 0);
+      const groupsOf = new Map();
+      tweets.forEach((t) => { if (t.tags.length) groupsOf.set(t.cc, (groupsOf.get(t.cc) || 0) + t.tags.length); });
+      const ccAll = new Set(tweets.map((t) => t.cc));
+      const lost = [...ccAll].filter((c) => !groupsOf.has(c));
+      // a target country with tags and at least one empty list; at least one country lost
+      const targets = [...groupsOf.keys()].filter((c) => c !== null && tweets.some((t) => t.cc === c && !t.tags.length) && tweets.filter((t) => t.cc === c).length !== groupsOf.get(c));
+      if (!lost.length || !targets.length || rowsAll === tweets.length) continue;
+      const X = rng.pick(targets);
+      // a year whose tweets include a NULL country, so COUNT(DISTINCT) < COUNT(*)
+      const years = [2015, 2016, 2018].filter((y) => {
+        const ts = tweets.filter((t) => t.year === y);
+        const d = new Set(ts.map((t) => t.cc).filter((c) => c !== null)).size;
+        return ts.length >= 2 && ts.some((t) => t.cc === null) && d !== ts.length;
+      });
+      if (!years.length) continue;
+      const Y = rng.pick(years);
+      return { trips, B, nBatches, tk, bIdx, batch, batchMean, allMean, centerK, centerAll, H, zonesH, setH, tweets, rowsAll, groupsOf, lost, X, Y };
+    }
+  }
+  function examQ({ rng }) {
+    const d = examData(rng);
+    const hh = (h) => String(h).padStart(2, '0');
+    const tY = d.tweets.filter((t) => t.year === d.Y);
+    const distinctY = new Set(tY.map((t) => t.cc).filter((c) => c !== null)).size;
+    const distinctYNull = new Set(tY.map((t) => t.cc)).size;
+    const tX = d.tweets.filter((t) => t.cc === d.X);
+    const cc = (c) => (c === null ? 'NULL' : c);
+    const fareK = d.trips[d.tk - 1].fare;
+    return {
+      vars: {
+        storyKey: fnv(JSON.stringify([d.trips, d.tweets, d.B, d.tk, d.H, d.X, d.Y])),
+        nTrips: d.trips.length, nTweets: d.tweets.length,
+        tripsMd: mdTable(['trip', 'lpep_pickup_datetime', 'PULocationID', 'trip_distance', 'fare_amount'],
+          d.trips.map((t) => [t.trip, `2017-10-02 ${hh(t.hour)}:${hh(t.min)}:00`, t.zone, t.dist, t.fare])),
+        distMd: mdTable(['trip', 'trip_distance'], d.trips.map((t) => [t.trip, t.dist])),
+        tweetsMd: mdTable(['tweet', 'place.country_code', 'entities.hashtags', 'account year'],
+          d.tweets.map((t) => [t.tweet, cc(t.cc), '[' + t.tags.join(', ') + ']', t.year])),
+        // problem 1: return types (PySpark 4.3 recordings)
+        tk: d.tk, fareK, dbl: fareK * 2,
+        // problem 2: batches
+        B: d.B, nBatches: d.nBatches, batchTrips: d.batch.map((t) => t.trip).join(', '), batchDists: d.batch.map((t) => t.dist).join(' + '),
+        batchMean: d.batchMean, allMean: d.allMean, distK: d.trips[d.tk - 1].dist, centerK: d.centerK, centerAll: d.centerAll,
+        oneBatch: 1, nOverB: Math.floor(d.trips.length / d.B),
+        // problem 3: explode
+        rowsAll: d.rowsAll, X: d.X, countX: d.groupsOf.get(d.X), tweetsX: tX.length, partsX: tX.map((t) => t.tags.length).join(' + '),
+        nGroups: d.groupsOf.size, nCountries: new Set(d.tweets.map((t) => t.cc)).size, lost: d.lost.map(cc).join(', '),
+        groupsTxt: [...d.groupsOf.entries()].map(([c, n]) => `${cc(c)} ${n}`).join(', '),
+        lengths: d.tweets.map((t) => t.tags.length).join(' + '),
+        // problem 4: hours, sets, years
+        H: hh(d.H) + ':00', listH: d.zonesH.length, setH: d.setH.length, setTxt: '[' + d.setH.slice().sort((a, b) => a - b).join(', ') + ']',
+        zonesTxt: d.zonesH.join(', '), nZonesAll: new Set(d.trips.map((t) => t.zone)).size,
+        Y: d.Y, countY: tY.length, distinctY, distinctYNull, ccY: tY.map((t) => cc(t.cc)).join(', '),
+      },
+      misconceptions: [
+        { var: 'centerAll', feedback: 'That subtracts the mean of all trips. The pandas UDF only sees one batch, so `s.mean()` is that batch\'s mean.', for: 'centerK' },
+        { var: 'nOverB', feedback: 'Rows that do not fill a whole batch still travel, in one last smaller batch: round up.', for: 'nBatches' },
+        { var: 'nTweets', feedback: 'That counts tweets. EXPLODE makes one row per hashtag, and an empty list makes none.', for: 'rowsAll' },
+        { var: 'tweetsX', feedback: 'That counts the country\'s tweets, not its exploded rows.', for: 'countX' },
+        { var: 'nCountries', feedback: 'A country whose lists are all empty has no exploded row, so it never forms a group.', for: 'nGroups' },
+        { var: 'listH', feedback: 'That is COLLECT_LIST, which keeps repeats. COLLECT_SET keeps each zone once.', for: 'setH' },
+        { var: 'nZonesAll', feedback: 'That counts zones over every hour. GROUP BY makes one list per hour.', for: 'setH' },
+        { var: 'countY', feedback: 'That is COUNT(*). COUNT(DISTINCT ...) counts different values and skips NULL.', for: 'distinctY' },
+        { var: 'distinctYNull', feedback: 'COUNT(DISTINCT ...) skips NULL; it is not counted as a value.', for: 'distinctY' },
+      ],
+    };
+  }
+
   return {
     fns: {
-      realCell, realCells, tripsView, tweetsView, schemaText,
+      realCell, realCells, realPick, tagsView, tagsByCountry, explodeSqlTrace, hourSets,
+      tripsView, tweetsView, schemaText,
       pairSheet, pairWalk, pairCodeTrace, pairShow,
       returnTypeView, structSheet, structTrace, structShow,
       batchPlan, batchSheet, batchTrace,
@@ -3700,6 +4062,6 @@ export default function register(sdk) {
       groupAvg, groupAvgTrace,
       bandMeans, realMatch,
     },
-    generators: { pairDistinctQ, batchQ, clipQ, hashQ, fareRateQ, groupMeanQ, normFareQ, whereQ, caseQ, groupAvgQ, bandCaseQ },
+    generators: { pairDistinctQ, batchQ, clipQ, hashQ, fareRateQ, groupMeanQ, normFareQ, whereQ, caseQ, groupAvgQ, bandCaseQ, explodeCountQ, collectSetQ, examQ },
   };
 }

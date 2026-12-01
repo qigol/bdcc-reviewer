@@ -3564,6 +3564,107 @@ export default function register(sdk) {
     throw new Error('partitionQueryQ: no draw');
   }
 
+  // ==========================================================================================
+  // MOCK EXAM (exam.yaml, added 1.3.0). One data draw per seed (examData) feeds the story and
+  // every exam template through examQ. Rules follow the lessons and their real runs:
+  // - partitionBy makes one column=value folder per distinct value (truth m3.write.*, m3x.write_pu.*);
+  //   a filter on the split column reads one folder; Parquet reads only the columns used (values-read model);
+  // - a CSV read without types keeps text, so max compares characters ("99" > "265", truth p1.csv.describe_pu);
+  // - groupBy().count(), F.mean per group (truth m3.top_pair.*, m3.mean_alias.show);
+  // - WatchEvent = a star; explode drops events without commits (truth m3.gh8.*);
+  // - events.count() over a folder of files = the sum of the per-file counts (truth full.gh.file_path_counts).
+  // ==========================================================================================
+  function fnv(s) {
+    let h = 0x811c9dc5;
+    for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+    return h.toString(16).padStart(8, '0');
+  }
+  const EX_PU = [7, 41, 74, 75, 97, 166, 236];
+  const EX_DO = [41, 75, 137, 238];
+  const EX_USERS = ['ana', 'ben', 'cara', 'dmori'];
+  const EX_REPOS = ['acme/api', 'acme/web', 'kit/cli'];
+  function examData(rng) {
+    for (;;) {
+      const n = 8;
+      const trips = Array.from({ length: n }, (_, i) => ({
+        trip: i + 1, vendor: rng.pick([1, 2]), pu: rng.pick(EX_PU), dO: rng.pick(EX_DO), fare: rng.int(8, 60) / 2,
+      }));
+      const pus = [...new Set(trips.map((t) => t.pu))];
+      const numMax = Math.max(...pus);
+      const lexMax = pus.map(String).sort().pop();
+      if (numMax < 100 || Number(lexMax) === numMax || pus.length < 4) continue;
+      // a zone with at least 2 trips, for the mean and the partition read
+      const multi = pus.filter((z) => trips.filter((t) => t.pu === z).length >= 2);
+      if (!multi.length) continue;
+      const Z = rng.pick(multi);
+      const fz = trips.filter((t) => t.pu === Z).map((t) => t.fare);
+      const meanZ = fz.reduce((s, x) => s + x, 0) / fz.length;
+      const meanAll = trips.reduce((s, t) => s + t.fare, 0) / n;
+      if (Math.abs(meanZ - meanAll) < 0.05) continue;
+      // pairs
+      const pairs = new Map();
+      trips.forEach((t) => { const k = t.pu + '-' + t.dO; pairs.set(k, (pairs.get(k) || 0) + 1); });
+      const topCount = Math.max(...pairs.values());
+      if (pairs.size === n || pairs.size === pus.length) continue;
+      // events
+      const events = Array.from({ length: 7 }, (_, i) => {
+        const type = rng.pick(['WatchEvent', 'WatchEvent', 'PushEvent', 'PushEvent', 'ForkEvent']);
+        return { event: i + 1, type, login: rng.pick(EX_USERS), repo: rng.pick(EX_REPOS), commits: type === 'PushEvent' ? rng.int(0, 3) : null };
+      });
+      const stars = new Map();
+      events.filter((e) => e.type === 'WatchEvent').forEach((e) => stars.set(e.repo, (stars.get(e.repo) || 0) + 1));
+      const explodeRows = events.reduce((s, e) => s + (e.commits || 0), 0);
+      const pushes = events.filter((e) => e.type === 'PushEvent').length;
+      if (!stars.size || explodeRows === pushes || explodeRows === 0 || !events.some((e) => e.commits === 0)) continue;
+      const R = rng.pick([...stars.keys()]);
+      const starsAllR = events.filter((e) => e.repo === R).length;
+      if (starsAllR === stars.get(R)) continue;
+      const files = [rng.int(9000, 12999), rng.int(9000, 12999), rng.int(9000, 12999)];
+      return { trips, pus, numMax, lexMax: Number(lexMax), Z, fz, meanZ, meanAll, pairs, topCount, events, stars, explodeRows, pushes, R, starsAllR, files };
+    }
+  }
+  function examQ({ rng }) {
+    const d = examData(rng);
+    const n = d.trips.length;
+    const vendors = new Set(d.trips.map((t) => t.vendor)).size;
+    const total = d.files.reduce((s, x) => s + x, 0);
+    return {
+      vars: {
+        storyKey: fnv(JSON.stringify([d.trips, d.events, d.files])),
+        n, nEvents: d.events.length,
+        tripsMd: mdTable(['trip', 'VendorID', 'PULocationID', 'DOLocationID', 'fare_amount'],
+          d.trips.map((t) => [t.trip, t.vendor, t.pu, t.dO, t.fare])),
+        zonesTxt: d.trips.map((t) => t.pu).join(', '),
+        // problem 1: Parquet folders and values read
+        vendors, folders: d.pus.length, Z: d.Z, nZ: d.fz.length, twoN: 2 * n, rowValues: n * 4, nCols4: 4,
+        // problem 2: CSV text vs Parquet numbers
+        lexMax: d.lexMax, numMax: d.numMax,
+        // problem 3: aggregations
+        nPairs: d.pairs.size, nZones: d.pus.length, topCount: d.topCount, meanZ: d.meanZ, meanAll: d.meanAll,
+        faresZ: d.fz.join(' + '),
+        // problem 4: nested JSON
+        eventsMd: mdTable(['event', 'type', 'actor.login', 'repo.name', 'payload.commits'],
+          d.events.map((e) => [e.event, e.type, e.login, e.repo, e.commits === null ? 'NULL' : e.commits === 0 ? '[]' : '[' + Array.from({ length: e.commits }, (_, j) => 'c' + (j + 1)).join(', ') + ']'])),
+        R: d.R, starsR: d.stars.get(d.R), starsAllR: d.starsAllR, explodeRows: d.explodeRows, pushes: d.pushes, nEv: d.events.length,
+        commitsTxt: d.events.filter((e) => e.commits).map((e) => `event ${e.event}: ${e.commits}`).join(', '),
+        // problem 5: files
+        f1: d.files[0], f2: d.files[1], f3: d.files[2], total, nFiles: 3, maxFile: Math.max(...d.files),
+      },
+      misconceptions: [
+        { var: 'vendors', feedback: 'That is the number of VendorID folders. Split by PULocationID, there is one folder per different zone.', for: 'folders' },
+        { var: 'twoN', feedback: 'That reads two whole columns. With the split, a filter on the zone opens one folder, and only the fare values of its rows are read.', for: 'nZ' },
+        { var: 'numMax', feedback: 'That is the numeric maximum, what Parquet (with types) prints. Text compares character by character.', for: 'lexMax' },
+        { var: 'lexMax', feedback: 'That is the text comparison of the untyped CSV read. Parquet stores numbers.', for: 'numMax' },
+        { var: 'nZones', feedback: 'That counts pickup zones. Grouping by two columns makes one group per different (pickup, drop-off) pair.', for: 'nPairs' },
+        { var: 'meanAll', feedback: 'That averages every trip. groupBy averages each zone\'s trips on their own.', for: 'meanZ' },
+        { var: 'starsAllR', feedback: 'That counts every event of the repository. A star is a WatchEvent only.', for: 'starsR' },
+        { var: 'pushes', feedback: 'That counts push events. explode makes one row per commit; an empty or NULL list makes none.', for: 'explodeRows' },
+        { var: 'nEv', feedback: 'explode drops events whose list is NULL or empty, and repeats the others once per commit.', for: 'explodeRows' },
+        { var: 'maxFile', feedback: 'The folder is read as one table: count() adds the rows of all files.', for: 'total' },
+      ],
+    };
+  }
+
   return {
     fns: {
       taxiView, layoutRead, layoutWalk, partitionWrite, partitionWalk, timingTable, timingPick, p1Walk, restartRun,
@@ -3574,6 +3675,6 @@ export default function register(sdk) {
       explodeCommits, explodeSheet, explodeWalk, explodeCode,
       filePath, filePathCode, writeParquetCode, capFlag,
     },
-    generators: { valuesReadQ, partitionFoldersQ, speedupQ, pairQ, groupMeanQ, starsQ, explodeRowsQ, meanRankQ, explodeLoginQ, partitionQueryQ },
+    generators: { valuesReadQ, partitionFoldersQ, speedupQ, pairQ, groupMeanQ, starsQ, explodeRowsQ, meanRankQ, explodeLoginQ, partitionQueryQ, examQ },
   };
 }

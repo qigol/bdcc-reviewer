@@ -334,7 +334,8 @@ scenes:
           explain: Arrow changes how values travel, not what the function computes.
       - say: |
           The same codes. The difference shows with mismatched types: pickle stored NULL for a float in an int column;
-          Arrow cast it to 23. In PySpark 4.3, the version these runs used, plain `@udf` already uses Arrow:
+          Arrow cast it to 23. The default depends on the version. A PySpark 4.0.5 run printed `'false'` (pickle), as
+          the notebook says. In PySpark 4.3, which recorded these lessons, plain `@udf` already uses Arrow:
         show: [arrow-out, default-out]
       - say: |
           Arrow moves rows in **batches**: groups of rows sent together. $B$ is the most rows one batch may hold. Here
@@ -884,7 +885,7 @@ scenes:
           type: predict
           question: How many of these 10 trips are labelled `'long'`?
           answer: { value: 3 }
-          explain: 'Doubled: 10.16, 19.6 and 16.2 are above 10 (trips 2, 3 and 6). The rest are 7.6 or less.'
+          explain: 'Doubled: 10.16, 19.6 and 16.2 are above 10 (trips 2, 3 and 6). The rest are 3.88 or less.'
       - say: The real output. Now move the cut-off and watch the labels change.
         show: [case-out, case-table, t-slider, long-count]
         gate:
@@ -992,3 +993,191 @@ scenes:
             numbers in one cell, so it asks you to group by VendorID too, or summarize it. Every column in SELECT
             must be grouped or summarized.
     takeaway: Backticks name columns with spaces; every SELECT column must be grouped or summarized; ORDER BY fixes the order.
+
+  # =================================================================== 10. lists, hours and words (added 1.1.0)
+  - id: lists-hours-words
+    title: Lists, hours and words inside SQL
+    goal: Each tweet carries a list of hashtags, and each trip a pickup time. How do you count per hashtag, per hour or per word in SQL?
+    skills: [sql-arrays-text]
+    data: [tweets8, taxi12]
+    state: { tagUpTo: 0, rx: raw }
+    derive:
+      - { fn: tagsView, in: { upTo: '@tagUpTo' }, out: tg }
+      - { fn: realCell, in: { key: v2.explode_rows }, out: er }
+      - { fn: realCells, in: { keys: [v2.explode_rows, v2.explode_text] }, out: et }
+      - { fn: realCell, in: { key: v2.explode_country }, out: ec }
+      - { fn: tripsView, in: { cols: [lpep_pickup_datetime, DOLocationID] }, out: hv }
+      - { fn: realCell, in: { key: v2.hour_sets }, out: hs }
+      - { fn: tweetsView, in: { fields: [name, created_at, country_code] }, out: yv }
+      - { fn: realCell, in: { key: v2.years }, out: yr }
+      - { fn: realPick, in: { options: { raw: v2.rlike_raw, plain: v2.rlike_plain }, pick: '@rx' }, out: rp }
+    stage:
+      - id: tags-table
+        widget: Matrix
+        props: { rows: '@tg.rows', cols: '@tg.cols', values: '@tg.values', emptyLabel: 'NULL', rowHeader: tweet, title: 'The 8 tweets and their hashtag lists' }
+      - id: explode-code
+        widget: Code
+        hidden: true
+        props: { source: '@er.code', lang: python, title: 'EXPLODE in spark.sql' }
+      - id: explode-out
+        widget: Text
+        hidden: true
+        props:
+          body: |
+            Real runs, PySpark 4.0.5:
+
+            {=et.md}
+      - id: country-code
+        widget: Code
+        hidden: true
+        props: { source: '@ec.code', lang: python, title: 'Hashtag uses per country' }
+      - id: country-out
+        widget: Text
+        hidden: true
+        props:
+          body: |
+            Real output, PySpark 4.0.5:
+            {=ec.out}
+      - id: hour-table
+        widget: Matrix
+        hidden: true
+        props: { rows: '@hv.rows', cols: '@hv.cols', values: '@hv.values', rowHeader: trip, title: 'Pickup time and drop-off zone of the 12 trips' }
+      - id: hour-code
+        widget: Code
+        hidden: true
+        props: { source: '@hs.code', lang: python, title: 'One row per pickup hour' }
+      - id: hour-out
+        widget: Text
+        hidden: true
+        props:
+          body: |
+            Real output, PySpark 4.0.5:
+            {=hs.out}
+      - id: years-table
+        widget: Matrix
+        hidden: true
+        props: { rows: '@yv.rows', cols: '@yv.cols', values: '@yv.values', emptyLabel: 'NULL', rowHeader: tweet, title: 'Who wrote each tweet, when the account was made, and where' }
+      - id: years-code
+        widget: Code
+        hidden: true
+        props: { source: '@yr.code', lang: python, title: 'Tweets and countries per account year' }
+      - id: years-out
+        widget: Text
+        hidden: true
+        props:
+          body: |
+            Real output, PySpark 4.0.5:
+            {=yr.out}
+      - id: rx-choice
+        widget: Choice
+        region: side
+        hidden: true
+        props:
+          label: How the statement is written
+          style: segmented
+          options:
+            - { value: raw, label: 'r""" ... """' }
+            - { value: plain, label: '""" ... """' }
+        bind: { value: rx }
+      - id: rx-out
+        widget: Text
+        hidden: true
+        props:
+          body: |
+            Real run, PySpark 4.0.5:
+
+            {=rp.md}
+    beats:
+      - say: |
+          A tweet's hashtags sit in one cell as a list: `[summer, Manila]`. A column that holds a list in each row is
+          an **array**. Some lists are empty: tweets 3, 6 and 7 have no hashtags.
+        define: [array]
+      - say: |
+          `EXPLODE(entities.hashtags)` turns each list element into its own row and copies the other selected columns
+          onto it. That is **explode**, the SQL twin of `F.explode`.
+        show: [explode-code]
+        define: [explode]
+        gate:
+          type: predict
+          question: 'How many rows does `SELECT id, EXPLODE(entities.hashtags) AS tag FROM tweets` return?'
+          answer: { value: 7 }
+          explain: '$1 + 2 + 0 + 1 + 2 + 0 + 0 + 1 = 7$. An empty list gives no row, so tweets 3, 6 and 7 vanish.'
+      - say: |
+          Seven rows. Each `tag` is a struct, `{commute}`. To read `tag.text`, put the EXPLODE inside brackets and
+          select from it: a **subquery**. The outer statement reads the inner result like a table.
+        set: { tagUpTo: 8 }
+        hide: [explode-code]
+        show: [explode-out]
+        define: [subquery]
+      - say: |
+          The subquery can also carry the country. The outer statement groups the exploded rows by country and counts
+          them, busiest first, ties by country.
+        hide: [explode-out]
+        show: [country-code]
+        gate:
+          type: predict
+          question: Which country does not appear in the result at all?
+          options:
+            - 'US: its two tweets have empty lists, so EXPLODE made no rows for it'
+            - 'JP: one hashtag is too few to make a group'
+            - 'NULL: rows without a country are dropped by GROUP BY'
+            - 'None: every country gets a row, some with a count of 0'
+          answer: 0
+          optionFeedback:
+            '1': 'A group of one row is still a group; JP gets the count 1.'
+            '2': 'GROUP BY keeps NULL as a group of its own; tweet 8 has no place but one hashtag.'
+            '3': 'COUNT(*) counts rows that exist. With no exploded rows, US never reaches GROUP BY.'
+          explain: 'Tweets 3 and 6 (US) have empty lists. EXPLODE made no rows for them, so US never reaches GROUP BY.'
+      - say: |
+          The real output: PH 5, then a tie at 1. `ORDER BY tags DESC, country` sorts NULL before JP, because Spark
+          puts NULL first in ascending order.
+        show: [country-out]
+      - say: |
+          Now the trips. `DATE_TRUNC('hour', lpep_pickup_datetime)` cuts each time down to its hour: 08:00:14 becomes
+          08:00:00. Per hour, **COLLECT_SET** gathers the group's zones into a list without repeats, and `ARRAY_SORT`
+          sorts it.
+        hide: [tags-table, country-code, country-out]
+        show: [hour-table, hour-code]
+        define: [collect-set]
+        gate:
+          type: predict
+          question: How many zones are in the 08:00 row's `dropoffs` list?
+          answer: { value: 10 }
+          explain: '11 trips start in the 08:00 hour, but zone 238 appears twice (trips 1 and 7). A set keeps it once: 10.'
+      - say: |
+          The real output. `GROUP BY 1` and `ORDER BY 1` mean "by the first selected column". Next, the accounts:
+          `SUBSTRING(user.created_at, -4)` keeps the last four characters, the year. `COUNT(DISTINCT x)` counts
+          different values.
+        hide: [hour-table, hour-code]
+        show: [hour-out, years-table, years-code]
+        gate:
+          type: predict
+          question: 'What does `COUNT(DISTINCT place.country_code)` print for the year 2014?'
+          answer: { value: 0 }
+          explain: 'Hugo''s tweet is the only 2014 one, and its country is NULL. COUNT(DISTINCT ...) skips NULL, so the count is 0.'
+      - say: |
+          The real output. Last, words. `text RLIKE '(?i)\\bmanila\\b'` is true when the text matches a **regular
+          expression**: `(?i)` ignores case, and `\b` marks a word edge. Tweets 2 and 5 match.
+        hide: [hour-out, years-table, years-code]
+        show: [years-out, rx-out]
+        define: [regular-expression]
+      - say: |
+          The notebook writes such statements as `r"""..."""`, a **raw string**. Python then leaves backslashes alone,
+          and Spark turns `\\b` into the `\b` the pattern needs. Switch to the plain string and compare.
+        hide: [years-out]
+        show: [rx-choice]
+        define: [raw-string]
+        gate:
+          type: reflect
+          prompt: Without the r, every row prints false. Where did the word edge `\b` go?
+          model: |
+            Python reads the plain string first and turns `\\b` into `\b`. Spark's SQL reader then turns `\b` into a
+            backspace character. The pattern now looks for a backspace before "manila", which no tweet has. With
+            r, Python keeps `\\b`, and Spark's reader leaves the regex `\b`.
+      - say: Now explode a fresh set of tweets yourself.
+        set: { rx: raw }
+        hide: [rx-choice, rx-out]
+        gate:
+          type: practice
+          template: explode-rows-numeric
+    takeaway: EXPLODE turns list items into rows (empty lists vanish); COLLECT_SET gathers a group's values back into a list; write regex SQL in r strings.
