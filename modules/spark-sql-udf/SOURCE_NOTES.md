@@ -89,3 +89,42 @@
 - temp-view-sql: 6; scene tables-by-name; section sql-where.
 - sql-udf-register: 7; scene functions-in-sql; section sql-case-udf.
 - sql-clauses: 6–7 (CASE, GROUP BY, alias); scene group-and-name; section sql-group-alias.
+- sql-arrays-text (added 1.1.0): Problems 5–10 techniques; scene lists-hours-words; section sql-explode-group.
+
+## Revision 2026-12-01 (v1.1.0, audit)
+### Second recording runtime (new outputs only)
+- **Runtime:** PySpark 4.0.5, classic `local[4]`, Python 3.12.3, pandas 2.3.3, pyarrow 26.0.1, OpenJDK 17, Linux (WSL Ubuntu 24.04), session time zone UTC, 2026-12-01 (shared runtime `/opt/spark-rt`, harness cells in the build scratchpad `u12/cells.py` → `out1.json`). Input files written by script from the same strings as logic.js (`DF_TAXI12_CSV`, `TWEETS_JSONL`), so byte-identical; plus two made-up text files `notes/day1.txt` (2 lines) and `notes/day2.txt` (3 lines).
+- **Where:** `const REAL_405` in logic.js (keys `v2.*`), copied by script (`build_real405.js`), never typed. `realEntry` reads REAL first, then REAL_405. Every learner-visible block from it is labelled "PySpark 4.0.5". The 4.3.0 recordings (REAL) are unchanged, per the 2026-11-03 decision.
+- **What 4.0.5 printed that bears on old text:** `spark.conf.get("spark.sql.execution.pythonUDF.arrow.enabled")` → `false` (the notebook's claim holds on 4.0). Partitions: taxi12 1, tweets8 1.
+- Recorded but not shown: `v2.explode_no_sub` (`EXPLODE(...).text` without a subquery → `[FIELD_NOT_FOUND] No such struct field `text` in `col`.`; quoted in a pitfall), `v2.none_udf` (`AttributeError: 'NoneType' object has no attribute 'lower'`; quoted in none-udf-find-error), `v2.hour_schema` (DATE_TRUNC → timestamp, CAST → string), `v2.describe_cols` (for spark-df-formats).
+
+### Coverage audit against the notebook
+- The notebook copy now has the Problems 1–10 cells filled in. The module still does not reproduce any graded solution: each technique is taught on another question (statuses not friends, hashtag uses per country not top hashtags, drop-off sets per hour not pickup zones, countries per account year not distinct users, `manila` not `love`, day files not Gutenberg books, centering by a batch mean not a z-score, a 2-field struct not the 8 fare fields).
+- Techniques that were missing and are now taught (scene `lists-hours-words`, section `sql-explode-group`, quiz): struct fields in SQL (`user.screen_name`; real `v2.dot_sql`, not on stage), `EXPLODE` in a subquery (`v2.explode_rows`, `v2.explode_text`, `v2.explode_country`), `DATE_TRUNC`, `COLLECT_SET`/`COLLECT_LIST`, `ARRAY_SORT` (`v2.hour_sets`, `v2.hour_list`), `SUBSTRING(x, -4)`, `COUNT(DISTINCT)` skipping NULL, `GROUP BY 1`/`ORDER BY 1` (`v2.years`, `v2.substring_demo`), `RLIKE` with `(?i)` and `\b`, `REGEXP_COUNT`, `REGEXP_EXTRACT` and the raw-string trap (`v2.rlike_raw` vs `v2.rlike_plain`: all false; `v2.regexp_count_plain`: `\S+` becomes `S+`, so only tweet 1's "EDSA" counts 1), `spark.read.text` with and without `wholetext` and `INPUT_FILE_NAME()` (`v2.text_lines` 5 rows, `v2.text_whole` 2 rows, 7 and 8 words).
+- Pandas-side techniques of Problems 1–3, quiz only: the per-batch statistic of a Series→Series UDF (`v2.center_udf` one batch: trip 12 → 3.6191666666666666; `v2.center_batch5`: 2.4749999999999996; `v2.center_fix` with `trips.agg(F.avg(...))`) → batch-mean-mcq; a pandas UDF returning `pd.DataFrame` for a struct type (`v2.pack_struct`, `v2.pack_field`) → struct-pandas-fill; `None` reaching a `@udf` (`v2.none_udf`, `v2.none_udf_fixed`) → none-udf-find-error. Note for Problem 2: its test values come from the same per-batch UDF, so the module does not call per-batch results wrong, only batch-dependent.
+- New engine twin: `tagsByCountry` reproduces `v2.explode_country` byte for byte (example tags-by-country-show). New fns: realPick, tagsView, tagsByCountry, explodeSqlTrace, hourSets; generators explodeCountQ, collectSetQ.
+
+### Fixes
+- Arrow default: intuition `pickle-or-arrow` and the arrow-mcq variant's feedback no longer imply that `'false'` belongs only to "older versions"; they say a 4.0.5 run prints `'false'` and the 4.3 run `'true'`.
+- functions-in-sql CASE explain: "The rest are 7.6 or less" → "3.88 or less" (largest of the other seven doubled distances: 3.88).
+- Checked and kept: the `explain` beat's "reads only the two columns" (`ReadSchema: struct<PULocationID:int,fare_amount:double>`).
+
+### Errata (notebook specs, logged, not used)
+- Problem 5: the spec names the column `pickup_location`; the test checks `pickup_locations`.
+- Problem 8: the spec says "the `value` column corresponds to the number of tokens"; the test expects a column `tokens`.
+- Problem 9: "and the words that doesn't have it" means rows (lines), not words.
+- Problem 2: the filled-in solution's docstring itself notes that the z-score's mean and standard deviation are per batch, so its test values depend on the batch size (not an error, but worth knowing).
+- Closest to a graded solution: the `v2.years` cell on stage (SUBSTRING -4, GROUP BY 1) differs from Problem 10 in what COUNT(DISTINCT) counts (countries, not users) and in its ORDER BY. Kept, because the technique cannot be shown otherwise; listed as a decision in the PR.
+
+## Revision 2026-12-01 (v1.2.0, mock exam)
+- `exam.yaml`: "Final mock: UDFs, pandas UDFs and SQL on trips and tweets", 40 min, 100 points, mixed like the BDCC final (2026-12-04): four "predict what Spark returns" case problems, worked by hand, then MCQ and identification. No `coding` section (PySpark cannot run in the browser).
+- One generator, `examQ`, calls `examData(rng)` first and returns `storyKey` (FNV hash of the drawn trips, tweets and choices). The story and all six exam templates (`exam-sql-*`) use it.
+  - **Data per seed:** 7 trips (pickup hour 08/09, zone, distance, fare in halves so a doubled fare is whole) and 7 tweets (country or NULL, 0–3 hashtags, account year).
+  - **Redraws** keep the misconceptions apart. The batch mean must differ from the all-trips mean by ≥ 0.05. The asked hour must repeat a zone. The asked country must have an empty list. At least one country must lose all its rows to EXPLODE. The asked year must include a NULL country.
+- **Rules and their evidence:**
+  - Problem 1 (return types) uses the PySpark 4.3 recordings (REAL `udf.*`, `ar.*`), and its prompt says so.
+  - Problem 2 (per-batch `s.mean()`) matches the 4.0.5 runs `v2.center_udf` and `v2.center_batch5`.
+  - Problem 3 (EXPLODE in a subquery, then GROUP BY with NULL as a group) matches `v2.explode_country` (engine twin `tagsByCountry`).
+  - Problem 4 matches `v2.hour_list`, `v2.hour_sets` and `v2.years`.
+  - Problem 5: the raw-string trap (`v2.rlike_plain`), and identification of EXPLODE, COLLECT_SET, createOrReplaceTempView and spark.udf.register.
+- No graded notebook answer appears: the questions use generated tables, not the course data, and none asks a Problem 1–10 deliverable.
