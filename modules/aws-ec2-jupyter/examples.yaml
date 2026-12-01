@@ -1,0 +1,234 @@
+examples:
+  # ---------------------------------------------------------------- launch and cost
+  - id: card-eight-hours
+    source: 'Jupyter on AWS, slide 8 (On-Demand Linux pricing: 0.1856 USD per hour)'
+    page: 8
+    fn: ec2Cost
+    in: { rate: 0.1856, runHours: 8, storageGiB: 0, storageRate: 0, ipv4Rate: 0 }
+    expect: { compute: 1.4848, total: 1.4848 }
+    tol: 0.0001
+    note: Eight hours of a t2.xlarge at the rate on the console card.
+  - id: deck-always-on
+    source: 'Jupyter on AWS, slides 8 and 10 (t2.xlarge, 100 GiB gp3), example rates in rates.yaml'
+    page: 10
+    fn: ec2Cost
+    in: { rate: 0.1856, runHours: 730, storageGiB: 100, storageRate: 0.08, ipv4Rate: 0.005, hoursPerMonth: 730 }
+    expect: { compute: 135.488, storage: 8, ipv4: 3.65, total: 147.138, savings: 0 }
+    tol: 0.001
+  - id: deck-eighty-hours
+    source: 'Jupyter on AWS, slides 8, 10 and 44 (stop it when you are not using it)'
+    page: 44
+    fn: ec2Cost
+    in: { rate: 0.1856, runHours: 80, storageGiB: 100, storageRate: 0.08, ipv4Rate: 0.005, hoursPerMonth: 730 }
+    expect: { compute: 14.848, storage: 8, ipv4: 0.4, total: 23.248, stoppedHours: 650, savings: 123.89 }
+    tol: 0.001
+  - id: deck-stopped-month
+    source: 'Jupyter on AWS, slide 44 (EBS charges continue while stopped)'
+    page: 44
+    fn: ec2Cost
+    in: { rate: 0.1856, runHours: 0, storageGiB: 100, storageRate: 0.08, ipv4Rate: 0.005, hoursPerMonth: 730 }
+    expect: { compute: 0, storage: 8, ipv4: 0, total: 8, stoppedPart: 8 }
+    tol: 0.001
+  - id: deck-stopped-month-eip
+    source: 'Jupyter on AWS, slide 44 (EIP charges continue while stopped)'
+    page: 44
+    fn: ec2Cost
+    in: { rate: 0.1856, runHours: 0, storageGiB: 100, storageRate: 0.08, ipv4Rate: 0.005, hoursPerMonth: 730, elasticIp: true }
+    expect: { total: 11.65, stoppedPart: 11.65, ipHours: 730 }
+    tol: 0.001
+  - id: budget-thirty
+    source: 'Beyond the slides: how many running hours a 30-dollar budget buys with the lecture set-up'
+    fn: budgetHours
+    in: { budget: 30, rate: 0.1856, storageGiB: 100, storageRate: 0.08, ipv4Rate: 0.005 }
+    expect: { storage: 8, left: 22, perHour: 0.1906, hours: 115.42 }
+    tol: 0.01
+  # ---------------------------------------------------------------- keys and permissions
+  - id: chmod-600
+    source: 'Jupyter on AWS, slide 23 (chmod 600 my_key.pem)'
+    page: 23
+    fn: chmod
+    in: { mode: '600' }
+    expect: { rwx: rw-------, sshAccepts: true, looseBits: 0, digits: [6, 0, 0] }
+  - id: chmod-644
+    source: 'Beyond the slides: a typical downloaded-file mode, refused by ssh'
+    fn: chmod
+    in: { mode: '644' }
+    expect: { rwx: rw-r--r--, sshAccepts: false, looseBits: 2 }
+  - id: chmod-400
+    source: 'Beyond the slides: the mode AWS documentation uses'
+    fn: chmod
+    in: { mode: '400' }
+    expect: { rwx: r--------, sshAccepts: true }
+  - id: chmod-walk-steps
+    source: 'Count-along check: one step per digit plus the verdict'
+    fn: chmod
+    in: { mode: '600' }
+    expect: { steps: 4 }
+  - id: rwx-644
+    source: 'Beyond the slides: reading rw-r--r-- back to octal'
+    fn: rwxToOctal
+    in: { rwx: rw-r--r-- }
+    expect: { modeNum: 644, wrongBits: 311, wrongReversed: 446 }
+  # ---------------------------------------------------------------- install chain
+  - id: install-all
+    source: 'Jupyter on AWS, slides 24-35 (every step done)'
+    page: 24
+    fn: installCheck
+    in: { skip: none }
+    expect: { firstFailure: none, runStatus: ok, steps: 9 }
+  - id: install-skip-java
+    source: 'Jupyter on AWS, slide 31 (Install Java Runtime Engine)'
+    page: 31
+    fn: installCheck
+    in: { skip: java }
+    expect: { firstFailure: run, runStatus: fails }
+  - id: install-skip-repo
+    source: 'Jupyter on AWS, slides 26-27 (key and apt source before apt install conda)'
+    page: 26
+    fn: installCheck
+    in: { skip: repo }
+    expect: { firstFailure: conda, runStatus: blocked, status: [skipped, fails, blocked, ok, ok, ok, ok, blocked, blocked] }
+  - id: install-skip-bashrc
+    source: 'Jupyter on AWS, slide 33 (.bashrc exports); conda-forge pyspark bundles its own Spark'
+    page: 33
+    fn: installCheck
+    in: { skip: bashrc }
+    expect: { firstFailure: terminal, runStatus: ok, breaks: true, status: [ok, ok, ok, ok, ok, skipped, ok, ok, ok] }
+  - id: install-skip-spark
+    source: 'Jupyter on AWS, slides 32-33 (SPARK_HOME set to a folder that was never unpacked)'
+    page: 32
+    fn: installCheck
+    in: { skip: spark }
+    expect: { firstFailure: run, runStatus: fails }
+  - id: install-skip-pyspark
+    source: 'Jupyter on AWS, slide 34 (conda install pyspark)'
+    page: 34
+    fn: installCheck
+    in: { skip: pyspark }
+    expect: { firstFailure: run }
+  - id: install-skip-collab
+    source: 'Jupyter on AWS, slide 35 (jupyter-collaboration)'
+    page: 35
+    fn: installCheck
+    in: { skip: collab }
+    expect: { firstFailure: none, breaks: false }
+  # ---------------------------------------------------------------- security group
+  - id: sg-deck-8888
+    source: 'Jupyter on AWS, slide 39 (Custom TCP 8888, Anywhere-IPv4)'
+    page: 39
+    fn: sgMatch
+    in: { rules: '@deckrules', port: 8888, sourceIp: 203.0.113.25 }
+    expect: { allowed: true, firstMatch: 2, steps: 6 }
+  - id: sg-deck-4040
+    source: 'Jupyter on AWS, slide 40 (Custom TCP 4040, Anywhere-IPv4)'
+    page: 40
+    fn: sgMatch
+    in: { rules: '@deckrules', port: 4040, sourceIp: 198.51.100.77 }
+    expect: { allowed: true, firstMatch: 3 }
+  - id: sg-deck-8080
+    source: 'Beyond the slides: a port with no rule'
+    fn: sgMatch
+    in: { rules: '@deckrules', port: 8080, sourceIp: 203.0.113.25 }
+    expect: { allowed: false, steps: 7 }
+  - id: sg-narrow
+    source: 'Beyond the slides: 8888 narrowed to one address'
+    fn: sgMatch
+    in:
+      rules:
+        - { type: Custom TCP, protocol: TCP, port: '8888', source: 203.0.113.25/32 }
+      port: 8888
+      sourceIp: 198.51.100.77
+    expect: { allowed: false, portOnly: true }
+  - id: cidr-anywhere
+    source: 'Jupyter on AWS, slide 39 (Anywhere-IPv4 is 0.0.0.0/0)'
+    page: 39
+    fn: cidrInfo
+    in: { cidr: 0.0.0.0/0 }
+    expect: { size: 4294967296, anywhere: true }
+  - id: cidr-one
+    source: 'Beyond the slides: one address'
+    fn: cidrInfo
+    in: { cidr: 203.0.113.25/32 }
+    expect: { size: 1 }
+  - id: cidr-24
+    source: 'Beyond the slides: a /24 block'
+    fn: cidrInfo
+    in: { cidr: 203.0.113.0/24 }
+    expect: { size: 256, hostBits: 8 }
+  # ---------------------------------------------------------------- serving and the request path
+  - id: serve-deck
+    source: 'Jupyter on AWS, slides 36-37'
+    page: 37
+    fn: jupyterServe
+    in: { bindIp: 0.0.0.0, tls: true }
+    expect: { outside: true, scheme: https, fromLaptop: reaches Jupyter, steps: 6 }
+  - id: serve-localhost
+    source: 'Beyond the slides: the same command without --ip 0.0.0.0'
+    fn: jupyterServe
+    in: { bindIp: localhost, tls: true }
+    expect: { outside: false, fromLaptop: connection refused }
+  - id: visit-healthy
+    source: 'Jupyter on AWS, slide 42 (https://instance_dns:8888)'
+    page: 42
+    fn: scenario
+    in: { fault: none, target: jupyter }
+    expect: { outcome: warn-ok, reached: JupyterLab, failAt: none, steps: 7 }
+  - id: visit-spark-ui
+    source: 'Jupyter on AWS, slide 40 (port 4040)'
+    page: 40
+    fn: scenario
+    in: { fault: none, target: spark }
+    expect: { outcome: ok, reached: Spark UI }
+  - id: visit-stopped
+    source: 'Beyond the slides: the instance is stopped'
+    fn: scenario
+    in: { fault: stopped, target: jupyter }
+    expect: { outcome: timeout, failAt: instance }
+  - id: visit-no-rule
+    source: 'Beyond the slides: before the 8888 rule is added'
+    fn: scenario
+    in: { fault: no-rule, target: jupyter }
+    expect: { outcome: timeout, failAt: sg }
+  - id: visit-localhost
+    source: 'Beyond the slides: Jupyter without --ip 0.0.0.0'
+    fn: scenario
+    in: { fault: localhost, target: jupyter }
+    expect: { outcome: refused, failAt: listener }
+  - id: visit-http
+    source: 'Beyond the slides: http:// instead of https://'
+    fn: scenario
+    in: { fault: http, target: jupyter }
+    expect: { outcome: mismatch, failAt: tls }
+  - id: visit-old-dns
+    source: 'Jupyter on AWS, slide 44 (a different public IP after a restart)'
+    page: 44
+    fn: scenario
+    in: { fault: old-dns, target: jupyter }
+    expect: { outcome: timeout, failAt: dns }
+  - id: visit-no-session
+    source: 'Beyond the slides: the Spark UI with no SparkSession running'
+    fn: scenario
+    in: { fault: no-session, target: spark }
+    expect: { outcome: refused, failAt: listener }
+  # ---------------------------------------------------------------- lifecycle
+  - id: life-stop-start
+    source: 'Jupyter on AWS, slide 44 (same private IP, different public IP)'
+    page: 44
+    fn: lifecycle
+    in: { actions: [stop, start] }
+    expect: { final: running, distinctPublic: 2, ebsKept: true, finalPublicIp: 192.0.2.57, privateIp: 172.31.20.5, steps: 3 }
+  - id: life-reboot
+    source: 'Beyond the slides: reboot keeps the public IP'
+    fn: lifecycle
+    in: { actions: [reboot] }
+    expect: { final: running, distinctPublic: 1, finalPublicIp: 192.0.2.10 }
+  - id: life-terminate
+    source: 'Beyond the slides: terminate deletes the root volume; nothing restarts it'
+    fn: lifecycle
+    in: { actions: [stop, terminate, start] }
+    expect: { final: terminated, ebsKept: false, errors: 1, finalPublicIp: none }
+  - id: life-many-starts
+    source: 'Beyond the slides: every start borrows a fresh public address'
+    fn: lifecycle
+    in: { actions: [stop, start, stop, start, stop, start] }
+    expect: { distinctPublic: 4, privateIp: 172.31.20.5 }
