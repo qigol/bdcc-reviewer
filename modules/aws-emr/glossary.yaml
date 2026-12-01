@@ -1,0 +1,361 @@
+terms:
+  # ---------------------------------------------------------------- the big picture
+  - id: amazon-emr
+    term: Amazon EMR
+    aka: [EMR, Elastic MapReduce]
+    short: An AWS service that rents you a group of cloud computers with Spark and Hadoop already installed, and runs them for you.
+    long: |
+      EMR starts [[ec2-instance|EC2 instances]], installs the software of an [[emr-release]] on them, and joins them
+      into a [[cluster]] of a [[primary-node]] and [[core-node|core nodes]]. You pay for the machines plus an EMR fee.
+    related: [cluster, ec2-instance, emr-release]
+  - id: ec2-instance
+    term: EC2 instance
+    aka: [instance, EC2]
+    short: One virtual computer rented from AWS's Elastic Compute Cloud, billed for the time it runs.
+    long: Every node of an EMR [[cluster]] is one EC2 instance. Its size is its [[instance-type]].
+    related: [instance-type, amazon-emr]
+  - id: cluster
+    term: Cluster
+    aka: [clusters, EMR cluster]
+    short: A group of computers that work together on one job, each one handling part of the data.
+    long: |
+      On EMR a cluster is one [[primary-node]] plus [[core-node|core]] and optional [[task-node|task]] nodes.
+      Spark's [[driver]] and [[executor|executors]] run on it.
+    related: [primary-node, core-node, task-node]
+  - id: primary-node
+    term: Primary node
+    aka: [master node, primary]
+    short: The one machine that manages an EMR cluster, tracking the other machines and handing out work and memory.
+    long: |
+      It runs [[yarn]]'s ResourceManager and [[hdfs]]'s NameNode, plus Livy and Jupyter Enterprise Gateway for
+      notebooks. It runs no [[executor|executors]]. Older docs call it the master node.
+    related: [yarn, hdfs, core-node]
+  - id: core-node
+    term: Core node
+    aka: [core nodes, core instance]
+    short: A worker machine in an EMR cluster that both runs tasks and stores part of the cluster's own file system.
+    long: |
+      It runs a YARN NodeManager (work) and an HDFS DataNode (storage). Removing one can lose [[hdfs]] data,
+      unlike a [[task-node]].
+    related: [task-node, hdfs, yarn]
+  - id: task-node
+    term: Task node
+    aka: [task nodes, task instance group]
+    short: An optional worker machine that only runs tasks and stores no cluster data, so losing it loses no files.
+    long: |
+      Task nodes run a YARN NodeManager but no HDFS DataNode. That makes them a good fit for cheap
+      [[spot-instance|Spot Instances]], which AWS can take back. The lab removes the task group.
+    related: [core-node, spot-instance]
+  - id: hdfs
+    term: HDFS
+    aka: [Hadoop Distributed File System]
+    short: The Hadoop file system that spreads files over the cluster's own disks; it disappears when the cluster ends.
+    long: |
+      The [[primary-node]] keeps the file index (NameNode); [[core-node|core nodes]] keep the blocks (DataNodes).
+      Keep data you need in an [[s3-bucket]], not in HDFS.
+    related: [core-node, s3-bucket]
+  - id: yarn
+    term: YARN
+    aka: [Yet Another Resource Negotiator, ResourceManager, NodeManager]
+    short: Hadoop's resource manager, which hands out memory and CPU on the worker machines to programs such as Spark.
+    long: |
+      A ResourceManager on the [[primary-node]] grants [[yarn-container|containers]]; a NodeManager on each worker
+      starts them. Spark's [[executor|executors]] each live in one container.
+    related: [yarn-container, primary-node]
+  - id: driver
+    term: Driver
+    aka: [driver program, Spark driver]
+    short: The part of Spark that plans the work, splits it into small tasks and hands them out, like a head chef.
+    long: Where it runs depends on the [[deploy-mode]]. It asks [[yarn]] for [[executor|executors]].
+    related: [executor, deploy-mode]
+  - id: executor
+    term: Executor
+    aka: [executors, Spark executor]
+    short: A worker on the cluster that runs tasks on its own slice of the data, like a line cook.
+    long: On EMR each executor runs inside one [[yarn-container]] on a core or task node.
+    related: [driver, yarn-container]
+
+  # ---------------------------------------------------------------- launching
+  - id: emr-release
+    term: EMR release
+    aka: [release label, Amazon EMR release]
+    short: A numbered EMR software version that fixes which versions of Spark, Hadoop, Livy and other applications get installed.
+    long: Pick it first, because it decides the Spark version your code runs on. The lab's release ships Spark 4.1.1.
+    related: [amazon-emr, instance-group]
+  - id: instance-type
+    term: Instance type
+    aka: [EC2 instance type, machine size]
+    short: The size of a rented machine, such as m5.xlarge, which fixes its vCPUs, memory and hourly price.
+    long: The lab uses m5.xlarge (4 vCPU, 16 GiB) for the [[primary-node]] and the [[core-node|core nodes]].
+    related: [ec2-instance, instance-group, availability-zone]
+  - id: instance-group
+    term: Instance group
+    aka: [uniform instance group, instance groups]
+    short: A set of identical machines in a cluster that play one role, such as the Primary, Core or Task group.
+    long: '"Uniform instance groups" means every machine in a group has the same [[instance-type]].'
+    related: [instance-type, core-node, task-node]
+  - id: spot-instance
+    term: Spot Instance
+    aka: [Spot, Spot purchasing option, On-Demand]
+    short: Spare AWS capacity sold at a deep discount that AWS can take back at short notice; On-Demand machines are never taken back.
+    long: Safe for [[task-node|task nodes]], risky for [[core-node|core nodes]] whose disks hold [[hdfs]] data.
+    related: [task-node, per-second-billing]
+  - id: aws-region
+    term: Region
+    aka: [AWS Region, us-east-1]
+    short: A geographic area where AWS runs its data centers, such as us-east-1 in northern Virginia.
+    long: Each region has several [[availability-zone|Availability Zones]].
+    related: [availability-zone, vpc]
+  - id: availability-zone
+    term: Availability Zone
+    aka: [AZ, zone]
+    short: One separate data center site inside a Region, with its own power and network, named like us-east-1e.
+    long: |
+      Not every [[instance-type]] is offered in every zone: the lab warns that m5.xlarge cannot launch in us-east-1e.
+      A [[subnet]] sits in exactly one zone.
+    related: [aws-region, subnet, instance-type]
+  - id: vpc
+    term: VPC
+    aka: [Virtual Private Cloud]
+    short: Your own private network inside AWS, in which your machines get addresses and can reach each other.
+    long: A VPC spans a [[aws-region|Region]] and is cut into [[subnet|subnets]], one zone each.
+    related: [subnet, aws-region]
+  - id: subnet
+    term: Subnet
+    aka: [subnets]
+    short: A slice of a VPC's addresses that lives in exactly one Availability Zone; machines launched in it run in that zone.
+    long: Choosing a subnet chooses the [[availability-zone]], and so which [[instance-type|instance types]] are available.
+    related: [vpc, availability-zone]
+  - id: key-pair
+    term: Key pair
+    aka: [EC2 key pair, SSH key]
+    short: A public and private key used to log in to a cloud machine over SSH without a password.
+    long: With it you can SSH into the [[primary-node]] as the `hadoop` user. A cluster runs without one; you just can't log in.
+    related: [primary-node, ec2-instance]
+
+  # ---------------------------------------------------------------- who acts
+  - id: iam-principal
+    term: Principal
+    aka: [IAM principal, caller]
+    short: Whoever makes a request to AWS, such as a person signed in as an IAM user, or an AWS service like EMR.
+    long: A [[iam-policy]] decides what a principal may do. Services act by taking on an [[iam-role]].
+    related: [iam-policy, iam-role, iam-user-group]
+  - id: iam-policy
+    term: IAM policy
+    aka: [policy, permissions]
+    short: A JSON document of statements that allow or deny certain requests to AWS.
+    long: |
+      Each [[policy-statement]] names an Effect, [[iam-action|actions]] and resources. Attached to a person, group or
+      [[iam-role]] it limits what they may do; attached to a resource it limits who may use it.
+    related: [policy-statement, iam-role, iam-principal]
+  - id: iam-role
+    term: IAM role
+    aka: [role]
+    short: A set of permissions that no one owns; a trusted person or service takes it on for a while to act with those rights.
+    long: |
+      A role has two policies: a [[trust-policy]] (who may take it on) and a [[permissions-policy]] (what it may do).
+      Taking it on is [[assume-role|AssumeRole]].
+    related: [assume-role, trust-policy, permissions-policy]
+  - id: assume-role
+    term: AssumeRole
+    aka: ['sts:AssumeRole', assuming a role]
+    short: The request a principal makes to take on a role and receive short-lived credentials with that role's permissions.
+    long: The [[trust-policy]] of the [[iam-role]] must allow it.
+    related: [iam-role, trust-policy]
+  - id: emr-service-role
+    term: EMR service role
+    aka: [service role, EMR_DefaultRole_V2]
+    short: The role the EMR service itself takes on to launch, watch and shut down the cluster's machines for you.
+    long: It acts on EC2, not on your data. Compare the [[instance-profile]], used by code on the machines.
+    related: [instance-profile, iam-role]
+  - id: instance-profile
+    term: EC2 instance profile
+    aka: [instance profile, EMR_EC2_DefaultRole]
+    short: The role handed to every machine in the cluster, so programs running there, such as Spark, can reach S3.
+    long: If Spark cannot read your [[s3-bucket]], this is the role to fix, not the [[emr-service-role]].
+    related: [emr-service-role, s3-bucket]
+  - id: s3-bucket
+    term: S3 bucket
+    aka: [bucket, Amazon S3]
+    short: A named container of files in Amazon S3, AWS's storage service; its name must be unique across all of AWS.
+    long: Files in S3 outlive the [[cluster]]. A [[bucket-policy]] can share them with other accounts.
+    related: [bucket-policy, instance-profile]
+
+  # ---------------------------------------------------------------- reading policies
+  - id: policy-statement
+    term: Statement
+    aka: [policy statement, Sid]
+    short: One rule inside a policy, with an Effect (Allow or Deny), actions, resources and optional conditions.
+    long: A statement applies to a request only if **every** part matches. `Sid` is its name.
+    related: [iam-action, arn, policy-condition]
+  - id: iam-action
+    term: Action
+    aka: [IAM action, API action]
+    short: The name of one AWS operation a request performs, written service:Operation, such as s3:GetObject.
+    long: Policies may use `*` and `?` wildcards (`s3:Get*`). Action names ignore upper and lower case.
+    related: [policy-statement, arn]
+  - id: arn
+    term: ARN
+    aka: [Amazon Resource Name]
+    short: The full name of an AWS resource, arn:partition:service:region:account-id:resource, used in policies.
+    long: S3 bucket ARNs leave region and account empty (`arn:aws:s3:::bucket`); IAM ARNs leave region empty.
+    related: [policy-statement, iam-action]
+  - id: implicit-deny
+    term: Implicit deny
+    aka: [default deny]
+    short: The default answer when no statement allows a request; nothing needs to say Deny for the request to fail.
+    long: Contrast [[explicit-deny]], which is written in a policy and beats any Allow.
+    related: [explicit-deny, policy-statement]
+  - id: explicit-deny
+    term: Explicit deny
+    aka: [Deny statement]
+    short: A matching statement with Effect Deny; it overrides every Allow, wherever the Allow comes from.
+    long: Use it for guard rails ("nobody deletes notebooks"). See [[implicit-deny]] for the default.
+    related: [implicit-deny]
+  - id: policy-condition
+    term: Condition
+    aka: [policy condition, Condition block]
+    short: An extra test in a statement, such as StringEquals on a request key, that must hold for the statement to apply.
+    long: Every key in every operator must hold. A missing key fails the test. The [[trust-policy]] uses two.
+    related: [policy-statement, confused-deputy]
+  - id: bucket-policy
+    term: Bucket policy
+    aka: [resource-based policy, cross-account access]
+    short: A policy attached to an S3 bucket that names who, even in another account, may use the bucket.
+    long: |
+      For another account's user, **both** the bucket policy and that user's own identity [[iam-policy]] must allow
+      the request.
+    related: [s3-bucket, iam-policy, iam-principal]
+
+  # ---------------------------------------------------------------- trust
+  - id: trust-policy
+    term: Trust policy
+    aka: [role trust policy, custom trust policy]
+    short: The policy on a role that says who may take it on, by naming a principal and the AssumeRole action.
+    long: |
+      "Who may become this role". Compare the [[permissions-policy]]: "what the role may do". A service
+      principal such as `elasticmapreduce.amazonaws.com` names an AWS service.
+    related: [permissions-policy, assume-role, iam-role]
+  - id: permissions-policy
+    term: Permissions policy
+    aka: [inline policy, attached policy]
+    short: A policy on a role, user or group that lists what they may do once acting, such as reading S3.
+    long: The Studio role's inline policy and `AmazonS3FullAccess` are permissions policies; the [[trust-policy]] is not.
+    related: [trust-policy, iam-policy]
+  - id: confused-deputy
+    term: Confused deputy
+    aka: [confused deputy problem]
+    short: A trusted service tricked into using its power on someone else's behalf, for example into your role for another account.
+    long: The [[policy-condition|conditions]] `aws:SourceAccount` and `aws:SourceArn` block it by naming whose requests count.
+    related: [policy-condition, trust-policy]
+
+  # ---------------------------------------------------------------- studio
+  - id: emr-studio
+    term: EMR Studio
+    aka: [Studio]
+    short: A web-based notebook environment from AWS where users write and run notebooks against EMR clusters.
+    long: |
+      It needs a [[studio-service-role]], an [[s3-bucket]] for backups, a [[vpc]] and up to five [[subnet|subnets]].
+      Users open it through its access URL.
+    related: [emr-workspace, studio-service-role]
+  - id: emr-workspace
+    term: Workspace
+    aka: [EMR Studio Workspace, Editor]
+    short: One notebook project inside EMR Studio; it runs its cells on whatever cluster you attach to it.
+    long: In the policies a Workspace is called an Editor (`CreateEditor`, `AttachEditor`).
+    related: [emr-studio, livy, jupyter-enterprise-gateway]
+  - id: studio-service-role
+    term: Studio service role
+    aka: [EMR Studio service role]
+    short: The role EMR Studio takes on to work for a Workspace, such as wiring its network and saving notebooks to S3.
+    long: Trusted by `elasticmapreduce.amazonaws.com`, limited by `aws:SourceAccount`. Not the [[emr-service-role]].
+    related: [emr-studio, emr-service-role, trust-policy]
+  - id: iam-user-group
+    term: IAM user and group
+    aka: [IAM user, user group, IAM group]
+    short: A named login for one person (user) and a set of users that share the policies attached to it (group).
+    long: The lab puts the Studio user in a group whose policies allow opening the Studio and using Workspaces.
+    related: [iam-principal, presigned-url]
+  - id: presigned-url
+    term: Studio presigned URL
+    aka: [CreateStudioPresignedUrl, Studio access URL]
+    short: A short-lived sign-in link to EMR Studio; the user's policy must allow creating one for that exact Studio.
+    long: The group's inline policy allows `elasticmapreduce:CreateStudioPresignedUrl` on one Studio's [[arn]] only.
+    related: [iam-user-group, arn, emr-studio]
+  - id: livy
+    term: Livy
+    aka: [Apache Livy]
+    short: A small server on the primary node that starts Spark sessions on request over the web and runs code in them.
+    long: One of the three applications a cluster needs for a [[emr-workspace]], with Spark and [[jupyter-enterprise-gateway]].
+    related: [jupyter-enterprise-gateway, primary-node]
+  - id: jupyter-enterprise-gateway
+    term: Jupyter Enterprise Gateway
+    aka: [JEG, JupyterEnterpriseGateway]
+    short: A server on the cluster that runs notebook kernels for remote notebooks, so cells typed in the Workspace run on the cluster.
+    long: The "Spark Interactive" bundle ticks it, with [[livy]] and Spark.
+    related: [livy, emr-workspace]
+
+  # ---------------------------------------------------------------- sizing
+  - id: yarn-container
+    term: YARN container
+    aka: [container]
+    short: A slice of one worker machine's memory and CPU that YARN grants to a program, such as one Spark executor.
+    long: An executor's container must hold its memory plus [[memory-overhead]].
+    related: [yarn, executor, memory-overhead]
+  - id: memory-overhead
+    term: Memory overhead
+    aka: [spark.executor.memoryOverhead, overhead]
+    short: Extra memory added to each executor's container for things outside Spark's own memory, by default 10%, at least 384 MiB.
+    formula: '\text{overhead} = \max(384\ \text{MiB},\ 0.10 \times \text{executor memory})'
+    related: [yarn-container, executor]
+
+  # ---------------------------------------------------------------- cost
+  - id: per-second-billing
+    term: Per-second billing
+    aka: [EMR pricing, EMR fee]
+    short: Paying for each machine by the second it runs, with a one-minute minimum, as the EC2 price plus an EMR fee.
+    formula: '\text{cost} = \text{nodes} \times \text{hours} \times (\text{EC2 rate} + \text{EMR rate})'
+    long: Every node is billed, the [[primary-node]] too, whether it is busy or idle.
+    related: [auto-termination, spot-instance]
+  - id: auto-termination
+    term: Auto-termination
+    aka: [idle timeout, IdleTimeout]
+    short: A cluster setting that shuts the cluster down by itself after it has been idle for a set time.
+    long: The timeout is 60 seconds to 7 days. Idle means no running jobs, no pending steps and no notebook connections.
+    related: [per-second-billing, emr-step]
+
+  # ---------------------------------------------------------------- scripted
+  - id: aws-cli
+    term: AWS CLI
+    aka: [aws command, command line interface]
+    short: AWS's command-line program, which does from a terminal what the console's buttons do, such as aws emr create-cluster.
+    related: [emr-step, configuration-classification]
+  - id: emr-step
+    term: EMR step
+    aka: [step, add-steps]
+    short: One unit of work submitted to a running cluster, such as a spark-submit of a script; steps run one at a time.
+    long: States go PENDING → RUNNING → COMPLETED or FAILED. [[action-on-failure]] says what happens to the rest.
+    related: [action-on-failure, deploy-mode, aws-cli]
+  - id: action-on-failure
+    term: ActionOnFailure
+    aka: [CONTINUE, CANCEL_AND_WAIT, TERMINATE_CLUSTER]
+    short: A step setting that decides what follows a failed step - go on, cancel the rest and wait, or shut the cluster down.
+    related: [emr-step]
+  - id: bootstrap-action
+    term: Bootstrap action
+    aka: [bootstrap script, bootstrap.sh]
+    short: A script EMR runs on every machine as it starts, before Spark and Hadoop are installed, to add software.
+    long: If it fails on a machine, that machine is replaced; if too many fail, the [[cluster]] fails.
+    related: [configuration-classification, aws-cli]
+  - id: configuration-classification
+    term: Configuration classification
+    aka: [classification, spark-defaults, configurations JSON]
+    short: A labelled block of settings for one application's config file, such as spark-defaults for Spark's defaults file.
+    long: Passed as `--configurations` JSON, a list of `{Classification, Properties}`.
+    related: [bootstrap-action, aws-cli]
+  - id: deploy-mode
+    term: Deploy mode
+    aka: [--deploy-mode, client mode, cluster mode]
+    short: Where Spark's driver runs - client mode on the machine that submits (the primary node), cluster mode in a YARN container on a worker.
+    long: The final project uses client mode so the [[driver]]'s printed output lands in the [[emr-step]] log.
+    related: [driver, emr-step, yarn-container]
