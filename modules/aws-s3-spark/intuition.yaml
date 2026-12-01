@@ -1,0 +1,861 @@
+scenes:
+  # ================================================================================================
+  - id: bucket-and-keys
+    title: A bucket full of keys
+    goal: Where do files live in Amazon's cloud, and why does the console show folders that are not really there?
+    skills: [s3-storage]
+    data: [labkeys]
+    state: { prefix: '', uri: 's3a://amzn-s3-demo-bucket/crawl/2025/03/14/part-00000.json' }
+    derive:
+      - { fn: listPrefix, in: { keys: '@labkeys', prefix: '@prefix' }, out: lp }
+      - { fn: parseS3Uri, in: { uri: '@uri' }, out: u }
+    stage:
+      - id: console
+        widget: Text
+        region: top
+        props:
+          body: |
+            **Illustration** (rebuilt from the lecture's screenshots): AWS console → **Storage** → **S3** → **Buckets** →
+            **Create bucket**. The form asks for an **AWS Region** (e.g. `US East (N. Virginia) us-east-1`), a bucket type
+            (**General purpose**), and a **Bucket name**: "3 to 63 characters and unique within the global namespace …
+            a-z, 0-9, periods (.), and hyphens (-)". It shows the format `s3://bucket/prefix`.
+      - id: keys
+        widget: Matrix
+        hidden: true
+        props: { rows: '@lp.plain.rows', cols: '@lp.plain.cols', values: '@lp.plain.values', rowHeader: '#', title: 'Every object key in amzn-s3-demo-bucket' }
+      - id: walk
+        widget: StepPlayer
+        hidden: true
+        region: bottom
+        props: { fn: listPrefix, in: { keys: '@labkeys', prefix: '' }, roles: { keys: keys } }
+      - id: prefix-pick
+        widget: Choice
+        hidden: true
+        region: side
+        props: { label: 'Open the folder', options: [{ value: '', label: '(top level)' }, { value: 'crawl/', label: 'crawl/' }, { value: 'crawl/2025/', label: 'crawl/2025/' }, { value: 'results/', label: 'results/' }] }
+        bind: { value: prefix }
+      - id: shown
+        widget: Readout
+        hidden: true
+        region: side
+        props: { items: [{ label: Folders shown, value: '@lp.nFolders', tone: accent }, { label: Objects shown, value: '@lp.nObjects', tone: good }] }
+      - id: uri-parts
+        widget: Matrix
+        hidden: true
+        props: { rows: '@u.parts.rows', cols: '@u.parts.cols', values: '@u.parts.values', rowHeader: part, title: 'One URI, taken apart' }
+    beats:
+      - say: |
+          The lecture starts in the AWS console under **Storage**, at **S3**. [[s3]] is Amazon's storage service:
+          you hand it files, and any program you allow can fetch them back over the internet.
+        define: [s3]
+      - say: |
+          Files go into an [[s3-bucket]]. You name it once, and the name must be unused by **every** AWS account.
+          You also pick an [[aws-region]], the part of the world whose data centres keep it.
+        define: [s3-bucket, aws-region]
+      - say: |
+          Each file in the bucket is an [[s3-object]]. It is found by its [[s3-key]], one long name such as
+          `crawl/2025/03/14/part-00000.json`. The slashes are just characters inside that name.
+        show: [keys]
+        define: [s3-object, s3-key]
+      - say: Seven keys, one bucket. Yet the console draws folders.
+        gate:
+          type: predict
+          question: You open the bucket at the top level. How many rows does the console list (folders and objects together)?
+          answer: { value: 4, tol: 0 }
+          explain: |
+            Keys sharing a first part before `/` collapse into one folder: `crawl/`, `notebooks/`, `results/`. Only `logo.png`
+            has no `/`, so it is the one object. 3 + 1 = 4 rows.
+      - say: |
+          Each folder is a [[key-prefix]]: the start of some keys, up to a `/`. Play the walk: every key is tested, cut
+          after the prefix, and shown either as a folder (a `/` is left) or as an object.
+        show: [walk, shown]
+        define: [key-prefix]
+      - say: |
+          Now open folders yourself. Find the folder whose listing has exactly **one** sub-folder and **one** object.
+        show: [prefix-pick]
+        gate:
+          type: when
+          prompt: Make the console show 1 folder and 1 object.
+          when: 'lp.nFolders == 1 and lp.nObjects == 1'
+          hint: Which folder holds a README next to a dated sub-folder?
+      - say: |
+          Programs name a file with an [[s3-uri]]: scheme, `://`, bucket, `/`, key. Spark on Jojie uses the scheme `s3a`.
+          Here the key has four folder prefixes, one per slash.
+        set: { prefix: '' }
+        show: [uri-parts]
+        define: [s3-uri]
+      - say: Your turn on a different bucket.
+        gate: { type: practice, template: list-folders }
+    takeaway: A bucket holds objects named by keys; "folders" are only key prefixes ending in a slash.
+
+  # ================================================================================================
+  - id: who-gets-in
+    title: Who may touch the bucket?
+    goal: How does AWS know that you, and not a stranger, may read the class bucket?
+    skills: [iam-identities]
+    stage:
+      - id: iam-screens
+        widget: Text
+        region: top
+        props:
+          body: |
+            **Illustration** (names replaced): **IAM** → **User groups** → `<your-group>` → **Permissions** → **Add
+            permissions** → **Attach policies** → `AmazonS3FullAccess` (type *AWS managed*). The page says: "You can attach
+            up to 10 managed policies to this user group. All of the users in this group inherit the attached permissions."
+      - id: full-json
+        widget: Text
+        hidden: true
+        props:
+          body: |
+            `AmazonS3FullAccess` (AWS managed policy):
+            ```json
+            {
+              "Version": "2012-10-17",
+              "Statement": [
+                { "Effect": "Allow",
+                  "Action": ["s3:*", "s3-object-lambda:*"],
+                  "Resource": "*" }
+              ]
+            }
+            ```
+      - id: sort
+        widget: DropBins
+        hidden: true
+        props:
+          chips:
+            - { id: c1, label: 'Your class account, with a password and access keys' }
+            - { id: c2, label: 'The class set of accounts that share one permission set' }
+            - { id: c3, label: '`AmazonS3FullAccess`' }
+            - { id: c4, label: 'Taken on by an EC2 machine for short-lived credentials' }
+            - { id: c5, label: 'A JSON list of Allow and Deny statements' }
+            - { id: c6, label: 'A program''s own identity with long-term keys' }
+          bins:
+            - { id: user, label: IAM user }
+            - { id: group, label: IAM user group }
+            - { id: policy, label: IAM policy }
+            - { id: role, label: IAM role }
+          solution: { c1: user, c2: group, c3: policy, c4: role, c5: policy, c6: user }
+    beats:
+      - say: |
+          Every request to S3 is checked by [[iam]], AWS's door-keeper. It answers two questions: who is asking, and
+          what are they allowed to do? The lecture works only on its pages.
+        define: [iam]
+      - say: |
+          *Who* is an identity. Yours is an [[iam-user]]: one person or program, with long-term credentials. The IAM users
+          page shows each user's groups and last activity.
+        define: [iam-user]
+      - say: |
+          The class shares one [[iam-user-group]]. A group holds users, nothing else, so permission can be granted to
+          the whole class in one place.
+        define: [iam-user-group]
+      - say: |
+          *What* they may do is written in an [[iam-policy]]. The lecture attaches `AmazonS3FullAccess`, a
+          [[managed-policy]] that AWS maintains: Allow every S3 action (`s3:*`) on every resource (`*`).
+        show: [full-json]
+        define: [iam-policy, managed-policy]
+      - say: The policy sits on the group, not on any person.
+        gate:
+          type: predict
+          question: A classmate joins the group a week after the policy was attached. Can they read the bucket?
+          options:
+            - 'Yes, as soon as they are in the group'
+            - 'No, the policy covers only the users in the group when it was attached'
+            - 'No, policies must be attached to each user'
+          answer: 0
+          optionFeedback:
+            '1': 'Membership is checked at each request, so newcomers get the group''s permissions too.'
+            '2': 'Groups exist precisely so you do not attach policies user by user.'
+          explain: Everyone currently in the group inherits its policies, including people added later.
+      - say: |
+          Machines need identities too. An [[iam-role]] has no password and no long-term keys; an EC2 machine or EMR
+          cluster takes it on and gets credentials that expire within hours.
+        define: [iam-role]
+      - say: Sort the pieces.
+        show: [sort]
+        gate:
+          type: event
+          prompt: Put every card in the right bin.
+          target: sort
+          event: solved
+          hint: 'Ask of each card: is it *who* (a user or role), a bundle of users, or a rule?'
+      - say: Why does the lecture attach the policy to the group?
+        gate:
+          type: reflect
+          prompt: Why attach `AmazonS3FullAccess` to the user group instead of to each student's IAM user?
+          model: |
+            One attachment covers every member, now and later, so the permissions stay the same for the whole class and
+            are changed in one place. Attaching per user means repeating the step for each student and forgetting someone.
+    takeaway: Users and roles are who; groups bundle users; policies, attached to a group, say what every member may do.
+
+  # ================================================================================================
+  - id: policy-verdict
+    title: Allow, deny, or nothing said
+    goal: When a request arrives, how does AWS turn a page of rules into a yes or a no?
+    skills: [policy-eval]
+    data: [policies]
+    state: { pol: labLeast, action: 's3:DeleteObject', resource: 'arn:aws:s3:::amzn-s3-demo-bucket/crawl/README.txt' }
+    derive:
+      - { fn: namedPolicy, in: { policies: '@policies', name: '@pol' }, out: np }
+      - { fn: evaluatePolicy, in: { statements: '@np.statements', action: '@action', resource: '@resource' }, out: ev }
+    stage:
+      - id: stmts
+        widget: Matrix
+        props: { rows: '@np.view.rows', cols: '@np.view.cols', values: '@np.view.values', rowHeader: stmt, title: 'The policy, one statement per row' }
+      - id: request
+        widget: Readout
+        region: side
+        props: { items: [{ label: Request, value: '`{=action}`' }, { label: On, value: '`{=resource}`' }] }
+      - id: player
+        widget: StepPlayer
+        hidden: true
+        region: bottom
+        props: { fn: evaluatePolicy, in: { statements: '@np.statements', action: '@action', resource: '@resource' }, roles: { stmts: stmts } }
+      - id: verdict
+        widget: Readout
+        hidden: true
+        region: side
+        props: { items: [{ label: Verdict, value: '@ev.verdict', tone: accent }] }
+      - id: action-pick
+        widget: Choice
+        hidden: true
+        region: side
+        props: { label: Action, options: [{ value: 's3:ListBucket', label: ListBucket }, { value: 's3:GetObject', label: GetObject }, { value: 's3:DeleteObject', label: DeleteObject }] }
+        bind: { value: action }
+      - id: resource-pick
+        widget: Choice
+        hidden: true
+        region: side
+        props: { label: Resource, options: [{ value: 'arn:aws:s3:::amzn-s3-demo-bucket', label: 'the bucket' }, { value: 'arn:aws:s3:::amzn-s3-demo-bucket/crawl/README.txt', label: 'an object' }] }
+        bind: { value: resource }
+    beats:
+      - say: |
+          `AmazonS3FullAccess` lets the class do anything to any bucket, deleting included. A tighter policy names one
+          bucket. Policies name things by [[arn]]: `arn:aws:s3:::amzn-s3-demo-bucket` is the bucket, and `…bucket/*` is every object in it.
+        define: [arn]
+      - say: |
+          On stage is a [[least-privilege]] policy: listing the bucket, reading and writing its objects, nothing else.
+          Each statement matches a request only if its Action **and** its Resource both match.
+        define: [least-privilege]
+      - say: A student asks to delete `crawl/README.txt`.
+        gate:
+          type: predict
+          question: What does AWS decide?
+          options:
+            - 'Allowed'
+            - 'Denied by an explicit Deny'
+            - 'Denied because nothing allows it'
+          answer: 2
+          optionFeedback:
+            '0': 'Neither statement lists a delete action.'
+            '1': 'There is no Deny statement in this policy.'
+          explain: No statement's Action matches `s3:DeleteObject`, so nothing allows it, and nothing has to forbid it.
+      - say: |
+          Play it. Both statements are skipped, so AWS falls back to its starting answer: [[implicit-deny]]. Anything not
+          allowed is refused.
+        show: [player, verdict]
+        define: [implicit-deny]
+      - say: Now a policy that allows **all** S3 actions on the bucket, plus one Deny statement.
+        set: { pol: labDeny }
+        hide: [verdict, player]
+        gate:
+          type: predict
+          question: The same delete request against this policy. What does AWS decide?
+          options:
+            - 'Allowed, because s3:* matches'
+            - 'Denied by the Deny statement'
+            - 'Denied because nothing allows it'
+          answer: 1
+          optionFeedback:
+            '0': 'The Allow does match, but a matching Deny beats it.'
+            '2': 'Statement 1 does allow it; the refusal comes from statement 2.'
+          explain: Statement 1 allows it, statement 2 denies it, and a Deny always wins.
+      - say: |
+          That is an [[explicit-deny]]: a matching Deny overrides every Allow, wherever it sits. Order of statements does not matter.
+        show: [verdict, player]
+        define: [explicit-deny]
+      - say: Back to the least-privilege policy. Make it say yes to a **listing**.
+        set: { pol: labLeast, action: 's3:DeleteObject' }
+        show: [action-pick, resource-pick]
+        gate:
+          type: when
+          prompt: Choose a listing request that the least-privilege policy allows.
+          when: 'ev.verdict == ''allow'' and action == ''s3:ListBucket'''
+          hint: Listing acts on the bucket itself, not on an object inside it.
+      - say: One more request, on a new policy.
+        gate: { type: practice, template: policy-verdict }
+      - say: The lecture used full access. Was that wise?
+        gate:
+          type: reflect
+          prompt: Why might a company give its analysts a least-privilege policy instead of `AmazonS3FullAccess`?
+          model: |
+            Full access lets a leaked key or a typo delete or overwrite any bucket in the account. A policy that allows only
+            listing, reading and writing one bucket limits the damage to that bucket, and a Deny on deletes can protect even
+            that. It is fine for a sandbox class account, risky for real data.
+    takeaway: A request needs a matching Allow and no matching Deny; anything not allowed is denied by default.
+
+  # ================================================================================================
+  - id: keys-and-configure
+    title: A key for the terminal
+    goal: How does a program in a terminal prove to AWS that it is you?
+    skills: [access-keys]
+    data: [awsfiles]
+    state: { profile: default }
+    derive:
+      - { fn: profileLookup, in: { files: '@awsfiles', profile: '@profile' }, out: pl }
+      - { fn: filesText, in: { files: '@awsfiles' }, out: ft }
+    stage:
+      - id: key-screen
+        widget: Text
+        region: top
+        props:
+          body: |
+            **Illustration** (values replaced): **IAM** → **Users** → `<your-user>` → **Security credentials** → **Create
+            access key** → use case **Command Line Interface (CLI)** → tick the confirmation → **Create access key** →
+            **Retrieve access keys**: Access key `AKIA****************`, Secret access key `********` **Show**.
+            "If you lose or forget your secret access key, you cannot retrieve it."
+      - id: terminal
+        widget: Text
+        hidden: true
+        props:
+          body: |
+            **Illustration** of a JupyterLab terminal on Jojie (placeholders, not real values):
+            ```text
+            $ aws configure
+            AWS Access Key ID [None]: AKIA****************
+            AWS Secret Access Key [None]: ****************************************
+            Default region name [None]: us-east-1
+            Default output format [None]: json
+            ```
+      - id: files-text
+        widget: Text
+        hidden: true
+        props: { body: '@ft.md' }
+      - id: profile-pick
+        widget: Choice
+        hidden: true
+        region: side
+        props: { label: AWS_PROFILE, options: [{ value: default, label: default }, { value: lab, label: lab }] }
+        bind: { value: profile }
+      - id: lookup
+        widget: Matrix
+        hidden: true
+        region: side
+        props: { rows: '@pl.view.rows', cols: '@pl.view.cols', values: '@pl.view.values', rowHeader: lookup, title: 'What the tools find' }
+    beats:
+      - say: |
+          A program cannot type a password. Instead your IAM user gets an [[access-key]]: a key ID starting `AKIA` and a
+          secret, which the program uses to sign each request. The lecture picks the CLI use case.
+        define: [access-key]
+      - say: The page shows the secret exactly once.
+        gate:
+          type: predict
+          question: You clicked Done without copying the secret. What do you do?
+          options:
+            - 'Create a new access key and deactivate the old one'
+            - 'Go back to Security credentials and click Show'
+            - 'Run aws configure with just the key ID'
+          answer: 0
+          optionFeedback:
+            '1': 'Only the key ID is listed later; the secret cannot be shown again.'
+            '2': 'A request needs both halves.'
+          explain: The secret cannot be retrieved. Make a new key (a user may hold two), then deactivate and delete the old one.
+      - say: |
+          On Jojie the lecture opens a terminal and runs `aws configure`. The [[aws-cli]] asks four questions: key ID,
+          secret, default Region, default output format.
+        show: [terminal]
+        define: [aws-cli]
+      - say: |
+          The answers land in two files, the [[credentials-file]]: keys in `~/.aws/credentials`, Region and output in
+          `~/.aws/config`. Each section is a profile. Look at how the second profile is spelled in each file.
+        show: [files-text]
+        define: [credentials-file]
+      - say: Read the files, not your memory.
+        gate:
+          type: predict
+          question: In `~/.aws/config`, what is the section header for the profile named lab?
+          options:
+            - '`[lab]`'
+            - '`[profile lab]`'
+            - '`[default lab]`'
+          answer: 1
+          optionFeedback:
+            '0': 'That is how the **credentials** file writes it.'
+            '2': 'No such form exists.'
+          explain: Config writes named profiles as `[profile lab]`; credentials writes `[lab]`. Only `default` is the same in both.
+      - say: |
+          Which section do tools read? The one named by the [[aws-profile]] in the `AWS_PROFILE` variable, or `default`
+          if it is not set. Switch the profile until the Region becomes the Singapore one, `ap-southeast-1`.
+        show: [profile-pick, lookup]
+        define: [aws-profile]
+        gate:
+          type: when
+          prompt: Pick the profile whose Region is ap-southeast-1.
+          when: 'pl.region == ''ap-southeast-1'''
+          hint: The default profile uses us-east-1.
+      - say: Your turn to write the headers.
+        gate: { type: practice, template: profile-codefill }
+    takeaway: An access key is a key ID plus a secret shown once; aws configure stores them per profile in ~/.aws.
+
+  # ================================================================================================
+  - id: who-signs
+    title: Who signs the request?
+    goal: With keys in a file, an environment variable and maybe none at all, which ones does a program actually use?
+    skills: [credential-chain]
+    state: { hasDefault: false, hasLab: true, awsProfile: default, bucketPublic: false }
+    derive:
+      - { fn: chainCase, in: { chain: lecture, hasDefault: '@hasDefault', hasLab: '@hasLab', awsProfile: '@awsProfile', bucketPublic: '@bucketPublic' }, out: cc }
+      - { fn: realCells, in: { keys: [setup.env, conf.jvm_profile, conf.jvm_profile_late] }, out: jp }
+    stage:
+      - id: boto-list
+        widget: Text
+        region: top
+        props:
+          body: |
+            **boto3 and the AWS CLI look in this order** (simplified): 1. keys passed in the code · 2. environment variables
+            `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` · 3. `~/.aws/credentials` (profile from `AWS_PROFILE`) ·
+            4. `~/.aws/config` · 5. container credentials · 6. the machine's IAM role.
+      - id: chain
+        widget: Matrix
+        hidden: true
+        props: { rows: '@cc.view.rows', cols: '@cc.view.cols', values: '@cc.view.values', rowHeader: order, title: "S3A's list in the lecture's builder" }
+      - id: machine
+        widget: Readout
+        hidden: true
+        region: side
+        props: { items: [{ label: '[default] in credentials', value: '{=hasDefault}' }, { label: '[lab] in credentials', value: '{=hasLab}' }, { label: AWS_PROFILE, value: '{=awsProfile}' }, { label: Bucket public, value: '{=bucketPublic}' }] }
+      - id: player
+        widget: StepPlayer
+        hidden: true
+        region: bottom
+        props: { fn: chainCase, in: { chain: lecture, hasDefault: '@hasDefault', hasLab: '@hasLab', awsProfile: '@awsProfile', bucketPublic: '@bucketPublic' }, roles: { chain: chain } }
+      - id: outcome
+        widget: Readout
+        hidden: true
+        region: side
+        props: { items: [{ label: Provider used, value: '@cc.providerLabel', tone: accent }, { label: Result, value: '@cc.outcome' }] }
+      - id: default-pick
+        widget: Choice
+        hidden: true
+        region: side
+        props: { label: '[default] section', style: toggle, options: [{ value: false, label: absent }, { value: true, label: present }] }
+        bind: { value: hasDefault }
+      - id: profile-pick
+        widget: Choice
+        hidden: true
+        region: side
+        props: { label: AWS_PROFILE, options: [{ value: default, label: default }, { value: lab, label: lab }] }
+        bind: { value: awsProfile }
+      - id: jvm-cells
+        widget: Text
+        hidden: true
+        props: { body: '@jp.md' }
+      - id: beyond
+        widget: Callout
+        hidden: true
+        props:
+          kind: beyond
+          title: The full lists
+          body: |
+            boto3's guide lists 12 places, including assume-role, IAM Identity Center and console sign-in, between the ones
+            above. Hadoop's default S3A list (when you set none) is Temporary, Simple (`fs.s3a.access.key`), environment
+            variables, then the instance role.
+    beats:
+      - say: |
+          Python's AWS library [[boto3]] and the AWS CLI do not need to be told which keys to use. They follow a
+          [[credential-provider-chain]]: a fixed list of places, checked in order, stopping at the first that has credentials.
+        define: [boto3, credential-provider-chain]
+      - say: |
+          Spark's S3 connector keeps its own list, set by the lecture's builder: first the profile in `~/.aws/credentials`,
+          then [[anonymous-access]], which sends requests with no credentials at all.
+        show: [chain, machine]
+        define: [anonymous-access]
+      - say: This machine has only a `[lab]` section, and `AWS_PROFILE` is `default`.
+        gate:
+          type: predict
+          question: Which provider number supplies the credentials?
+          answer: { value: 2, tol: 0 }
+          explain: The profile provider looks for `[default]` and finds nothing, so the anonymous provider (number 2) answers.
+      - say: |
+          Play it. The anonymous provider always answers, so S3A sends unsigned requests. This bucket is private, so S3
+          refuses: 403 Access Denied.
+        show: [player, outcome]
+      - say: Fix the machine so that your keys sign the requests.
+        show: [default-pick, profile-pick]
+        gate:
+          type: when
+          prompt: Make provider 1 answer.
+          when: 'cc.winner == 1'
+          hint: Either add a [default] section, or point AWS_PROFILE at the section that exists.
+      - say: The lecture sets `AWS_PROFILE` in Python before building Spark. What if you change it later?
+        gate:
+          type: predict
+          question: 'After the session starts, Python sets `AWS_PROFILE` to `lab`. What does Spark''s Java side then read?'
+          options:
+            - '`default`, the value it started with'
+            - '`lab`, the new value'
+            - 'Nothing: the variable is cleared'
+          answer: 0
+          optionFeedback:
+            '1': 'Java copied the environment when it started; it never sees later Python changes.'
+            '2': 'The variable stays; Java just keeps its own copy.'
+          explain: Java copied the environment at `getOrCreate()`. The real run below shows it still reading `default`.
+      - say: The real run, on the lecture's builder.
+        show: [jvm-cells, beyond]
+      - say: Think about the order once more.
+        gate:
+          type: reflect
+          prompt: What would go wrong if the anonymous provider were listed first?
+          model: |
+            Anonymous always answers, so the chain would stop there every time. Your profile's keys would never be used,
+            and every private bucket, your own included, would refuse the unsigned requests with 403. Public data would
+            still read, which hides the mistake.
+    takeaway: The first provider in the chain that has credentials signs everything; anonymous always answers, so it goes last.
+
+  # ================================================================================================
+  - id: spark-needs-a-jar
+    title: Spark needs a jar
+    goal: Why can't a fresh Spark read an s3a:// path, and what does each line of the lecture's builder fix?
+    skills: [s3a-setup, s3a-read]
+    data: [sparkjars]
+    derive:
+      - { fn: realCells, in: { keys: [setup.env, setup.builder] }, out: b }
+      - { fn: realCells, in: { keys: [read.s3a_nojar] }, out: e1 }
+      - { fn: realCells, in: { keys: [map.s3a_impl, read.s3_nojar] }, out: e2 }
+      - { fn: realCells, in: { keys: [hadoop.version] }, out: hv }
+      - { fn: realCells, in: { keys: [conf.provider_spark, conf.provider_hadoop, conf.provider_prefixed] }, out: pv }
+      - { fn: realCells, in: { keys: [late.builder, late.jars_still_unset, late.read_still_fails] }, out: lt }
+      - { fn: hadoopAwsCoordinate, in: { jars: '@sparkjars' }, out: hc }
+    stage:
+      - id: builder
+        widget: Text
+        props: { body: '@b.md' }
+      - id: note
+        widget: Callout
+        region: side
+        props:
+          kind: note
+          title: A real run
+          body: 'This is the lecture''s builder **without** its `spark.jars.packages` line, run on PySpark 4.0.5 (Hadoop 3.4.1). The runs had no network, so nothing was downloaded.'
+      - id: err1
+        widget: Text
+        hidden: true
+        props: { body: '@e1.md' }
+      - id: err2
+        widget: Text
+        hidden: true
+        props: { body: '@e2.md' }
+      - id: jars
+        widget: Matrix
+        hidden: true
+        region: side
+        props: { rows: '@hc.view.rows', cols: '@hc.view.cols', values: '@hc.view.values', rowHeader: '#', title: 'Jars with "hadoop" in $SPARK_HOME/jars' }
+      - id: version
+        widget: Text
+        hidden: true
+        props: { body: '@hv.md' }
+      - id: provider
+        widget: Text
+        hidden: true
+        props: { body: '@pv.md' }
+      - id: late
+        widget: Text
+        hidden: true
+        props: { body: '@lt.md' }
+      - id: v4
+        widget: Callout
+        hidden: true
+        props:
+          kind: beyond
+          title: The enableV4 lines
+          body: |
+            `-Dcom.amazonaws.services.s3.enableV4=true` asks the old AWS SDK for Java (v1) to sign requests the current way
+            ("Signature Version 4"). Hadoop 3.4 uses SDK v2, and the provider name `com.amazonaws…ProfileCredentialsProvider`
+            is a v1 name that Hadoop 3.4 maps to its v2 twin. The lines are kept from older set-ups and do no harm.
+    beats:
+      - say: |
+          The builder makes the [[sparksession]]: `getOrCreate()` starts Spark's Java side with these settings. The profile
+          variable is set **before** it, so Java starts with it.
+        define: [sparksession]
+      - say: This session has no S3 package. It reads `s3a://amzn-s3-demo-bucket/logs/`.
+        gate:
+          type: predict
+          question: What happens?
+          options:
+            - 'It fails at once: a Java class for s3a is not found'
+            - 'It reads the data anonymously'
+            - 'S3 answers 403 Access Denied'
+            - 'It hangs until a timeout'
+          answer: 0
+          optionFeedback:
+            '1': 'Anonymous access needs the connector that is missing here.'
+            '2': 'A 403 needs a request to reach S3; this one never leaves Spark.'
+            '3': 'Nothing is sent, so there is nothing to wait for.'
+          explain: Spark looks for the connector class before sending anything, and the class is not there.
+      - say: |
+          Every path goes through the [[hadoop-filesystem]] layer, which picks a connector by scheme. Hadoop knows `s3a`
+          means the [[s3a]] class `S3AFileSystem`, but that class is not installed: `ClassNotFoundException`.
+        show: [err1]
+        define: [hadoop-filesystem, s3a]
+      - say: |
+          Hadoop's settings map `s3a` to that class. For plain `s3` it has no entry, so outside EMR the error is
+          different: "No FileSystem for scheme". Read the last Java line of an error first.
+        hide: [err1]
+        show: [err2]
+      - say: |
+          The class ships in the [[hadoop-aws]] package. `spark.jars.packages` downloads it, with the AWS SDK it needs, when
+          the session starts. Its version must equal Spark's own Hadoop. These are Spark's jars.
+        hide: [err2]
+        show: [jars]
+        define: [hadoop-aws]
+        gate:
+          type: predict
+          question: Which hadoop-aws version fits this Spark?
+          options:
+            - '3.4.2, as on the slide'
+            - '3.4.1'
+            - '1.15.2'
+            - '0.1.2'
+          answer: 1
+          optionFeedback:
+            '0': 'The slide''s Spark had Hadoop 3.4.2; this one has a different client jar.'
+            '2': 'That is the Parquet library''s version.'
+            '3': 'That is a metrics reporter''s version.'
+          explain: '`hadoop-client-runtime-3.4.1.jar` says Hadoop 3.4.1, so `org.apache.hadoop:hadoop-aws:3.4.1`.'
+      - say: Java itself confirms the version.
+        show: [version]
+      - say: |
+          The last setting starts with `spark.hadoop.`. Spark copies such keys into the [[hadoop-configuration]] with the
+          prefix cut off; S3A reads the provider list from there, never from the Spark key.
+        hide: [version]
+        show: [provider]
+        define: [hadoop-configuration]
+      - say: |
+          A trap: adding the package to a session that is **already running**. `getOrCreate()` quietly returns the old
+          session; the package is never loaded. Restart the kernel instead.
+        hide: [provider]
+        show: [late, v4]
+      - say: Count which settings reach Hadoop.
+        gate: { type: practice, template: hadoop-count }
+    takeaway: s3a:// needs the S3A class from hadoop-aws, matching Spark's Hadoop, loaded when the session first starts.
+
+  # ================================================================================================
+  - id: reading-ms-time
+    title: Milliseconds to hours
+    goal: A crawl log stamps each fetch with a huge number. How do you turn it into the hour of day and count fetches per hour?
+    skills: [epoch-hour]
+    data: [fetches12]
+    state: { hourUpTo: 0, offset: 0 }
+    derive:
+      - { fn: hourCounts, in: { rows: '@fetches12.rows', offsetHours: 0, upTo: '@hourUpTo' }, out: hw }
+      - { fn: hourCounts, in: { rows: '@fetches12.rows', offsetHours: '@offset' }, out: hz }
+      - { fn: realCells, in: { keys: [ts.seconds] }, out: rs }
+      - { fn: realCells, in: { keys: [ts.no_divide] }, out: rn }
+      - { fn: realCells, in: { keys: [ts.hour, ts.counts] }, out: rc }
+      - { fn: realCells, in: { keys: [ts.tz_get, ts.manila] }, out: rm }
+    stage:
+      - id: rows
+        widget: Matrix
+        props: { rows: '@hw.view.rows', cols: '@hw.view.cols', values: '@hw.view.values', format: int, rowHeader: row, title: 'fetches: fetch_ms and its UTC hour' }
+      - id: counts
+        widget: Matrix
+        hidden: true
+        region: side
+        props: { rows: '@hw.countView.rows', cols: '@hw.countView.cols', values: '@hw.countView.values', format: int, rowHeader: hour, title: 'Fetches per UTC hour' }
+      - id: walk
+        widget: StepPlayer
+        hidden: true
+        region: bottom
+        props: { fn: hourWalk, in: { rows: '@fetches12.rows' }, roles: { rows: rows, counts: counts } }
+      - id: seconds
+        widget: Text
+        hidden: true
+        props: { body: '@rs.md' }
+      - id: nodiv
+        widget: Text
+        hidden: true
+        props: { body: '@rn.md' }
+      - id: real-counts
+        widget: Text
+        hidden: true
+        props: { body: '@rc.md' }
+      - id: manila
+        widget: Text
+        hidden: true
+        props: { body: '@rm.md' }
+      - id: tz-counts
+        widget: Matrix
+        hidden: true
+        region: side
+        props: { rows: '@hz.countView.rows', cols: '@hz.countView.cols', values: '@hz.countView.values', format: int, rowHeader: hour, title: 'Fetches per hour, chosen zone' }
+      - id: tz-pick
+        widget: Choice
+        hidden: true
+        region: side
+        props: { label: Session time zone, options: [{ value: 0, label: UTC }, { value: 8, label: 'Asia/Manila' }] }
+        bind: { value: offset }
+    beats:
+      - say: |
+          Each fetch carries `fetch_ms`, an [[unix-epoch-ms]] value: milliseconds since midnight UTC on 1 January 1970.
+          1741910712345 is about 1.7 trillion milliseconds, roughly 55 years.
+        define: [unix-epoch-ms]
+      - say: |
+          To get the hour: divide by 1000 and drop the fraction (seconds), divide by 3600 and drop the fraction (hours
+          since 1970), then keep the remainder after dividing by 24.
+        gate:
+          type: predict
+          question: What is the UTC hour of row 4 (fetch_ms = 1741921379999)?
+          answer: { value: 3, tol: 0 }
+          explain: '$\lfloor 1741921379999/1000 \rfloor = 1741921379$; $\lfloor 1741921379/3600 \rfloor = 483867$; $483867 \bmod 24 = 3$. The clock reads 03:02:59.999, and the fraction never rounds up.'
+      - say: Now every row, one at a time. Watch the hours fill in and each hour's count grow.
+        show: [walk, counts]
+      - say: |
+          Spark does the same with `F.from_unixtime(F.col("fetch_ms") / 1000)`, which wants **seconds**, then `F.hour`.
+          The real run shows the clock times.
+        show: [seconds]
+      - say: Forget the `/ 1000` and Spark reads milliseconds as seconds, 1000 times too far into the future.
+        show: [nodiv]
+      - say: |
+          Counting per hour is a [[group-by]] on the hour column, then `count()`, then `orderBy("hour")`. The real
+          output matches the walk.
+        hide: [seconds, nodiv]
+        show: [real-counts]
+        define: [group-by]
+      - say: |
+          Which clock does `hour` read? The [[session-time-zone]], `spark.sql.session.timeZone`. These runs used UTC. In
+          Asia/Manila, 8 hours ahead, every hour shifts.
+        define: [session-time-zone]
+        gate:
+          type: predict
+          question: With the session time zone set to Asia/Manila, which hour has the most fetches?
+          answer: { value: 11, tol: 0 }
+          explain: The busiest UTC hour is 3, with 3 fetches; Manila adds 8 hours, so it becomes hour 11.
+      - say: The real run in Manila time. Then switch the zone yourself and watch the table move.
+        hide: [real-counts]
+        show: [manila, tz-counts, tz-pick]
+        gate:
+          type: when
+          prompt: Show the counts in Asia/Manila time.
+          when: 'offset == 8'
+          hint: Use the Session time zone control.
+      - say: Your turn on a fresh timestamp.
+        gate: { type: practice, template: hour-utc }
+    takeaway: 'Hour of day = ⌊⌊ms/1000⌋/3600⌋ mod 24, shifted by the session time zone; then groupBy hour and count.'
+
+  # ================================================================================================
+  - id: hdfs-on-emr
+    title: Letting livy write to HDFS
+    goal: On an EMR cluster, why must the lecture add a user called livy to a group before notebooks can save files?
+    skills: [hdfs-emr]
+    state: { inAdmin: false }
+    derive:
+      - { fn: livyCase, in: { inAdmin: '@inAdmin' }, out: lc }
+    stage:
+      - id: cluster
+        widget: Tree
+        props:
+          orientation: down
+          root:
+            id: emr
+            label: EMR cluster
+            children:
+              - id: primary
+                label: Primary node
+                children:
+                  - { id: nn, label: NameNode }
+                  - { id: rm, label: YARN ResourceManager }
+                  - { id: livy-svc, label: Livy }
+              - id: core
+                label: Core nodes
+                children:
+                  - { id: dn, label: DataNode }
+                  - { id: nm1, label: NodeManager }
+              - id: task
+                label: Task nodes
+                children:
+                  - { id: nm2, label: NodeManager }
+      - id: console
+        widget: Text
+        region: top
+        props:
+          body: |
+            **Illustration** (IDs and names replaced): **Analytics** → **EMR** ("Managed Hadoop Framework") → **Clusters** →
+            `<cluster-name>` (status *Waiting*, "Ready to run steps") → installed applications include Livy, Spark and
+            JupyterEnterpriseGateway → **Connect to the Primary node using SSM** → **Connect**.
+      - id: check
+        widget: Matrix
+        hidden: true
+        region: side
+        props: { rows: '@lc.view.rows', cols: '@lc.view.cols', values: '@lc.view.values', rowHeader: rule, title: '/user/output: owner hdfs, group hadoop, mode rwxr-xr-x' }
+      - id: shell
+        widget: Text
+        hidden: true
+        props:
+          body: |
+            **Illustration** of the SSM shell (Amazon Linux 2023; prompt shortened):
+            ```text
+            # sudo usermod -a -G hdfsadmingroup livy
+            ```
+            `-G` lists extra groups for the user; `-a` **adds** them instead of replacing the user's other groups.
+      - id: admin-pick
+        widget: Choice
+        hidden: true
+        region: side
+        props: { label: livy in hdfsadmingroup, style: toggle, options: [{ value: false, label: 'no' }, { value: true, label: 'yes' }] }
+        bind: { value: inAdmin }
+      - id: result
+        widget: Readout
+        hidden: true
+        region: side
+        props: { items: [{ label: Rule used, value: '@lc.via' }, { label: Write allowed, value: '{=lc.allowed}', tone: accent }] }
+    beats:
+      - say: |
+          [[emr]] rents you a ready-made cluster: one primary node that manages, core nodes that store and compute, task
+          nodes that only compute. Hadoop and Spark come installed.
+        define: [emr]
+      - say: |
+          To run a command on the primary node, the lecture clicks **Connect using SSM**. [[ssm-session-manager]] opens a
+          shell in the browser: no SSH key pair, no port 22 to open, and IAM decides who may connect.
+        define: [ssm-session-manager]
+        do:
+          - { target: cluster, cmd: pulse, args: { sel: 'node:primary' } }
+      - say: |
+          The cluster has its own file system, [[hdfs]]. The [[namenode]] on the primary node keeps the file list and
+          permissions; a [[datanode]] on each core node keeps the blocks. It vanishes when the cluster ends.
+        define: [hdfs, namenode, datanode]
+        do:
+          - { target: cluster, cmd: highlight, args: { sel: 'node:nn', tone: accent } }
+      - say: |
+          Notebooks do not run Spark directly. They send code to [[livy]], a web service on the primary node, and jobs
+          run as the Linux user `livy`.
+        define: [livy]
+        do:
+          - { target: cluster, cmd: highlight, args: { sel: 'node:livy-svc', tone: accent } }
+      - say: A notebook job tries to save into `/user/output`, owned by `hdfs`, group `hadoop`, mode `rwxr-xr-x`. livy is in neither.
+        show: [check]
+        gate:
+          type: predict
+          question: Can livy write there?
+          options:
+            - 'Yes, through the owner bits'
+            - 'Yes, through the group bits'
+            - 'No: the bits for everyone else are r-x'
+          answer: 2
+          optionFeedback:
+            '0': 'The owner is hdfs, not livy.'
+            '1': 'livy is not in the group hadoop.'
+          explain: Not the owner, not in the group, so the "other" triple applies, and `r-x` has no `w`.
+      - say: |
+          The lecture's fix: put livy in the [[hdfs-superuser-group]], which this cluster calls `hdfsadmingroup`. HDFS
+          treats its members as administrators and skips the bits.
+        show: [shell, result]
+        define: [hdfs-superuser-group]
+      - say: Run the fix on the model.
+        show: [admin-pick]
+        gate:
+          type: when
+          prompt: Let livy write to /user/output.
+          when: 'lc.allowed == true'
+          hint: Add livy to the admin group.
+      - say: One more on usermod.
+        gate: { type: practice, template: usermod-mcq }
+    takeaway: Notebook jobs run as livy; adding livy to the HDFS admin group lets them write anywhere in HDFS.
