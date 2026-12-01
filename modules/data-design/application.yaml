@@ -1,0 +1,152 @@
+intro: |
+  Mario has decided to stop typing the same data twice. Help him redesign his shop's data the way Danica did: find the
+  problem, choose the keys, draw the relationship, normalize the JOB file, read its codes, and protect the result.
+case:
+  id: mario-redesign
+  title: Rebuilding Mario's shop data
+  story: |
+    Mario's shop has two file-oriented systems. The MECHANIC file holds Mechanic No, Name, Pay Rate, Hire Date, Status and
+    Insurance. The JOB file holds Job No, Work Code, Hours, Date, Mechanic No, Name and Pay Rate. Each mechanic does many
+    jobs, and each job is done by one mechanic. Work codes are TUNE, BRAKES and ALIGN.
+  cells:
+    - id: find-problem
+      title: What is wrong now?
+      say: |
+        Mechanic 17, Jim Jones, appears in both files. The MECHANIC file lists his pay rate as 25.70. The JOB file, typed in
+        separately, lists 27.50 on job 110.
+      stage:
+        - id: two-files
+          widget: Schedule
+          props:
+            title: Mechanic 17 in Mario's two files
+            columns: [Name, Pay Rate]
+            rows:
+              - { label: MECHANIC file, amounts: ['Jones, Jim', '25.70'] }
+              - { label: 'JOB file, job 110', amounts: ['Jones, Jim', '27.50'] }
+      decision:
+        prompt: What is the root cause of the mismatch?
+        type: mcq
+        options:
+          - Data redundancy from two file-oriented systems that each store the same fields
+          - A missing data mart for the finance department
+          - Using EBCDIC instead of ASCII
+          - An ERD with too many diamonds
+        answer: 0
+        optionFeedback:
+          1: A data mart serves reporting; it would not stop double entry.
+          2: The coding scheme does not change what was typed.
+          3: The problem is in the stored files, not in a diagram.
+        model: The same name and pay rate are entered in two separate files, which is data redundancy. The copies drifted apart. A DBMS stores each fact once.
+    - id: choose-keys
+      title: Choose the keys
+      say: |
+        In the new design, MECHANIC and JOB become tables. Every mechanic has a different Mechanic No, and it is never
+        blank. Names can repeat.
+      decision:
+        prompt: In the JOB table, what is Mechanic No?
+        type: mcq
+        options:
+          - A foreign key that must match a Mechanic No in MECHANIC
+          - The primary key of JOB
+          - A surrogate key added to count jobs
+          - A secondary key that may hold any value
+        answer: 0
+        optionFeedback:
+          1: Job No identifies each job; one mechanic does many jobs.
+          2: Mechanic No is a real field, and it repeats in JOB.
+          3: It must match an existing mechanic, which referential integrity enforces.
+        model: Mechanic No is MECHANIC's primary key and, in JOB, a foreign key. It is also the common field that links the two tables.
+    - id: draw-erd
+      title: Draw the relationship
+      say: |
+        Mario wants an ERD before he builds the tables. The story tells you how many jobs a mechanic does and how many
+        mechanics do one job.
+      stage:
+        - id: erd-answer
+          widget: Callout
+          hidden: true
+          props:
+            kind: note
+            title: The ERD sentence
+            body: MECHANIC (rectangle) performs (diamond) JOB (rectangle), 1:M. In crow's foot notation the JOB end gets a crow's foot.
+      decision:
+        prompt: What relationship links MECHANIC and JOB?
+        type: mcq
+        options:
+          - One-to-many, from MECHANIC to JOB
+          - One-to-one
+          - Many-to-many, with an associative entity
+          - No relationship
+        answer: 0
+        optionFeedback:
+          1: A mechanic does many jobs.
+          2: Each job is done by one mechanic, so the JOB side alone is many.
+          3: Jobs are always done by a mechanic.
+        model: One mechanic performs many jobs, and each job has one mechanic, so the relationship is 1:M.
+    - id: normalize-job
+      title: Normalize the JOB file
+      say: |
+        Mario's JOB file is JOB (Job No, Work Code, Hours, Date, Mechanic No, Name, Pay Rate), with Job No as its primary
+        key. It has no repeating group. Name and Pay Rate depend on Mechanic No.
+      decision:
+        prompt: What is the highest normal form of this JOB design, and what fixes it?
+        type: mcq
+        options:
+          - 2NF; move Name and Pay Rate to MECHANIC so JOB reaches 3NF
+          - 3NF already; nothing to fix
+          - Unnormalized; Hours is a repeating group
+          - 1NF; add Work Code to the primary key
+        answer: 0
+        optionFeedback:
+          1: Name and Pay Rate depend on a non-key field, Mechanic No.
+          2: Hours occurs once per job.
+          3: With one-field key Job No, nothing depends on only part of the key.
+        model: With a one-field key, JOB is in 2NF, but Name and Pay Rate depend on Mechanic No, not on the key alone. Keeping them only in MECHANIC gives 3NF and removes the redundancy from the first cell.
+    - id: read-codes
+      title: Read the work codes
+      say: The work codes TUNE, BRAKES and ALIGN are short forms of the work done.
+      decision:
+        prompt: What type of code are they?
+        type: mcq
+        options:
+          - Abbreviation codes
+          - Sequence codes
+          - Cipher codes
+          - Significant digit codes
+        answer: 0
+        optionFeedback:
+          1: They are not assigned in order.
+          2: Nothing is hidden with a keyword.
+          3: They are letters, not subgroups of digits.
+        model: TUNE, BRAKES and ALIGN are alphabetic abbreviations of the work, so they are abbreviation codes, a kind of alphabetic code.
+    - id: protect-data
+      title: Protect the new database
+      say: Mario's database now holds pay rates and insurance status. He wants only the right people to see them, and he fears losing everything if the computer fails.
+      decision:
+        prompt: In two or three sentences, what data control measures should Mario use?
+        type: open
+        model: |
+          Limit access with user IDs, passwords and permissions, give the clerk a subschema without pay and insurance
+          fields, and encrypt sensitive data. Keep backup copies for a set period and have a recovery procedure ready to
+          restore the database after a failure.
+atScale:
+  title: In practice
+  body: |
+    Real shops use a DBMS such as Microsoft Access or a cloud database. The designer draws the ERD, writes each table in
+    standard notation, normalizes to 3NF, and switches on referential integrity so a job can't name a mechanic who doesn't
+    exist. The DBA sets user permissions and schedules backups.
+tradeoffs:
+  title: File-oriented systems versus a DBMS
+  columns: [Approach, Benefit, Risk]
+  rows:
+    - [Separate file-oriented systems, Simple to set up for one task, 'Data entered twice, copies disagree']
+    - [Relational database with a DBMS, 'Each fact stored once; data shared, secure and searchable', Needs design work and a DBA]
+explainBack:
+  prompt: |
+    Explain to a friend how Mario should turn his two files into a well-designed database, using redundancy, primary and
+    foreign keys, a 1:M relationship and third normal form.
+  rubric:
+    - Names data redundancy as the problem with two file-oriented systems
+    - Makes Mechanic No the primary key of MECHANIC and a foreign key in JOB
+    - Describes MECHANIC to JOB as one-to-many
+    - Moves Name and Pay Rate out of JOB to reach 3NF
