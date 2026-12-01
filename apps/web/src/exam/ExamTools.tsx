@@ -1,14 +1,17 @@
 import { useEffect, useState, type RefObject } from 'react';
 import { HelpCircle, NotebookPen, X } from 'lucide-react';
 import { cn } from '../lib/util';
+import { Markdown } from '../lib/md';
 
 /** What an exam question asks for, said once, before the first question. */
-export function ExamGuide({ coding = false, defaultOpen = true, className }: { coding?: boolean; defaultOpen?: boolean; className?: string }) {
+export function ExamGuide({ coding = false, text, defaultOpen = true, className }: { coding?: boolean; text?: string; defaultOpen?: boolean; className?: string }) {
   return (
     <details className={cn('rounded-xl border border-line bg-panel p-3 text-sm', className)} open={defaultOpen || undefined} data-testid="exam-guide">
       <summary className="flex cursor-pointer items-center gap-1.5 font-semibold"><HelpCircle size={15} /> How this exam works</summary>
       <div className="mt-2 flex flex-col gap-1.5 text-muted">
-        {coding ? (
+        {text && !coding ? (
+          <Markdown text={text} />
+        ) : coding ? (
           <>
             <p><b className="text-ink">You write the code.</b> Each problem gives a spec and a stub, as in the midterm. Write the function, press Run, and the test cell checks it with <code>assert_equal</code>, printing ACTUAL and DESIRED when it fails.</p>
             <p>Python and pandas run in your browser. The data files are at the path the spec gives, so start by reading them. All problems are open at once, like a notebook; the scratch cell is for exploring, and the scratchpad keeps notes for this attempt.</p>

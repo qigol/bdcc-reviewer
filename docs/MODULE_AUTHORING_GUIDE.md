@@ -742,6 +742,8 @@ use the same generated data, and answers stay hidden until the learner submits.
 interface ExamFile {
   title: string;
   intro: Markdown;                 // the story; {=…} uses the vars of the `story` generator
+  guide?: Markdown;                // "How this exam works": replaces the default text, which is written for the pandas
+                                   // midterm (functions, hidden tests, tables); set it for any other kind of exam. No {=…}
   story: string;                   // generator key; must return a `storyKey` var (an id of the drawn data)
   timeLimitMin?: number;
   problems: { id: Id; title: string;

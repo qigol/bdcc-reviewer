@@ -682,6 +682,7 @@ function checkExam(ctx: Ctx) {
   const ids = new Set(ctx.mod.quiz.map((t) => t.id));
   ctx.genRefs.push({ gen: exam.story, file, path: 'story' });
   checkText(exam.intro, null, file, 'intro', ctx);
+  if (exam.guide) checkText(exam.guide, null, file, 'guide', ctx);
   uniqueIds(exam.problems, 'problem', file, ctx, 'problems');
   exam.problems.forEach((p, i) => {
     checkText(p.spec, null, file, `problems[${i}].spec`, ctx);
