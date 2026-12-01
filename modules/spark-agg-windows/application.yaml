@@ -1,0 +1,251 @@
+intro: |
+  Most data questions are "per group" questions: requests per part of the day, the favourite company per day part,
+  articles per news source. Answering them on big logs means deriving the group, summarising it, ranking inside it
+  and joining tables, without losing rows to NULLs or counting them twice.
+case:
+  id: download-report
+  title: A data desk's two weekly reports
+  story: |
+    You join the data desk of a business-news site. Each week it publishes two small tables. The first says when
+    readers download company filings and which company is most popular in each part of the day (the 30-row
+    `logs` sample). The second says which news sites covered events involving the Philippines, and in how many
+    articles (the `mentions` and `events` samples). Your editor wants both reports correct and reproducible.
+  data: [edgarlogs, gdeltmentions, gdeltevents]
+  derive:
+    - { fn: realCells, in: { keys: [e.daypart] }, out: dp }
+    - { fn: realCells, in: { keys: [e.daypart_utc] }, out: dpu }
+    - { fn: realCells, in: { keys: [e.pairs_all] }, out: pairs }
+    - { fn: realCells, in: { keys: [e.rownum] }, out: rn }
+    - { fn: realCells, in: { keys: [e.maxby] }, out: maxby }
+    - { fn: realCells, in: { keys: [e.summary] }, out: summary }
+    - { fn: realCells, in: { keys: [g.inner] }, out: inner }
+    - { fn: realCells, in: { keys: [g.count_vs_distinct] }, out: cvd }
+    - { fn: realCell, in: { key: s.cte }, out: cte }
+    - { fn: realCells, in: { keys: [s.counts] }, out: counts }
+    - { fn: realCells, in: { keys: [s.rownum] }, out: srn }
+  cells:
+    - id: plan
+      title: Start small
+      say: |
+        The full logs are a month of files, hundreds of millions of rows. Before writing the report you want to
+        check each step quickly, and you must not freeze the shared notebook.
+      stage:
+        - id: plan-tip
+          widget: Callout
+          props:
+            kind: tip
+            title: The desk's notebook rules
+            body: 'Keep all outputs small, run top to bottom without errors, and keep runtimes reasonable.'
+      decision:
+        prompt: What is your first move?
+        type: mcq
+        options:
+          - 'Build each step on one day''s file (or `logs.limit(1000)`), check it with `show(5)`, then run the month'
+          - 'Read the whole month and call `toPandas()` to look at everything'
+          - 'Run the finished pipeline on the month and print every row with `show(1000000)`'
+          - 'Skip checks; Spark only runs when an action is called'
+        answer: 0
+        optionFeedback:
+          '1': '`toPandas()` pulls every row into one machine''s memory: the notebook freezes or crashes.'
+          '2': 'Printing a million rows makes the browser unresponsive and checks nothing.'
+          '3': 'Lazy evaluation is why a bug can hide until the very end; small checks find it early.'
+        model: |
+          Work on a subset first and look at small outputs (`show(5)`, `count()`). Only when every step is right do
+          you run the whole month, and even then you print the small final table, not the data.
+    - id: day-parts
+      title: Day parts by local hour
+      say: |
+        Your counts per day part are below. A teammate's version of the same query reports night 9, evening 5 and
+        morning 5.
+      stage:
+        - { id: dp-mine, widget: Text, props: { body: '@dp.md' } }
+        - { id: dp-theirs, widget: Text, props: { body: '@dpu.md' } }
+      decision:
+        prompt: What explains the teammate's numbers?
+        type: mcq
+        options:
+          - 'They took the hour with `F.hour(F.to_timestamp(''time''))`, which is the UTC hour'
+          - 'They forgot `.otherwise(''night'')`'
+          - 'They did not filter out February'
+          - 'They used `countDistinct` instead of `count`'
+        answer: 0
+        optionFeedback:
+          '1': 'Without otherwise the night rows become NULL; there would be a NULL group, not a bigger night.'
+          '2': 'Their four counts still add up to 27, the March rows.'
+          '3': 'countDistinct of what? Their table counts rows per part like yours.'
+        model: |
+          Same 27 rows, different hours: their code read the hour from a parsed timestamp, so every request moved 4–5
+          hours later (UTC). The rule is about local time, which the text holds in characters 12–13.
+    - id: top-cik
+      title: The favourite company per day part
+      say: |
+        Counts per (day_part, cik), straight from `groupBy('day_part', 'cik').count()` after `replace('', None)`.
+      stage:
+        - { id: pairs-out, widget: Text, props: { body: '@pairs.md' } }
+        - { id: rn-out, widget: Text, hidden: true, props: { body: '@rn.md' } }
+      decision:
+        prompt: What should the report give as the evening's most requested company?
+        type: mcq
+        options: ['1099303', 'NULL', '1099404', 'Nothing: the evening has too few requests']
+        answer: 0
+        optionFeedback:
+          '1': 'NULL is the three `/cgi-bin/` pages with no company. Drop NULL ciks before ranking.'
+          '2': '1099404 has 1 evening request; 1099303 has 2.'
+          '3': 'Two requests are enough to name a favourite; the report has no minimum.'
+        model: |
+          Drop the NULL ciks (`dropna(subset=['cik'])`), then rank: 1099303 with 2 requests. The real run with the
+          fix is shown.
+    - id: tie
+      title: A tie in the morning
+      say: |
+        A colleague's `max_by` version reports 1099202 for the morning; your `row_number` version, ordered by count
+        and then cik, reports 1099101. Both companies have 3 morning requests.
+      stage:
+        - { id: maxby-out, widget: Text, props: { body: '@maxby.md' } }
+        - { id: summary-out, widget: Text, hidden: true, props: { body: '@summary.md' } }
+      decision:
+        prompt: Which do you publish?
+        type: mcq
+        options:
+          - 'The row_number result, with its stated tie-break (smallest cik), so every run gives the same answer'
+          - 'The max_by result, because max_by is the built-in way'
+          - 'Whichever result came first'
+          - 'Both rows, by switching to rank, and drop the tie-break'
+        answer: 0
+        optionFeedback:
+          '1': '`max_by` has no tie-break; a rerun may return 1099101.'
+          '2': 'An answer that depends on the run is not reproducible.'
+          '3': 'rank keeps both, but the report has one column per day part; if you do this, say so.'
+        model: |
+          Ties are real, so the report must say how they are broken. row_number with `orderBy(F.desc('count'), 'cik')`
+          gives one answer, the same every run. The finished summary (requests, top cik, top extension) is shown.
+    - id: news-sources
+      title: Which site wrote most about PHL events?
+      say: |
+        You joined the mentions with the PHL events (`mentions.join(phl, 'GlobalEventID')`). The joined rows are
+        below.
+      stage:
+        - { id: inner-out, widget: Text, props: { body: '@inner.md' } }
+        - { id: cvd-out, widget: Text, hidden: true, props: { body: '@cvd.md' } }
+      decision:
+        prompt: Which source covered PHL events in the most **articles**?
+        type: mcq
+        options:
+          - 'islandpost.example, with 4 articles'
+          - 'balita.example and islandpost.example, tied at 4'
+          - 'metrowire.example, with 3'
+          - 'balita.example, with 4'
+        answer: 0
+        optionFeedback:
+          '1': 'Those are rows. balita''s article 101 is on two rows, so it has 3 articles.'
+          '2': 'metrowire''s 3 rows are one article that mentions three events.'
+          '3': 'balita has 4 rows but only 3 different articles.'
+        model: |
+          Count distinct `MentionIdentifier`: islandpost 4, balita 3, harborjournal 2, metrowire 1. Counting rows
+          would tie balita with islandpost and put metrowire third.
+    - id: sql-function
+      title: The same report for another country
+      say: |
+        The desk keeps the tone report as a function, `source_tone(actor)`, that returns SQL text (shown). The editor
+        now wants the same table for Japan (`JPN`).
+      stage:
+        - { id: cte-code, widget: Code, props: { source: '@cte.code', lang: python, title: 'source_tone and its call' } }
+        - id: cte-out
+          widget: Text
+          hidden: true
+          props:
+            body: |
+              The real output for PHL:
+              {=cte.out}
+      decision:
+        prompt: What do you change?
+        type: mcq
+        options:
+          - "Nothing in the function: run `spark.sql(source_tone('JPN')).show()`"
+          - 'Copy the query and replace PHL with JPN in both places'
+          - "Change `'{actor}'` to `{actor}` so the code is passed directly"
+          - 'Create new temporary views called mentions_jpn and events_jpn'
+        answer: 0
+        optionFeedback:
+          '1': 'Copying works but defeats the function; the next country needs a third copy.'
+          '2': 'Without quotes SQL reads JPN as a column name: UNRESOLVED_COLUMN.'
+          '3': 'The views hold all events; the WHERE in the first CTE does the filtering.'
+        model: |
+          The function exists so the value can change: `source_tone('JPN')` builds the same text with JPN inside
+          quotes. Print it once if in doubt.
+    - id: top-root
+      title: What kind of events each site covers
+      say: |
+        Distinct articles per (source, EventRootCode) for the PHL events. Your query keeps one code per source with
+        `ROW_NUMBER() OVER (PARTITION BY MentionSourceName ORDER BY n DESC, EventRootCode)`.
+      stage:
+        - { id: counts-out, widget: Text, props: { body: '@counts.md' } }
+        - { id: srn-out, widget: Text, hidden: true, props: { body: '@srn.md' } }
+      decision:
+        prompt: Which EventRootCode does the query keep for metrowire.example?
+        type: mcq
+        options: ['11', '13', '14', 'All three']
+        answer: 0
+        optionFeedback:
+          '1': 'All three have n = 1, so the code decides, smallest first: 11 < 13.'
+          '2': '14 is the largest of the tied codes.'
+          '3': 'ROW_NUMBER gives exactly one row the number 1.'
+        model: |
+          The counts tie at 1, so the tie-break `EventRootCode` ascending picks 11 (Disapprove). The real result,
+          joined to the CAMEO names, is shown.
+atScale:
+  title: The same report on a month of real logs
+  body: |
+    - **Read with a schema and a wildcard.** `spark.read.csv('logs/log202503*.csv', header=True, schema=...)` reads
+      every daily file in parallel; a schema with `time STRING` keeps the local hour and skips a full pass to infer
+      types.
+    - **Filter and select early.** Keep only the needed columns and rows (the month, non-NULL time) before any
+      `groupBy`, so less data is shuffled.
+    - **One shuffle per grouping.** `groupBy('day_part', 'cik')` moves rows with the same pair to one executor; the
+      window then needs only `day_part` and works on the small counts table, not the raw rows.
+    - **Broadcast the small side.** A filtered events table or a lookup like CAMEO fits in memory: `F.broadcast(...)`
+      or `/*+ BROADCAST(e) */` avoids shuffling the huge mentions table. Spark already broadcasts tables below
+      `spark.sql.autoBroadcastJoinThreshold` (10 MB by default).
+    - **Look before running.** `explain()` shows `SortMergeJoin` or `BroadcastHashJoin` and every `Exchange`
+      (shuffle). Print small results only; never `toPandas()` the raw data.
+  code:
+    - lang: python
+      title: A month-scale sketch (same steps, bigger input)
+      source: |
+        logs = (spark.read.csv('logs/log202503*.csv', header=True,
+                               schema='ip STRING, time STRING, uri_path STRING, size LONG')
+                     .filter(F.col('time').startswith('2025-03'))
+                     .select('time', 'uri_path'))
+        ids = (logs.select(day_part.alias('day_part'),
+                           F.regexp_extract('uri_path', r'^/Archives/edgar/data/(\d+)/', 1).alias('cik'))
+                   .replace('', None, subset=['cik'])
+                   .dropna(subset=['cik']))
+        counts = ids.groupBy('day_part', 'cik').count()          # one shuffle
+        w = Window.partitionBy('day_part').orderBy(F.desc('count'), 'cik')
+        top = counts.withColumn('rn', F.row_number().over(w)).filter('rn = 1')
+        top.show()                                                # 4 rows: safe to print
+tradeoffs:
+  title: Picking the top value per group
+  columns: [Method, Rows per group, With ties, Use when]
+  rows:
+    - ['`row_number()` + tie-break, filter = 1', 'exactly 1', 'the tie-break decides, same every run', 'a report needs one reproducible answer']
+    - ['`rank()`, filter = 1', '1 or more', 'every tied row is kept', 'all winners must be listed']
+    - ['`dense_rank()`, filter <= k', 'all rows in the top k distinct counts', 'tied rows share a number, no gaps', '"the top 2 counts", not "the top 2 rows"']
+    - ['`F.max_by(value, count)`', 'exactly 1', 'any tied value, not fixed', 'a quick look when ties do not matter']
+    - ['`F.mode(value, deterministic=True)`', 'exactly 1', 'the lowest tied value', 'counting raw rows directly, NULLs skipped']
+connections:
+  - module: spark-sql-udf
+    note: 'Temporary views, `spark.sql`, CASE WHEN and names in backticks come from there; this module adds CTEs, HAVING and window functions in SQL.'
+  - module: spark-df-debugging
+    note: 'groupBy, count and orderBy with a tie-break were introduced there; here groups get several summaries and a ranking inside them.'
+explainBack:
+  prompt: |
+    Explain to a classmate how to report "the most requested company per part of the day" from raw logs, and how to
+    count news articles per source after joining mentions with events, so that neither report is wrong.
+  rubric:
+    - 'Take the local hour from the text (not hour() on a parsed timestamp) and end the when chain with otherwise'
+    - 'regexp_extract returns empty text on no match: turn it into NULL and drop NULLs before ranking'
+    - 'Count per (group, value), then row_number over a window per group ordered by count with a tie-break, keep 1'
+    - 'rank keeps every tied winner; max_by has no tie-break'
+    - 'After a join, count distinct articles and average per article first, not per row'
+    - 'A filter on a right column after a left join drops the unmatched rows'

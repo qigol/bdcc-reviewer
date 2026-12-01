@@ -1,0 +1,266 @@
+terms:
+  # ---- basics -------------------------------------------------------------------------------------
+  - id: dataframe
+    term: DataFrame
+    aka: [DataFrames, data frame]
+    short: A table of rows with named columns. Spark spreads its rows across many computers so they can work on it together.
+    long: |
+      Here `logs`, `mentions` and `events` are DataFrames. Every step of a query, such as a [[group-by]] or a
+      [[join]], returns a new DataFrame and leaves the old one unchanged.
+    related: [row, column]
+    skills: [day-part-buckets]
+  - id: row
+    term: Row
+    aka: [rows, record]
+    short: 'One record of a table, with one value in every column. In the logs, one row is one download request.'
+    long: |
+      [[group-by]] collects rows into groups; a [[window-function]] numbers rows inside a group without merging them.
+    related: [dataframe, column]
+    skills: [day-part-buckets]
+  - id: column
+    term: Column
+    aka: [columns, Column object]
+    short: One named field of a table, such as time or uri_path, holding one value for every row.
+    long: |
+      `F.when(...)` and `F.regexp_extract(...)` build a new column from old ones, row by row; `withColumn` or an
+      [[alias]] gives it a name.
+    related: [dataframe, row, alias]
+    skills: [day-part-buckets]
+  - id: utc-offset
+    term: UTC offset
+    aka: [offset, time zone offset, '-05:00']
+    short: 'The part of a time like -05:00 saying how far local clocks are behind or ahead of world time (UTC).'
+    long: |
+      `09:00:00-05:00` is 9 a.m. local time and 14:00 UTC. Reading characters 12–13 of the text gives the **local**
+      hour. Parsing it with `to_timestamp` applies the offset, so `hour()` then returns the UTC hour in a session
+      set to UTC. A [[null-value|NULL]] time has no hour at all.
+    related: [null-value]
+    skills: [day-part-buckets]
+  - id: null-value
+    term: 'Null'
+    aka: ['NULL', nulls, missing value]
+    short: 'A missing value, where nothing is stored. show() prints it as NULL.'
+    long: |
+      NULL is not the empty text `''`. `count('col')`, [[count-distinct]] and `mode` skip NULLs, but [[group-by]]
+      makes NULL a group of its own, and a comparison with NULL is never true, so a filter drops the row. A
+      [[left-join]] fills the right side with NULLs when nothing matches.
+    related: [count-distinct, left-join, regular-expression]
+    skills: [extract-fields]
+
+  # ---- extracting ---------------------------------------------------------------------------------
+  - id: regular-expression
+    term: Regular expression
+    aka: [regex, regexp, pattern, regexp_extract, capture group]
+    short: 'A pattern that describes text, such as digits after "data/". Spark can test it or copy out the matching part.'
+    long: |
+      `F.regexp_extract(col, pattern, 1)` returns the text matched by the first pair of brackets, the **capture
+      group**: `(\d+)` = one or more digits. When the pattern does not match, it returns the empty string `''`,
+      not [[null-value|NULL]], so turn `''` into NULL before counting.
+    related: [null-value, column]
+    skills: [extract-fields]
+
+  # ---- grouping -----------------------------------------------------------------------------------
+  - id: group-by
+    term: groupBy
+    aka: [group by, groupby, GROUP BY, grouped]
+    short: Puts rows with equal values in the chosen columns into one group, so that each group can be counted or summarized.
+    long: |
+      `groupBy('day_part')` makes one group per day part; `groupBy('day_part', 'cik')` one per pair. Each group
+      then needs an [[aggregation]]. NULL values form their own group.
+    related: [aggregation, count-distinct, having]
+    skills: [group-agg]
+  - id: aggregation
+    term: Aggregation
+    aka: [agg, aggregate, summary per group]
+    short: 'One summary value per group, such as a count or an average.'
+    long: |
+      `agg(F.count('*'), F.sum('size'), F.avg('size'))` returns one [[row]] per [[group-by|group]]. Without an
+      [[alias]], Spark names the column after the formula, such as `avg(size)`.
+    related: [group-by, alias, count-distinct]
+    skills: [group-agg]
+  - id: count-distinct
+    term: countDistinct
+    aka: [COUNT(DISTINCT ...), count distinct, distinct count]
+    short: 'Counts how many different values a column has in each group, ignoring NULLs and repeats.'
+    long: |
+      After a [[join]], one article can sit on several rows. `count('*')` counts the rows; `countDistinct` on the
+      article column counts each article once.
+    related: [aggregation, join, null-value]
+    skills: [group-agg, join-types]
+  - id: alias
+    term: Alias
+    aka: [aliases, AS, renamed]
+    short: 'A new name for a result column, written with AS. Without one, Spark makes up names like avg(tip_amount).'
+    long: |
+      In Python `F.avg('size').alias('avg_size')`; in SQL `AVG(size) AS avg_size`. A name with spaces needs
+      [[backticks]] in SQL.
+    related: [aggregation, backticks]
+    skills: [group-agg]
+
+  # ---- windows ------------------------------------------------------------------------------------
+  - id: window-function
+    term: Window function
+    aka: [window, Window.partitionBy, OVER, window functions, partitionBy]
+    short: 'Computes a value for each row from the rows of its group, such as its position, without merging the rows.'
+    long: |
+      `Window.partitionBy('day_part').orderBy(F.desc('count'), 'cik')` says which rows form each window and in
+      which order. [[row-number]], [[rank-function]] and [[dense-rank]] then number the rows inside each window.
+      Unlike a [[group-by]], every row stays.
+    related: [row-number, rank-function, dense-rank, tie-break]
+    skills: [top-per-group]
+  - id: row-number
+    term: row_number
+    aka: [ROW_NUMBER(), row number, rn]
+    short: 'Numbers the rows of each window 1, 2, 3 in order, never repeating a number, even for ties.'
+    long: |
+      Filtering `row_number == 1` keeps exactly one row per window. Which tied row wins depends only on the
+      [[tie-break]] in `orderBy`; without one, either may come first.
+    related: [window-function, tie-break, rank-function]
+    skills: [top-per-group]
+  - id: tie-break
+    term: Tie-break
+    aka: [tie-breaks, tie, ties, tied]
+    short: A second sort key that decides the order of rows whose first key is equal, so the result comes out the same every run.
+    long: |
+      `orderBy(F.desc('count'), 'cik')`: highest count first, then the smallest cik. With a tie-break,
+      [[row-number]] always gives 1 to the same row.
+    related: [row-number, window-function]
+    skills: [top-per-group]
+  - id: rank-function
+    term: rank
+    aka: [rank(), RANK(), ranking]
+    short: 'Numbers the rows of each window like a race: tied rows share a number, and the next number is skipped.'
+    long: |
+      Counts 3, 3, 1 get ranks 1, 1, 3. Filtering `rank == 1` keeps **every** tied row, so a group can return two
+      winners. Compare [[dense-rank]] and [[row-number]].
+    related: [dense-rank, row-number, window-function]
+    skills: [rank-ties]
+  - id: dense-rank
+    term: dense_rank
+    aka: [dense_rank(), DENSE_RANK()]
+    short: 'Like rank, tied rows share a number, but no numbers are skipped: counts 3, 3, 1 give 1, 1, 2.'
+    long: |
+      Use it when "the second-highest count" should mean the next value, not the next position. Compare
+      [[rank-function]].
+    related: [rank-function, row-number]
+    skills: [rank-ties]
+  - id: max-by
+    term: max_by
+    aka: [max_by(), F.max_by]
+    short: 'An aggregation that returns the value of one column from the row where another column is largest.'
+    long: |
+      `F.max_by('cik', 'count')` gives the cik with the highest count in each [[group-by|group]]. When two rows tie
+      for the largest count, it may return either one; there is no [[tie-break]].
+    related: [most-frequent-value, aggregation, tie-break]
+    skills: [rank-ties]
+  - id: most-frequent-value
+    term: Mode (most frequent value)
+    aka: [mode, F.mode, statistical mode]
+    short: 'The value that appears most often in a group. Spark 4 computes it directly with F.mode.'
+    long: |
+      `F.mode('cik')` ignores [[null-value|NULLs]]. With a tie it may return any tied value unless you pass
+      `deterministic=True`, which returns the lowest. Compare [[max-by]].
+    related: [max-by, null-value]
+    skills: [rank-ties]
+
+  # ---- joins --------------------------------------------------------------------------------------
+  - id: join
+    term: Join
+    aka: [joins, inner join, INNER JOIN, join key]
+    short: 'Combines two tables by pairing each row of one with the rows of the other that have the same key value.'
+    long: |
+      `mentions.join(phl, 'GlobalEventID')` is an **inner** join: only pairs with equal keys survive, and a row
+      that matches two rows appears twice. A [[left-join]] keeps unmatched left rows; a [[left-semi-join]] only
+      filters. Same-named key columns written as a condition give an [[ambiguous-reference]].
+    related: [left-join, left-semi-join, broadcast-join, ambiguous-reference, count-distinct]
+    skills: [join-types]
+  - id: left-join
+    term: Left join
+    aka: [left outer join, LEFT JOIN, how='left']
+    short: 'A join that keeps every row of the left table; where nothing matches, the right columns are NULL.'
+    long: |
+      A later filter on a right column, such as `EventRootCode != '04'`, quietly drops those [[null-value|NULL]]
+      rows, because a comparison with NULL is not true. Compare [[join]].
+    related: [join, null-value]
+    skills: [join-types, join-pitfalls]
+  - id: left-semi-join
+    term: Left semi join
+    aka: [LEFT SEMI JOIN, left_semi, semi join]
+    short: 'Keeps the rows of the left table that have at least one match on the right, and none of the right columns.'
+    long: |
+      It filters: a left row appears once even if it matches several right rows, unlike an inner [[join]].
+    related: [join]
+    skills: [join-types]
+  - id: broadcast-join
+    term: Broadcast join
+    aka: [broadcast, BROADCAST hint, BroadcastHashJoin, F.broadcast]
+    short: 'A join where Spark copies the small table to every computer, so the big table never has to be reshuffled.'
+    long: |
+      `F.broadcast(small)` or the SQL hint `/*+ BROADCAST(e) */` asks for it. The result is the same as any
+      [[join]]; only the plan changes, from `SortMergeJoin` (both sides shuffled) to `BroadcastHashJoin`.
+    related: [join]
+    skills: [join-pitfalls]
+  - id: ambiguous-reference
+    term: Ambiguous reference
+    aka: [AMBIGUOUS_REFERENCE, ambiguous column, duplicate column]
+    short: "Spark's error when a column name could mean two columns, for example the key of both tables after a join."
+    long: |
+      A [[join]] written with a condition (`mentions.GlobalEventID == events.GlobalEventID`) keeps both key
+      columns. Join on the column name instead, or pick one side (`mentions.GlobalEventID`, `m.GlobalEventID`).
+    related: [join]
+    skills: [join-pitfalls]
+
+  # ---- SQL ----------------------------------------------------------------------------------------
+  - id: sql
+    term: SQL
+    aka: [spark.sql, SQL statement, SQL query, Spark SQL]
+    short: 'A language for asking questions of tables: SELECT these columns FROM this table WHERE this is true.'
+    long: |
+      `spark.sql(text)` runs one statement on [[temp-view|temporary views]] and returns a [[dataframe]]. The text
+      can come from a Python function, which lets you pass values in with an f-string.
+    related: [temp-view, cte, having]
+    skills: [sql-queries]
+  - id: temp-view
+    term: Temporary view
+    aka: [temp view, view, createOrReplaceTempView, temporary views]
+    short: 'A name that lets SQL find a DataFrame, made with createOrReplaceTempView. It lasts until the Spark session ends.'
+    long: |
+      `mentions.createOrReplaceTempView('mentions')` lets `FROM mentions` work in [[sql]]. It stores no copy.
+    related: [sql, dataframe]
+    skills: [sql-queries]
+  - id: cte
+    term: Common table expression (CTE)
+    aka: [CTE, CTEs, WITH clause, WITH]
+    short: 'A named sub-query written at the start with WITH name AS (...), which the rest of the query can use like a table.'
+    long: |
+      Several CTEs are separated by commas, and each may use the earlier ones. They make a long [[sql]] query read
+      top to bottom, one step per name, and let a later step filter a [[window-function]] result.
+    related: [sql, having, window-function]
+    skills: [sql-queries]
+  - id: having
+    term: HAVING
+    aka: [HAVING clause]
+    short: 'The SQL clause that keeps or drops whole groups after GROUP BY, using an aggregate such as COUNT(*) >= 3.'
+    long: |
+      `WHERE` runs on rows before grouping and cannot use an [[aggregation]]; `HAVING` runs on the groups.
+      Putting `COUNT(...)` in `WHERE` fails with `INVALID_WHERE_CONDITION`.
+    related: [group-by, aggregation, sql]
+    skills: [sql-queries]
+  - id: case-when
+    term: CASE WHEN
+    aka: [CASE, CASE expression, CASE WHEN ... THEN ... ELSE ... END]
+    short: 'SQL''s if-else: CASE WHEN test THEN value ELSE other END gives each row one value or the other.'
+    long: |
+      The SQL twin of `F.when(...).otherwise(...)`. `AVG(CASE WHEN tone < 0 THEN 1 ELSE 0 END)` is the share of
+      rows that pass the test, an [[aggregation]] over 1s and 0s.
+    related: [aggregation, sql]
+    skills: [sql-queries]
+  - id: backticks
+    term: Backticks
+    aka: [backtick, back quotes, '`name`']
+    short: 'The ` marks around a name in SQL, needed when the name has a space, a dash or another unusual character.'
+    long: |
+      ``AS `Average Tone` `` makes a column name with a space. Single quotes would make text, not a name. See
+      [[alias]].
+    related: [alias, sql]
+    skills: [sql-queries]

@@ -1,0 +1,1303 @@
+templates:
+  # =================================================================== day parts
+  - id: daypart-count
+    type: numeric
+    skills: [day-part-buckets]
+    difficulty: 1
+    tags: [math]
+    generator: timesQ
+    lessonRef: { tab: math-code, id: day-part-column }
+    prompt: |
+      Each request below has a local time with its [[utc-offset]]. The day parts are morning 6:00–11:59,
+      afternoon 12:00–17:59, evening 18:00–21:59 and night otherwise, by the **local** hour.
+      How many requests are in the **{=target}**?
+
+      {=table}
+    answer: { var: count, tol: 0 }
+    hints:
+      - The local hour is the two digits right after the date, before the minutes.
+      - Each part includes its start hour and stops just before its end hour.
+    explanation: |
+      Read the hour from characters 12–13 of each time and apply the rules in order. {=count} of the {=n}
+      requests fall in the {=target}. Using the UTC hour instead gives {=utcCount}.
+
+  - id: utc-hour
+    type: numeric
+    skills: [day-part-buckets]
+    difficulty: 2
+    tags: [math]
+    generator: timesQ
+    lessonRef: { tab: intuition, id: day-parts }
+    prompt: |
+      `F.hour(F.to_timestamp('time'))` runs in a Spark session whose time zone is UTC. What does it return for
+      `{=kTime}`?
+    answer: { var: kUtc, tol: 0 }
+    hints:
+      - '`to_timestamp` reads the [[utc-offset]] and turns the time into UTC.'
+      - 'A `-05:00` time is 5 hours behind UTC (add 5); a `-04:00` time is 4 hours behind (add 4). Wrap past midnight.'
+    explanation: |
+      The local hour is {=kLocal} and the offset is minus {=kOff} hours. UTC is the local hour **minus** the
+      offset, so add {=kOff}: the answer is {=kUtc}. That is why `hour()` on a parsed timestamp does not give the local day part.
+
+  - id: daypart-hand
+    type: hand-calc
+    skills: [day-part-buckets]
+    difficulty: 2
+    tags: [math]
+    generator: timesQ
+    lessonRef: { tab: math-code, id: day-part-column }
+    prompt: |
+      Work through `F.substring('time', 12, 2).cast('int')` and the `F.when` chain (morning 6–11, afternoon 12–17,
+      evening 18–21, otherwise night) on these requests.
+
+      {=table}
+    steps:
+      - prompt: What is the local hour of row {=k}?
+        answer: { var: kLocal, tol: 0 }
+        hint: Characters 12 and 13 of the time text.
+      - prompt: 'Row {=k} is in the {=kPart}. How many requests in all are in the {=kPart}?'
+        answer: { var: kCount, tol: 0 }
+        hint: Apply the same rules to every row and count.
+    hints:
+      - Write the local hour next to every row first.
+    explanation: |
+      Row {=k} has local hour {=kLocal}, so it is in the {=kPart}; {=kCount} requests share that day part.
+
+  - id: when-fill
+    type: code-fill
+    skills: [day-part-buckets]
+    difficulty: 1
+    tags: [code]
+    lessonRef: { tab: math-code, id: day-part-column }
+    prompt: Complete the day-part column so that hours 22–5 become `night` instead of NULL.
+    code: |
+      hour = F.substring('time', 12, 2).cast('int')
+      day_part = (F.when((hour >= 6) & (hour < 12), 'morning')
+                   .when((hour >= 12) & (hour < __BLANK_1__), 'afternoon')
+                   .when((hour >= 18) & (hour < 22), 'evening')
+                   .__BLANK_2__('night'))
+    blanks:
+      '1': { accept: ['18'], hint: 'The hour where evening starts.' }
+      '2': { accept: ['otherwise'], hint: 'o…' }
+    hints:
+      - Each `when` is tried in order; the last call catches every row no rule matched.
+    explanation: |
+      Afternoon ends where evening starts, at 18. `otherwise('night')` gives every remaining row a value; without
+      it those rows get [[null-value|NULL]].
+
+  - id: hour-source-mcq
+    type: mcq
+    skills: [day-part-buckets]
+    difficulty: 2
+    tags: [intuition]
+    lessonRef: { tab: intuition, id: day-parts }
+    prompt: |
+      The rule is "morning means 6:00 to 11:59 **local** time". `time` holds text like `2025-03-04 08:10:00-05:00`
+      and the session time zone is UTC. Which hour column gives the right day parts?
+    options:
+      - "`F.substring('time', 12, 2).cast('int')`"
+      - "`F.hour(F.to_timestamp('time'))`"
+      - "`F.hour('time')`, letting Spark parse the text itself"
+      - "`F.date_format(F.to_timestamp('time'), 'HH').cast('int')`"
+    answer: 0
+    optionFeedback:
+      '1': '`to_timestamp` applies the offset, so the hour is UTC: 08:10 at -05:00 becomes 13.'
+      '2': 'Spark still parses the text into a timestamp first, so the offset is applied and you get the UTC hour.'
+      '3': '`date_format` formats the timestamp in the session time zone, UTC here, not in the request''s own zone.'
+    variants:
+      - prompt: |
+          A teammate reads the logs with `inferSchema=True`. `time` becomes a timestamp column, and
+          `show()` prints `2025-02-27 14:00:00` for a request logged as `09:00:00-05:00`. What happened?
+        options:
+          - 'Spark parsed the text and stored the instant, shown in the session time zone (UTC); the local hour is lost'
+          - 'Spark added 5 hours by mistake; re-running the read fixes it'
+          - 'The file stores UTC times and the offset in the text is ignored'
+          - '`show()` rounds times to the nearest hour'
+        answer: 0
+        optionFeedback:
+          '1': 'It is not a mistake: 09:00 at -05:00 **is** 14:00 UTC. It happens on every run.'
+          '2': 'The opposite: the text holds local time, and the offset is what Spark used to convert it.'
+          '3': 'The minutes and seconds are printed as they are; only the hour moved, by the offset.'
+        explanation: Read `time` as a string (a schema with `time STRING`) and take characters 12–13 for the local hour.
+      - prompt: |
+          The same day-part rules are applied once with the local hour and once with `hour(to_timestamp(time))`
+          (UTC). What happens to the day-part counts?
+        options:
+          - 'They change: most requests move about 4–5 hours later, into a different part'
+          - 'They stay the same: the hour is the same instant either way'
+          - 'Only the night count changes, because UTC has no daylight saving'
+          - 'Every row becomes NULL, because the offset cannot be parsed'
+        answer: 0
+        optionFeedback:
+          '1': 'The instant is the same, but the **clock reading** differs by the offset, and the rules read the clock.'
+          '2': 'Every part can change; a 10:30 local request at -05:00 is 15:30 UTC, afternoon instead of morning.'
+          '3': 'Spark parses offsets like -05:00 without trouble.'
+        explanation: 'In the lesson''s run the counts went from 7, 6, 8, 6 to 8, 5, 5, 9 (afternoon, evening, morning, night).'
+    explanation: |
+      The local hour is written in the text; the substring reads it directly. Any route through a timestamp applies the
+      [[utc-offset]] and returns the hour in the session's time zone.
+
+  # =================================================================== extracting ids
+  - id: with-cik
+    type: numeric
+    skills: [extract-fields]
+    difficulty: 1
+    tags: [code]
+    generator: pathsQ
+    lessonRef: { tab: math-code, id: extract-ids }
+    prompt: |
+      ```python
+      ids = (logs.select(F.regexp_extract('uri_path', r'^/Archives/edgar/data/(\d+)/', 1).alias('cik'))
+                 .replace('', None, subset=['cik']))
+      ids.select(F.count('cik')).show()
+      ```
+      What number does it print for these paths?
+
+      {=table}
+    answer: { var: withCik, tol: 0 }
+    hints:
+      - The pattern only matches paths that start with `/Archives/edgar/data/` followed by digits and a `/`.
+      - '`count(''cik'')` skips [[null-value|NULLs]], and `replace` turned the empty matches into NULL.'
+    explanation: |
+      {=withCik} paths hold a company id; the other {=emptyCik} give `''`, which `replace` turns into NULL, and
+      `count('cik')` skips NULLs. `count('*')` would print {=n}.
+
+  - id: with-ext
+    type: numeric
+    skills: [extract-fields]
+    difficulty: 2
+    tags: [code]
+    generator: pathsQ
+    lessonRef: { tab: math-code, id: extract-ids }
+    prompt: |
+      Same paths, now with `F.regexp_extract('uri_path', r'\.(\w+)$', 1).alias('extension')` and
+      `.replace('', None, subset=['extension'])`. What does `F.count('extension')` print?
+
+      {=table}
+    answer: { var: withExt, tol: 0 }
+    hints:
+      - '`\.(\w+)$` needs a dot followed by letters or digits at the very **end** of the path.'
+      - A folder path that ends in `/` has no extension; neither has `/cgi-bin/browse-edgar`.
+    explanation: |
+      {=withExt} paths end in `.something`; the other {=emptyExt} return `''`, which becomes NULL.
+
+  - id: regexp-fill
+    type: code-fill
+    skills: [extract-fields]
+    difficulty: 1
+    tags: [code]
+    lessonRef: { tab: math-code, id: extract-ids }
+    prompt: Pull the company id (the digits after `data/`) out of the path, as text.
+    code: |
+      F.regexp_extract('uri_path', r'^/Archives/edgar/data/(__BLANK_1__)/', __BLANK_2__).alias('cik')
+    blanks:
+      '1': { accept: ['\d+', '[0-9]+'], hint: 'One or more digits.' }
+      '2': { accept: ['1'], hint: 'Which bracket group to return.' }
+    hints:
+      - The brackets mark the capture group; the last argument picks it by number.
+    explanation: |
+      `(\d+)` captures one or more digits, and group `1` returns them. Group 0 would return the whole match,
+      including `/Archives/edgar/data/`.
+
+  - id: empty-vs-null-mcq
+    type: mcq
+    skills: [extract-fields]
+    difficulty: 2
+    tags: [intuition]
+    lessonRef: { tab: intuition, id: ids-from-paths }
+    prompt: |
+      Four of 27 paths are `/cgi-bin/...` pages with no company id. After `regexp_extract` for the cik and
+      **no** `replace`, what does `F.count('cik')` return?
+    options: ['27', '23', '4', '0']
+    answer: 0
+    optionFeedback:
+      '1': 'That would be right after `replace('''', None)`. Without it the four rows hold the empty string `''''`, which is a value.'
+      '2': 'That counts the empty strings. `count` counts every non-NULL value, empty or not.'
+      '3': '`regexp_extract` never returns NULL for a non-NULL path; it returns `''''` when nothing matches.'
+    variants:
+      - prompt: |
+          After `regexp_extract` and **no** `replace`, you count requests per cik and keep the top one per day part.
+          In the evening, three of six requests are `/cgi-bin/...` pages. What can the "top cik" be?
+        options:
+          - 'The empty string, because the three empty matches form the biggest group'
+          - 'The most frequent real company id, because empty strings are skipped'
+          - 'NULL, because regexp_extract returns NULL on no match'
+          - 'An error, because groupBy cannot group empty strings'
+        answer: 0
+        optionFeedback:
+          '1': '`groupBy` and `count` treat `''''` like any other value.'
+          '2': 'It returns `''''`, the empty string, not NULL.'
+          '3': 'Empty strings group like any other text.'
+        explanation: 'Turn `''''` into NULL **and** drop NULLs before ranking: a NULL group can still win (the lesson''s evening).'
+      - prompt: |
+          Which line turns the empty matches in `cik` and `extension` into NULL?
+        options:
+          - "`ids.replace('', None, subset=['cik', 'extension'])`"
+          - "`ids.dropna(subset=['cik', 'extension'])`"
+          - "`ids.fillna('', subset=['cik', 'extension'])`"
+          - "`ids.filter(F.col('cik').isNull())`"
+        answer: 0
+        optionFeedback:
+          '1': '`dropna` removes rows that are already NULL; the empty strings are not NULL yet.'
+          '2': '`fillna` does the opposite: it replaces NULLs with a value.'
+          '3': 'That keeps only NULL rows, and right after `regexp_extract` there are none.'
+        explanation: '`replace(old, new, subset=...)` swaps a value in the named columns; `None` is NULL.'
+    explanation: |
+      `regexp_extract` returns `''` when the [[regular-expression]] does not match. The empty string is a value:
+      `count` counts it and `groupBy` makes it a group. Turn it into [[null-value|NULL]] with `replace('', None)`.
+
+  # =================================================================== groupBy and agg
+  - id: group-avg
+    type: numeric
+    skills: [group-agg]
+    difficulty: 1
+    tags: [math]
+    generator: aggQ
+    lessonRef: { tab: math-code, id: agg-per-part }
+    prompt: |
+      `df.groupBy('day_part').agg(F.avg('size').alias('avg_size'))` on the table below. What is `avg_size` for
+      the **{=target}**?
+
+      {=table}
+    answer: { var: avg, tol: 0.01 }
+    hints:
+      - '[[group-by]] makes one group per day part; only the {=target} rows go into this average.'
+      - Add the sizes of those rows and divide by how many there are.
+    explanation: |
+      The {=target} has {=rowsInPart} rows with sizes adding to {=sum}, so `avg_size` $= {=sum} / {=rowsInPart} = {=avg}$.
+
+  - id: count-distinct
+    type: numeric
+    skills: [group-agg]
+    difficulty: 2
+    tags: [math]
+    generator: aggQ
+    lessonRef: { tab: math-code, id: agg-per-part }
+    prompt: |
+      Same kind of table. What does `F.countDistinct('cik')` give for the **{=target}**?
+
+      {=table}
+    answer: { var: ciks, tol: 0 }
+    hints:
+      - Repeated ciks count once.
+      - '[[null-value|NULL]] is not a company.'
+    explanation: |
+      The {=target} has {=rowsInPart} rows but only {=ciks} different non-NULL ciks; [[count-distinct]] counts
+      each once and skips NULL.
+
+  - id: agg-fill
+    type: code-fill
+    skills: [group-agg]
+    difficulty: 1
+    tags: [code]
+    lessonRef: { tab: math-code, id: agg-per-part }
+    prompt: Name the number of different companies per day part `ciks`.
+    code: |
+      ids.groupBy('day_part').agg(
+          F.count('*').alias('requests'),
+          F.__BLANK_1__('cik').__BLANK_2__('ciks'))
+    blanks:
+      '1': { accept: ['countDistinct', 'count_distinct'], hint: 'count…' }
+      '2': { accept: ['alias'], hint: 'a…' }
+    hints:
+      - Without a name the column is called `count(DISTINCT cik)`.
+    explanation: '`F.countDistinct(''cik'').alias(''ciks'')`. In PySpark 4, `F.count_distinct` is the same function.'
+
+  - id: count-star-two-tier
+    type: two-tier
+    skills: [group-agg]
+    difficulty: 2
+    tags: [intuition]
+    lessonRef: { tab: intuition, id: summaries }
+    prompt: |
+      In one day part, 8 requests: 7 have a cik and 1 (a `/cgi-bin/` page) has cik NULL. Compare
+      `F.count('*')` and `F.count('cik')` for that part.
+    options: ['8 and 7', '8 and 8', '7 and 7', '7 and 8']
+    answer: 0
+    optionFeedback:
+      '1': '`count(''cik'')` looks at the values of one column and skips NULLs.'
+      '2': '`count(''*'')` counts rows, whatever their values.'
+      '3': 'Neither count can exceed the number of rows.'
+    reasons:
+      - '`count(''*'')` counts rows; `count(''cik'')` counts the non-NULL values in cik'
+      - 'Both count rows, but `count(''cik'')` also removes duplicates'
+      - '`count(''*'')` skips rows where any column is NULL'
+      - '`count(''cik'')` treats NULL as one more company'
+    reasonAnswer: 0
+    reasonFeedback:
+      '1': 'Removing duplicates is `countDistinct`.'
+      '2': '`count(''*'')` never looks at the values.'
+      '3': 'Counts skip NULL; they never count it.'
+    explanation: '`count(''*'')` = rows (8). `count(''cik'')` = non-NULL ciks (7).'
+
+  # =================================================================== top value per group
+  - id: top-cik
+    type: numeric
+    skills: [top-per-group]
+    difficulty: 2
+    tags: [code]
+    generator: topQ
+    lessonRef: { tab: math-code, id: top-cik-window }
+    prompt: |
+      Local hours 6–11 are morning and 12–17 afternoon. The pipeline: `regexp_extract` the cik, drop NULLs, count
+      per (day_part, cik), number the rows with `row_number()` over
+      `Window.partitionBy('day_part').orderBy(F.desc('count'), 'cik')`, keep `rn == 1`.
+      Which cik does it keep for the **{=target}**?
+
+      {=table}
+    answer: { var: top, tol: 0.5 }
+    hints:
+      - Put each row in its day part, then count each cik within the {=target} only.
+      - If two ciks share the highest count, the [[tie-break]] `'cik'` sorts them smallest first.
+    explanation: |
+      In the {=target}, the highest count is {=topCount}, reached by {=tied}. Sorted by count (high first) and then
+      cik (low first), {=top} gets row number 1.
+
+  - id: window-fill
+    type: code-fill
+    skills: [top-per-group]
+    difficulty: 2
+    tags: [code]
+    lessonRef: { tab: math-code, id: top-cik-window }
+    prompt: Keep the most frequent cik per day part, the smallest cik winning a tie.
+    code: |
+      w = Window.__BLANK_1__('day_part').orderBy(F.__BLANK_2__('count'), 'cik')
+      (counts.withColumn('rn', F.__BLANK_3__().over(w))
+             .filter('rn = 1'))
+    blanks:
+      '1': { accept: ['partitionBy'], hint: 'p…' }
+      '2': { accept: ['desc'], hint: 'Highest count first.' }
+      '3': { accept: ['row_number'], hint: 'Exactly one 1 per window.' }
+    hints:
+      - The window needs a group, an order, and a numbering function.
+    explanation: |
+      `partitionBy` makes one window per day part, `desc('count')` puts the biggest count first, and
+      [[row-number]] gives exactly one row the number 1.
+
+  - id: top-parsons
+    type: order
+    skills: [top-per-group]
+    difficulty: 2
+    tags: [code]
+    lessonRef: { tab: math-code, id: top-cik-window }
+    prompt: Build the "most frequent cik per day part" pipeline, in order. Two lines do not belong.
+    code: true
+    items:
+      - "ids.dropna(subset=['cik'])"
+      - "  .groupBy('day_part', 'cik').count()"
+      - "  .withColumn('rn', F.row_number().over(w))"
+      - "  .filter('rn = 1')"
+    distractors:
+      - "  .withColumn('rn', F.row_number().over(w)).groupBy('day_part')"
+      - "  .filter('rn = 1').groupBy('day_part', 'cik').count()"
+    explanation: |
+      Count first, so each (day_part, cik) pair is one row with its count; then number the rows of each window and
+      keep number 1. Numbering before counting would number raw requests, and filtering before the column exists fails.
+
+  - id: window-explain
+    type: explain
+    skills: [top-per-group]
+    difficulty: 2
+    tags: [intuition]
+    lessonRef: { tab: intuition, id: top-per-group }
+    prompt: |
+      Why can't `groupBy('day_part').agg(F.max('count'))` alone tell you **which** cik is the most frequent, and how
+      does a window fix it?
+    model: |
+      An aggregation collapses each group to one row and keeps only what it computes: `max('count')` gives the
+      highest count, not the cik it belongs to. A window function keeps every row and adds a number computed within
+      its group. Ordering the window by count (with a tie-break) and keeping row number 1 keeps the whole winning
+      row, cik included.
+    checklist:
+      - groupBy collapses rows and keeps only the aggregates
+      - max gives the count, not the matching cik
+      - a window keeps every row and numbers it within its group
+      - order by count with a tie-break, keep row number 1
+    explanation: The window keeps the row; the aggregation keeps only the number.
+
+  - id: edgar-case
+    type: case
+    skills: [top-per-group, group-agg, rank-ties]
+    difficulty: 3
+    tags: [application]
+    generator: topQ
+    lessonRef: { tab: application, id: download-report }
+    prompt: |
+      A filings site wants a report per day part (morning 6–11, afternoon 12–17 local). Here are some requests:
+
+      {=table}
+    parts:
+      - prompt: 'How many requests does `F.count(''*'')` give for the **{=target}**?'
+        type: numeric
+        answer: { var: requests, tol: 0 }
+        hints:
+          - 'Count every row whose local hour is in the {=target}, with or without a company id.'
+        explanation: '{=requests} requests, NULL ciks included.'
+      - prompt: 'With `row_number()` ordered by count (high first) then cik (low first), which cik is the top one for the {=target}?'
+        type: numeric
+        answer: { var: top, tol: 0.5 }
+        hints:
+          - 'Count each cik inside the {=target} only.'
+        explanation: '{=tied} tie at {=topCount}; the smallest, {=top}, gets row number 1.'
+      - prompt: 'If you used `rank()` instead and kept `rank == 1`, how many rows would the {=target} keep?'
+        type: numeric
+        answer: { var: nTied, tol: 0 }
+        hints:
+          - 'rank gives every tied row the same number.'
+        explanation: 'Every cik tied at the top gets rank 1: {=nTied} rows.'
+    explanation: |
+      Count, then rank inside each day part. `row_number` with a tie-break returns one cik; `rank` returns all
+      {=nTied} tied ones.
+
+  # =================================================================== ties
+  - id: rank-last
+    type: numeric
+    skills: [rank-ties]
+    difficulty: 2
+    tags: [math]
+    generator: rankQ
+    lessonRef: { tab: math-code, id: rank-family }
+    prompt: |
+      One window (one day part), ordered by count, highest first. What is `rank()` for cik **{=lastCik}**?
+
+      {=table}
+    answer: { var: lastRank, tol: 0 }
+    hints:
+      - '[[rank-function|rank]] is 1 + the number of rows with a strictly higher count.'
+    explanation: |
+      Rows with a higher count than {=lastCik}'s: their number plus 1 gives rank {=lastRank}. `dense_rank` would be
+      {=lastDense} and `row_number` {=lastRn}.
+
+  - id: dense-last
+    type: numeric
+    skills: [rank-ties]
+    difficulty: 2
+    tags: [math]
+    generator: rankQ
+    lessonRef: { tab: math-code, id: rank-family }
+    prompt: |
+      Same kind of window. What is `dense_rank()` for cik **{=lastCik}**?
+
+      {=table}
+    answer: { var: lastDense, tol: 0 }
+    hints:
+      - '[[dense-rank|dense_rank]] counts the **different** counts above this row, plus 1.'
+    explanation: |
+      The different counts higher than {=lastCik}'s give dense_rank {=lastDense}, with no gaps. `rank` is {=lastRank}.
+
+  - id: kept-rank
+    type: numeric
+    skills: [rank-ties]
+    difficulty: 3
+    tags: [math]
+    generator: rankQ
+    lessonRef: { tab: intuition, id: ties }
+    prompt: |
+      How many rows does `.filter('rank <= 2')` keep from this window, where `rank` is `F.rank()` ordered by count,
+      highest first?
+
+      {=table}
+    answer: { var: keptRank, tol: 0 }
+    hints:
+      - Work out the rank of every row first; tied rows share a rank.
+    explanation: |
+      {=keptRank} rows have rank 1 or 2. With `row_number` it would be exactly {=keptRn}; with `dense_rank`, {=keptDense}.
+
+  - id: rank-match
+    type: match
+    skills: [rank-ties]
+    difficulty: 1
+    tags: [intuition]
+    lessonRef: { tab: math-code, id: rank-family }
+    prompt: 'Counts in one window, highest first: 3, 3, 1. Match each function to the numbers it gives.'
+    pairs:
+      - ['`row_number()`', '1, 2, 3']
+      - ['`rank()`', '1, 1, 3']
+      - ['`dense_rank()`', '1, 1, 2']
+    explanation: '[[row-number]] never repeats; [[rank-function|rank]] repeats and skips; [[dense-rank]] repeats without skipping.'
+
+  - id: maxby-mcq
+    type: mcq
+    skills: [rank-ties]
+    difficulty: 2
+    tags: [intuition]
+    lessonRef: { tab: intuition, id: ties }
+    prompt: |
+      In the morning, ciks 1099101 and 1099202 both have count 3. What does
+      `counts.groupBy('day_part').agg(F.max_by('cik', 'count'))` return for the morning?
+    options:
+      - 'One of the two; which one is not guaranteed'
+      - 'Always 1099101, the smaller cik'
+      - 'Both, as two rows'
+      - 'NULL, because the maximum is not unique'
+    answer: 0
+    optionFeedback:
+      '1': '`max_by` has no tie-break. In the lesson''s real run it returned 1099202, the larger one.'
+      '2': 'An aggregation returns exactly one row per group.'
+      '3': 'It returns a value from one of the rows that hold the maximum.'
+    variants:
+      - prompt: |
+          Same tie. What does `F.mode('cik', deterministic=True)` return for the morning, computed from the raw requests?
+        options: ['1099101, the lowest tied value', '1099202, the highest tied value', 'Either one, not guaranteed', 'NULL, because of the tie']
+        answer: 0
+        optionFeedback:
+          '1': '`deterministic=True` picks the **lowest** of the tied values.'
+          '2': 'That is what `deterministic=False` (the default) is allowed to do: return any of them.'
+          '3': 'A tie still returns one of the tied values.'
+        explanation: '[[most-frequent-value|mode]] with `deterministic=True` breaks ties by taking the smallest value.'
+      - prompt: |
+          In the evening, 3 requests have cik NULL and 2 have cik 1099303. What does `F.mode('cik')` return?
+        options: ['1099303', 'NULL', 'An error, because of the NULLs', 'Either one, not guaranteed']
+        answer: 0
+        optionFeedback:
+          '1': '`mode` ignores NULLs. (A `groupBy` count, by contrast, does make NULL a group, and it would win.)'
+          '2': 'Aggregations skip NULLs; they do not fail on them.'
+          '3': 'It is not a tie once NULLs are ignored: 1099303 is the only value left.'
+        explanation: 'Like `count` and `countDistinct`, `mode` skips [[null-value|NULLs]].'
+    explanation: |
+      [[max-by]] returns the value from **a** row with the largest count; with a tie it may be either. For a
+      reproducible answer, use `row_number()` with a [[tie-break]] or `mode(..., deterministic=True)`.
+
+  # =================================================================== joins
+  - id: inner-rows
+    type: numeric
+    skills: [join-types]
+    difficulty: 1
+    tags: [math]
+    generator: joinQ
+    lessonRef: { tab: math-code, id: join-count-articles }
+    prompt: |
+      `phl = events.filter((F.col('Actor1Code') == 'PHL') | (F.col('Actor2Code') == 'PHL'))`, then
+      `mentions.join(phl, 'GlobalEventID').count()`. What does it print?
+
+      **events**
+
+      {=events}
+
+      **mentions**
+
+      {=mentions}
+    answer: { var: inner, tol: 0 }
+    hints:
+      - First list the event ids with PHL on either side.
+      - Then count the mention rows whose `GlobalEventID` is in that list.
+    explanation: |
+      {=phlCount} events involve PHL; {=inner} of the {=total} mention rows point at one of them.
+
+  - id: articles-numeric
+    type: numeric
+    skills: [join-types]
+    difficulty: 2
+    tags: [math]
+    generator: joinQ
+    lessonRef: { tab: math-code, id: join-count-articles }
+    prompt: |
+      After the same inner join with the PHL events, what does
+      `F.countDistinct('MentionIdentifier')` give for **{=source}**?
+
+      **events**
+
+      {=events}
+
+      **mentions**
+
+      {=mentions}
+    answer: { var: sArticles, tol: 0 }
+    hints:
+      - Keep only {=source}'s mentions of PHL events.
+      - An article that mentions two PHL events appears twice; count it once.
+    explanation: |
+      {=source} keeps {=sMentions} rows after the join but only {=sArticles} different articles.
+
+  - id: tone-hand
+    type: hand-calc
+    skills: [join-types]
+    difficulty: 3
+    tags: [math]
+    generator: joinQ
+    lessonRef: { tab: math-code, id: join-count-articles }
+    prompt: |
+      Average tone per source the safe way: inner join with the PHL events, average `MentionDocTone` per article,
+      then average those per source. Work it for **{=source}**.
+
+      **events**
+
+      {=events}
+
+      **mentions**
+
+      {=mentions}
+    steps:
+      - prompt: How many PHL articles does {=source} have?
+        answer: { var: sArticles, tol: 0 }
+        hint: Count distinct addresses among its rows that matched a PHL event.
+      - prompt: What is the average of their per-article tones? (2 decimal places)
+        answer: { var: tone, tol: 0.01 }
+        hint: An article's rows all carry the same tone; use it once per article.
+    hints:
+      - List {=source}'s matching rows, then group them by article.
+    explanation: |
+      {=sArticles} articles with tones {=sTones}; their average is {=tone|2}. Averaging the joined rows instead gives
+      {=naive|2}, because an article with two rows counts twice.
+
+  - id: tone-find-error
+    type: find-error
+    skills: [join-types]
+    difficulty: 3
+    tags: [math]
+    generator: toneErrorQ
+    lessonRef: { tab: intuition, id: joins }
+    prompt: |
+      A classmate computed **{=source}**'s average tone over its PHL articles. Find the first wrong step.
+
+      **events**
+
+      {=events}
+
+      **mentions**
+
+      {=mentions}
+    steps: '@steps'
+    wrong: '@wrong'
+    fixPrompt: What should the average tone be? (2 decimal places)
+    fix: { var: tone, tol: 0.01 }
+    explanation: |
+      Step 3 averages rows, so the article that mentions two PHL events is counted twice. Average per article
+      ({=sTones}) to get {=tone|2}.
+
+  - id: join-match
+    type: match
+    skills: [join-types]
+    difficulty: 1
+    tags: [intuition]
+    lessonRef: { tab: intuition, id: joins }
+    prompt: '`mentions.join(phl, ''GlobalEventID'', how)`. Match each `how` to what it returns.'
+    pairs:
+      - ["`'inner'`", 'Only mentions with a matching event, with the columns of both tables']
+      - ["`'left'`", 'Every mention; event columns are NULL where nothing matches']
+      - ["`'left_semi'`", 'Only mentions with a matching event, mention columns only']
+    explanation: '[[join]] (inner) pairs rows; [[left-join]] keeps all left rows; [[left-semi-join]] only filters the left table.'
+
+  - id: join-type-mcq
+    type: mcq
+    skills: [join-types]
+    difficulty: 2
+    tags: [intuition]
+    lessonRef: { tab: intuition, id: joins }
+    prompt: |
+      `phl` should have one row per event, but a bad union left event 1001 in it twice. 13 mentions match PHL
+      events, 2 of them event 1001. What do the inner and the left semi join return?
+    options: ['15 and 13 rows', '13 and 13 rows', '15 and 15 rows', '13 and 11 rows']
+    answer: 0
+    optionFeedback:
+      '1': 'The inner join pairs each mention with **every** matching row, so the duplicate doubles those 2 mentions.'
+      '2': 'A semi join only asks "is there a match?"; duplicates on the right do not add rows.'
+      '3': 'Neither join removes mentions because of a duplicate.'
+    variants:
+      - prompt: You only want the mentions of PHL events, with the mention columns and no duplicates. Which join?
+        options: ["`how='left_semi'`", "`how='inner'`", "`how='left'`", "`how='outer'`"]
+        answer: 0
+        optionFeedback:
+          '1': 'Inner also adds the event columns, and repeats a mention if the right side has a duplicate key.'
+          '2': 'A left join keeps every mention, PHL or not.'
+          '3': 'An outer join keeps unmatched rows from both sides.'
+        explanation: '[[left-semi-join|left_semi]] filters the left table by the existence of a match.'
+      - prompt: |
+          You need the `EventRootCode` of each PHL mention. Which join gives you that column?
+        options: ["`how='inner'`", "`how='left_semi'`", "`how='left_anti'`", 'None: joins never add columns']
+        answer: 0
+        optionFeedback:
+          '1': 'A semi join returns only the left columns.'
+          '2': 'An anti join keeps mentions **without** a match, and only the left columns.'
+          '3': 'Inner and left joins add the right table''s columns.'
+        explanation: 'Only joins that pair rows (inner, left) bring columns over from the right table.'
+    explanation: |
+      An inner [[join]] returns one row per matching pair; a [[left-semi-join]] returns each matching left row once,
+      with left columns only.
+
+  # =================================================================== join pitfalls
+  - id: left-filter
+    type: numeric
+    skills: [join-pitfalls]
+    difficulty: 3
+    tags: [math]
+    generator: joinQ
+    lessonRef: { tab: intuition, id: join-traps }
+    prompt: |
+      `left = mentions.join(events, 'GlobalEventID', 'left')`, then
+      `left.filter(F.col('EventRootCode') != '{=filterCode}').count()`. What does it print?
+
+      **events**
+
+      {=events}
+
+      **mentions**
+
+      {=mentions}
+    answer: { var: leftAfter, tol: 0 }
+    hints:
+      - The left join keeps every mention; a mention of a missing event gets NULL in `EventRootCode`.
+      - "`NULL != '{=filterCode}'` is NULL, not true, so the filter drops that row too."
+    explanation: |
+      The left join has {=leftBefore} rows, {=nullRows} with a NULL code. The filter drops the rows with code
+      {=filterCode} **and** the NULL rows, leaving {=leftAfter}. Keeping NULLs needs
+      `| F.col('EventRootCode').isNull()`.
+
+  - id: keys-fill
+    type: code-fill
+    skills: [join-pitfalls]
+    difficulty: 2
+    tags: [code]
+    lessonRef: { tab: math-code, id: join-safely }
+    prompt: The events call their key `EventRootCode`; the lookup table `cameo` calls it `code`. Join them, keeping every event.
+    code: |
+      phl.join(cameo, phl.__BLANK_1__ == cameo.__BLANK_2__, '__BLANK_3__')
+    blanks:
+      '1': { accept: ['EventRootCode'], hint: 'The left table''s key.' }
+      '2': { accept: ['code'], hint: 'The right table''s key.' }
+      '3': { accept: ['left', 'left_outer', 'leftouter'], hint: 'Keep every left row.' }
+    hints:
+      - With different names you cannot pass one string; write an equality between two columns.
+    explanation: |
+      A condition `phl.EventRootCode == cameo.code` joins keys with different names; both columns stay in the
+      result. `'left'` keeps events whose code is missing from `cameo`.
+
+  - id: ambiguous-multi
+    type: multi
+    skills: [join-pitfalls]
+    difficulty: 2
+    tags: [code]
+    lessonRef: { tab: math-code, id: join-safely }
+    prompt: |
+      `both = mentions.join(events, mentions.GlobalEventID == events.GlobalEventID)` and then
+      `both.select('GlobalEventID')` fails with `AMBIGUOUS_REFERENCE`. Which changes fix it? (Pick all.)
+    options:
+      - "Join on the name instead: `mentions.join(events, 'GlobalEventID')`"
+      - "Name the side: `both.select(mentions.GlobalEventID)`"
+      - "Add `.distinct()` before the select"
+      - "Use `how='left'` instead of the default"
+    answer: [0, 1]
+    optionFeedback:
+      '0': 'Joining on the column name keeps a single `GlobalEventID` column.'
+      '1': 'A column object from one DataFrame says which of the two you mean.'
+      '2': '`distinct` removes duplicate rows, not duplicate column names.'
+      '3': 'Every join written with a condition keeps both key columns, whatever `how` is.'
+    explanation: |
+      A join written as a condition keeps both key columns, so the bare name is an [[ambiguous-reference]]. Join on
+      the name, or say which side.
+
+  - id: filter-two-tier
+    type: two-tier
+    skills: [join-pitfalls]
+    difficulty: 2
+    tags: [intuition]
+    lessonRef: { tab: intuition, id: join-traps }
+    prompt: |
+      A left join of 17 mentions with all events keeps all 17; one mention points at an event that is not in the
+      table. You then filter `EventRootCode != '04'`, and 5 of the 16 matched rows have code `'04'`. How many rows are left?
+    options: ['11', '12', '17', '5']
+    answer: 0
+    optionFeedback:
+      '1': 'The unmatched row has `EventRootCode` NULL, and the filter drops it too.'
+      '2': 'The filter does remove the 5 rows with code 04.'
+      '3': 'That is how many rows have code 04, the rows that are removed.'
+    reasons:
+      - 'A comparison with NULL is never true, so the NULL row fails the filter as well'
+      - 'Left joins drop unmatched rows before any filter'
+      - 'NULL counts as different from 04, so the NULL row is kept'
+      - 'Spark moves the filter before the join, which changes the row count'
+    reasonAnswer: 0
+    reasonFeedback:
+      '1': 'The left join kept the unmatched row; the filter removed it afterwards.'
+      '2': '`NULL != ''04''` is NULL, not true, and a filter keeps only rows where the test is true.'
+      '3': 'Spark only moves a filter when the result stays the same.'
+    explanation: '17 − 5 − 1 = 11. A filter on a right-side column after a [[left-join]] silently drops the unmatched rows.'
+
+  - id: broadcast-mcq
+    type: mcq
+    skills: [join-pitfalls]
+    difficulty: 2
+    tags: [intuition]
+    lessonRef: { tab: intuition, id: join-traps }
+    prompt: |
+      `mentions` has billions of rows; the PHL events fit in memory. What does
+      `mentions.join(F.broadcast(phl), 'GlobalEventID')` change?
+    options:
+      - 'The plan: Spark copies phl to every executor, so mentions is not shuffled. The rows are the same.'
+      - 'The result: rows of phl without a mention are added'
+      - 'The result: each mention is kept once, as in a semi join'
+      - 'Nothing at all: hints are ignored for DataFrames'
+    answer: 0
+    optionFeedback:
+      '1': 'A hint never changes what a join returns, only how it is run.'
+      '2': 'That is a semi join, a different join type.'
+      '3': 'The real plan changes from `SortMergeJoin` to `BroadcastHashJoin`.'
+    variants:
+      - prompt: 'Where does the broadcast hint go in Spark SQL?'
+        options:
+          - '`SELECT /*+ BROADCAST(e) */ ... FROM mentions m JOIN events e ON ...`'
+          - '`SELECT ... FROM mentions m BROADCAST JOIN events e ON ...`'
+          - '`SELECT ... FROM mentions m JOIN events e ON ... WITH BROADCAST`'
+          - '`BROADCAST TABLE events; SELECT ...`'
+        answer: 0
+        optionFeedback:
+          '1': 'There is no `BROADCAST JOIN` keyword; the hint is a special comment.'
+          '2': '`WITH` starts a CTE at the front of a query; it is not a hint.'
+          '3': 'There is no such statement; the hint sits right after SELECT.'
+        explanation: 'A hint is a comment that starts with `/*+`, right after `SELECT`, naming the alias of the small table.'
+      - prompt: 'Which table should you broadcast?'
+        options: ['The small one, which fits in each executor''s memory', 'The big one, so that it is split evenly', 'Both', 'Whichever comes first in the join']
+        answer: 0
+        optionFeedback:
+          '1': 'Copying a huge table to every executor is exactly what broadcasting must avoid.'
+          '2': 'Broadcasting both makes no sense: one side must stay split.'
+          '3': 'Position does not matter; size does.'
+        explanation: 'Broadcast the small side; the big side stays where it is and is never shuffled.'
+    explanation: |
+      A [[broadcast-join]] sends the small table to every executor; the big table is matched where it already is.
+      The rows returned are the same.
+
+  # =================================================================== SQL
+  - id: having-mcq
+    type: mcq
+    skills: [sql-queries]
+    difficulty: 1
+    tags: [code]
+    lessonRef: { tab: intuition, id: in-sql }
+    prompt: 'Keep only sources with at least 3 different articles. Which query works?'
+    options:
+      - "`SELECT MentionSourceName, COUNT(DISTINCT MentionIdentifier) AS articles FROM mentions GROUP BY MentionSourceName HAVING COUNT(DISTINCT MentionIdentifier) >= 3`"
+      - "`SELECT MentionSourceName, COUNT(DISTINCT MentionIdentifier) AS articles FROM mentions WHERE COUNT(DISTINCT MentionIdentifier) >= 3 GROUP BY MentionSourceName`"
+      - "`SELECT MentionSourceName, COUNT(DISTINCT MentionIdentifier) AS articles FROM mentions GROUP BY MentionSourceName WHERE articles >= 3`"
+      - "`SELECT MentionSourceName, COUNT(*) >= 3 AS articles FROM mentions GROUP BY MentionSourceName`"
+    answer: 0
+    optionFeedback:
+      '1': '`WHERE` runs before grouping; an aggregate there fails with `INVALID_WHERE_CONDITION`.'
+      '2': '`WHERE` cannot come after `GROUP BY`; that is a syntax error.'
+      '3': 'That returns every source with a true/false column instead of filtering, and counts rows, not articles.'
+    variants:
+      - prompt: 'Why does `WHERE COUNT(DISTINCT MentionIdentifier) >= 3` fail?'
+        options:
+          - 'WHERE filters rows before the groups exist, so it cannot use an aggregate'
+          - 'COUNT(DISTINCT ...) is not allowed anywhere in Spark SQL'
+          - 'Numbers must be quoted in WHERE'
+          - 'WHERE must come after GROUP BY'
+        answer: 0
+        optionFeedback:
+          '1': 'COUNT(DISTINCT ...) works in SELECT and HAVING.'
+          '2': 'Numbers are written without quotes.'
+          '3': 'WHERE comes before GROUP BY; HAVING comes after.'
+        explanation: '[[having|HAVING]] filters the groups after the aggregates are computed.'
+      - prompt: 'A window result `rn` is defined in the SELECT list. How do you keep only `rn = 1`?'
+        options:
+          - 'Compute it in a CTE, then `SELECT ... FROM that_cte WHERE rn = 1`'
+          - 'Add `WHERE rn = 1` to the same SELECT'
+          - 'Add `HAVING rn = 1` without a GROUP BY'
+          - 'Add `LIMIT 1` to the query'
+        answer: 0
+        optionFeedback:
+          '1': '`WHERE` runs before the SELECT list, so `rn` does not exist yet: UNRESOLVED_COLUMN.'
+          '2': 'HAVING filters groups by aggregates; it does not see window results.'
+          '3': 'LIMIT 1 keeps one row for the whole result, not one per group.'
+        explanation: 'A [[cte]] turns the window result into a column the next step can filter.'
+    explanation: |
+      Row filters go in `WHERE` (before grouping); group filters with an aggregate go in [[having|HAVING]] (after).
+
+  - id: sql-order
+    type: order
+    skills: [sql-queries]
+    difficulty: 1
+    tags: [code]
+    lessonRef: { tab: math-code, id: sql-cte }
+    prompt: Put the parts of one Spark SQL query in the order they are written.
+    items:
+      - "`WITH articles AS (...)`"
+      - "`SELECT MentionSourceName, COUNT(*) AS Articles`"
+      - "`FROM articles`"
+      - "`GROUP BY MentionSourceName`"
+      - "`HAVING COUNT(*) >= 2`"
+      - "`ORDER BY Articles DESC`"
+      - "`LIMIT 3`"
+    explanation: 'CTEs first, then SELECT ... FROM, WHERE, GROUP BY, HAVING, ORDER BY and LIMIT last.'
+
+  - id: sql-rownum-fill
+    type: code-fill
+    skills: [sql-queries]
+    difficulty: 2
+    tags: [code]
+    lessonRef: { tab: math-code, id: sql-cte }
+    prompt: Keep the top EventRootCode per source (most articles, then the smallest code).
+    lang: sql
+    code: |
+      WITH ranked AS (
+          SELECT *, __BLANK_1__() OVER (PARTITION BY __BLANK_2__
+                                       ORDER BY n DESC, EventRootCode) AS rn
+          FROM counts
+      )
+      SELECT * FROM ranked WHERE __BLANK_3__
+    blanks:
+      '1': { accept: ['ROW_NUMBER', 'row_number'], hint: 'One row gets 1 per window.' }
+      '2': { accept: ['MentionSourceName'], hint: 'One window per source.' }
+      '3': { accept: ['rn = 1', 'rn=1', 'rn == 1'], hint: 'Filter the column made in the CTE.' }
+    hints:
+      - "This is the SQL form of `Window.partitionBy(...).orderBy(...)`."
+    explanation: '`ROW_NUMBER() OVER (PARTITION BY MentionSourceName ORDER BY n DESC, EventRootCode)` in a [[cte]], then `WHERE rn = 1` outside it.'
+
+  - id: quote-bug-mcq
+    type: mcq
+    skills: [sql-queries]
+    difficulty: 2
+    tags: [code]
+    lessonRef: { tab: intuition, id: in-sql }
+    prompt: |
+      ```python
+      def actor_count(actor):
+          return f"SELECT COUNT(*) AS n FROM events WHERE Actor1Code = {actor}"
+      spark.sql(actor_count('PHL'))
+      ```
+      What happens?
+    options:
+      - 'UNRESOLVED_COLUMN: SQL reads PHL as a column name, because the text has no quotes around it'
+      - 'It counts the PHL events'
+      - 'It counts 0 rows, because PHL is not a number'
+      - 'A Python NameError, because PHL is not defined'
+    answer: 0
+    optionFeedback:
+      '1': 'The f-string writes `Actor1Code = PHL`, without quotes, so SQL never sees the text PHL.'
+      '2': 'SQL stops with an error before counting anything.'
+      '3': 'Python only passes the string ''PHL'' into the f-string; the error comes from Spark.'
+    variants:
+      - prompt: 'Which return line makes `actor_count(''PHL'')` work?'
+        options:
+          - 'Put single quotes around the value inside the f-string: `... Actor1Code = ''{actor}''`'
+          - 'Drop the `f` in front of the string'
+          - 'Put backticks around `{actor}` inside the f-string'
+          - 'Switch the outer double quotes to single quotes'
+        answer: 0
+        optionFeedback:
+          '1': 'Without the `f`, the braces themselves are sent to SQL as text, not the value.'
+          '2': 'Backticks make a **name**, so SQL still looks for a column called PHL.'
+          '3': 'The outer quotes are Python''s; the SQL text still has no quotes around PHL.'
+        explanation: 'Text values in SQL need single quotes inside the string: `''{actor}''`.'
+      - prompt: 'What does `type(source_tone(''PHL''))` print, for a function that returns the query?'
+        options: ["`<class 'str'>`", "`<class 'pyspark.sql.dataframe.DataFrame'>`", '`None`', "`<class 'pyspark.sql.column.Column'>`"]
+        answer: 0
+        optionFeedback:
+          '1': 'It returns the text; `spark.sql(...)` is what turns text into a DataFrame.'
+          '2': 'A function with `return f"""..."""` returns that text.'
+          '3': 'Nothing here builds a Column.'
+        explanation: 'The function builds SQL text; `spark.sql` runs it.'
+    explanation: |
+      A function that returns [[sql]] text is just Python string building. Values meant as text need quotes in the SQL;
+      names with spaces need [[backticks]].
+
+  # =================================================================== transfer (new scenarios)
+  - id: transfer-shifts
+    type: mcq
+    skills: [day-part-buckets]
+    difficulty: 2
+    tags: [application]
+    lessonRef: { tab: intuition, id: day-parts }
+    prompt: |
+      A hospital labels emergency visits by nurse shift: day 7–14, evening 15–22, night otherwise. A colleague writes
+      `F.when(hour < 15, 'day').when(hour < 23, 'evening').otherwise('night')`. What goes wrong?
+    options:
+      - 'Visits at 0–6 are labelled day, because hour < 15 catches them first'
+      - 'Nothing: the chain gives the same labels'
+      - 'Visits at 22 are labelled night'
+      - 'Every visit becomes NULL, because otherwise needs a column'
+    answer: 0
+    optionFeedback:
+      '1': 'Check an early-morning visit: 3 < 15, so the first rule fires.'
+      '2': '22 < 23, so 22 is evening, as it should be.'
+      '3': '`otherwise` takes a plain value; nothing becomes NULL.'
+    variants:
+      - prompt: |
+          A ride-hailing team labels pickups by local hour: rush 7–9 and 17–19, regular otherwise. Times are stored
+          as text with a `+08:00` offset, and the session runs in UTC. Which hour should they bucket?
+        options:
+          - "`F.substring('pickup_time', 12, 2).cast('int')`"
+          - "`F.hour(F.to_timestamp('pickup_time'))`"
+          - "`F.hour(F.current_timestamp())`"
+          - "`F.minute('pickup_time')`"
+        answer: 0
+        optionFeedback:
+          '1': 'That is the UTC hour, 8 hours behind Manila clocks.'
+          '2': 'That is the time the query runs, not the pickup.'
+          '3': 'Minutes do not decide the bucket.'
+        explanation: 'The local hour is in the text; read it as text, or set the session time zone to the local zone first.'
+    explanation: |
+      `F.when` tries its conditions in order and the first true one wins, so each condition must exclude the hours
+      an earlier one should not catch, and the hour must be the local one.
+
+  - id: transfer-orders
+    type: mcq
+    skills: [join-types]
+    difficulty: 2
+    tags: [application]
+    lessonRef: { tab: intuition, id: joins }
+    prompt: |
+      An online shop joins `orders` (one row per order line) with `customers` on `customer_id` to count, per city,
+      how many customers ordered. Which aggregation gives that?
+    options:
+      - "`F.countDistinct('customer_id')`"
+      - "`F.count('*')`"
+      - "`F.count('customer_id')`"
+      - "`F.sum('customer_id')`"
+    answer: 0
+    optionFeedback:
+      '1': 'That counts order lines: a customer with 5 lines counts 5 times.'
+      '2': 'Same problem: every order line has a customer_id.'
+      '3': 'Adding up ids gives a meaningless number.'
+    variants:
+      - prompt: |
+          The shop wants every customer, including those who never ordered, with their number of orders (0 for none).
+          Which join?
+        options:
+          - "`customers.join(orders, 'customer_id', 'left')`, then count a column from orders"
+          - "`customers.join(orders, 'customer_id')`"
+          - "`customers.join(orders, 'customer_id', 'left_semi')`"
+          - "`orders.join(customers, 'customer_id', 'left_semi')`"
+        answer: 0
+        optionFeedback:
+          '1': 'An inner join drops customers with no orders.'
+          '2': 'A semi join keeps only customers **with** orders.'
+          '3': 'That keeps orders, and only their columns.'
+        explanation: 'A [[left-join]] keeps every customer; `count` of an orders column gives 0 where the right side is NULL.'
+    explanation: |
+      After a [[join]], rows repeat for every match. Count the thing you mean with [[count-distinct]], and pick the
+      join that keeps the rows you need.
+
+  - id: transfer-library
+    type: mcq
+    skills: [top-per-group, rank-ties]
+    difficulty: 2
+    tags: [application]
+    lessonRef: { tab: intuition, id: ties }
+    prompt: |
+      A library network lists the most borrowed title per branch. One branch has two titles tied at 40 loans, and
+      the report must show both. Which column should it filter to 1?
+    options:
+      - '`rank()` over a window per branch ordered by loans, descending'
+      - '`row_number()` over the same window'
+      - '`F.max_by(''title'', ''loans'')` per branch'
+      - "`F.mode('title', deterministic=True)` per branch"
+    answer: 0
+    optionFeedback:
+      '1': '`row_number` gives only one of the tied titles the number 1.'
+      '2': '`max_by` returns one value per group.'
+      '3': '`mode` also returns one value, the lowest when deterministic.'
+    variants:
+      - prompt: |
+          The same report must show exactly one title per branch and give the same title every time it runs.
+          Which is safest?
+        options:
+          - '`row_number()` ordered by loans descending, then title ascending'
+          - '`row_number()` ordered by loans descending only'
+          - '`rank()` ordered by loans descending'
+          - '`F.max_by(''title'', ''loans'')`'
+        answer: 0
+        optionFeedback:
+          '1': 'Without a tie-break, tied titles may swap places between runs.'
+          '2': '`rank` keeps both tied titles.'
+          '3': '`max_by` has no tie-break either.'
+        explanation: 'A [[tie-break]] in the window order makes `row_number` reproducible.'
+    explanation: |
+      [[rank-function|rank]] keeps every tied winner; [[row-number]] keeps exactly one, decided by the
+      [[tie-break]].
+
+  # =================================================================== mock exam (one examQ draw per attempt)
+  - id: exam-dayparts
+    type: case
+    skills: [day-part-buckets, group-agg]
+    difficulty: 3
+    tags: [application]
+    generator: examQ
+    lessonRef: { tab: math-code, id: day-part-column }
+    prompt: |
+      `logs` ({=nLogs} requests, all in March 2025; `time` is local time with its UTC offset, read as a string):
+
+      {=logMd}
+
+      Day parts by **local** hour: morning 6–11, afternoon 12–17, evening 18–21, night otherwise. The cik is
+      `regexp_extract(uri_path, r'^/Archives/edgar/data/(\d+)/', 1)`, with `''` replaced by NULL.
+    parts:
+      - type: numeric
+        prompt: 'With `hour = F.substring(''time'', 12, 2).cast(''int'')`, how many requests does `groupBy(''day_part'').count()` give for the **{=target}**?'
+        answer: { var: localCount, tol: 0 }
+        hints:
+          - 'The local hour is the two digits after the date.'
+        explanation: '{=localCount} requests have a local hour in the {=target}.'
+      - type: numeric
+        prompt: 'A classmate used `hour = F.hour(F.to_timestamp(''time''))` in a UTC session instead. What count does their query print for the **{=target}**?'
+        answer: { var: utcCount, tol: 0 }
+        hints:
+          - 'Add 5 to a `-05:00` hour and 4 to a `-04:00` hour, wrapping past midnight, then apply the same rules.'
+        explanation: 'With UTC hours, {=utcCount} requests land in the {=target}, instead of {=localCount}.'
+      - type: numeric
+        prompt: 'What does `F.countDistinct(''cik'')` give for the **{=target}** (local hours)?'
+        answer: { var: ciks, tol: 0 }
+        hints:
+          - '`/cgi-bin/` pages have no cik (NULL); repeated ciks count once.'
+        explanation: 'The {=target} has {=rowsInPart} requests, {=withCik} with a cik, and {=ciks} different ciks.'
+    hints:
+      - Write the local hour and the day part next to every row first.
+    explanation: |
+      Local hours put {=localCount} requests in the {=target}; UTC hours would put {=utcCount} there. The part has
+      {=ciks} different non-NULL ciks.
+
+  - id: exam-top
+    type: case
+    skills: [top-per-group, rank-ties]
+    difficulty: 3
+    tags: [application]
+    generator: examQ
+    lessonRef: { tab: math-code, id: top-cik-window }
+    prompt: |
+      Same `logs`:
+
+      {=logMd}
+
+      The pipeline: day part from the **local** hour (morning 6–11, afternoon 12–17, evening 18–21, night
+      otherwise), cik by `regexp_extract`, `replace('', None)`, `dropna(subset=['cik'])`,
+      `groupBy('day_part', 'cik').count()`, then a window `Window.partitionBy('day_part')`.
+    parts:
+      - type: numeric
+        prompt: 'With `F.row_number()` over `orderBy(F.desc(''count''), ''cik'')`, which cik has `rn = 1` in the **{=target}**?'
+        answer: { var: top, tol: 0.5 }
+        hints:
+          - 'Count each cik inside the {=target} only; break a tie by the smaller cik.'
+        explanation: '{=tied} tie at {=topCount} requests; the smallest, {=top}, gets row number 1.'
+      - type: numeric
+        prompt: 'With `F.rank()` over `orderBy(F.desc(''count''))` and `filter(''rank = 1'')` instead, how many rows does the **{=target}** keep?'
+        answer: { var: nTied, tol: 0 }
+        hints:
+          - 'rank gives every tied row the same number.'
+        explanation: 'Every cik tied at the top ({=tied}) gets rank 1: {=nTied} rows.'
+    hints:
+      - 'Make the (day_part, cik) counts for the {=target} first.'
+    explanation: |
+      The {=target}'s counts:
+
+      {=countsMd}
+
+      `row_number` with the cik tie-break keeps {=top}; `rank` keeps all {=nTied} tied ciks.
+
+  - id: exam-joins
+    type: case
+    skills: [join-types, join-pitfalls]
+    difficulty: 3
+    tags: [application]
+    generator: examQ
+    lessonRef: { tab: math-code, id: join-count-articles }
+    prompt: |
+      **events**
+
+      {=evMd}
+
+      **mentions** (one row each time an article mentions an event)
+
+      {=mnMd}
+
+      `phl = events.filter((F.col('Actor1Code') == 'PHL') | (F.col('Actor2Code') == 'PHL'))` and
+      `joined = mentions.join(phl, 'GlobalEventID')`.
+    parts:
+      - type: numeric
+        prompt: 'What does `joined.count()` print?'
+        answer: { var: inner, tol: 0 }
+        hints:
+          - 'List the PHL event ids, then count the mentions that point at one of them.'
+        explanation: 'PHL events: {=phlIds}. {=inner} of the {=total} mentions point at one of them.'
+      - type: numeric
+        prompt: 'In `joined`, what does `F.countDistinct(''MentionIdentifier'')` give for **{=source}**?'
+        answer: { var: sArticles, tol: 0 }
+        hints:
+          - 'Count different article addresses, not rows.'
+        explanation: '{=source} has {=sMentions} joined rows but {=sArticles} different articles.'
+      - type: numeric
+        prompt: 'Average `MentionDocTone` per article first, then average those per source. What is **{=source}**''s result? (2 decimal places)'
+        answer: { var: tone, tol: 0.01 }
+        hints:
+          - 'Use each article''s tone once.'
+        explanation: 'Article tones {=sTones}: their mean is {=tone|2}. Averaging the joined rows would give {=naive|2}.'
+      - type: numeric
+        prompt: '`left = mentions.join(events, ''GlobalEventID'', ''left'')`. What does `left.filter(F.col(''EventRootCode'') != ''{=filterCode}'').count()` print?'
+        answer: { var: leftAfter, tol: 0 }
+        hints:
+          - 'A mention of an event that is not in `events` gets EventRootCode NULL, and NULL != anything is not true.'
+        explanation: 'The left join has {=leftBefore} rows, {=nullRows} with NULL; dropping code {=filterCode} and the NULL rows leaves {=leftAfter}.'
+    hints:
+      - Mark each mention with its event's actors and root code first.
+    explanation: |
+      Inner join: {=inner} rows. {=source}: {=sArticles} articles, average tone {=tone|2}. Left join then filter:
+      {=leftAfter} rows, because the unmatched rows fail the filter.
+
+  - id: exam-having
+    type: mcq
+    skills: [sql-queries]
+    difficulty: 2
+    tags: [code]
+    generator: examQ
+    lessonRef: { tab: intuition, id: in-sql }
+    prompt: |
+      **mentions**
+
+      {=mnMd}
+
+      Which query returns the sources with **at least {=minArt}** different articles (over all mentions)?
+    options:
+      - '`SELECT MentionSourceName, COUNT(DISTINCT MentionIdentifier) AS articles FROM mentions GROUP BY MentionSourceName HAVING COUNT(DISTINCT MentionIdentifier) >= 2`'
+      - '`SELECT MentionSourceName, COUNT(DISTINCT MentionIdentifier) AS articles FROM mentions WHERE COUNT(DISTINCT MentionIdentifier) >= 2 GROUP BY MentionSourceName`'
+      - '`SELECT MentionSourceName, COUNT(*) AS articles FROM mentions GROUP BY MentionSourceName HAVING COUNT(*) >= 2`'
+      - '`SELECT MentionSourceName, COUNT(DISTINCT MentionIdentifier) AS articles FROM mentions GROUP BY MentionSourceName WHERE articles >= 2`'
+    answer: 0
+    optionFeedback:
+      '1': 'An aggregate in WHERE fails with INVALID_WHERE_CONDITION: WHERE runs before the groups exist.'
+      '2': 'COUNT(*) counts mention rows; an article that mentions two events would count twice.'
+      '3': 'WHERE cannot follow GROUP BY; that is a syntax error.'
+    explanation: |
+      Group filters with an aggregate go in [[having|HAVING]]; count articles with COUNT(DISTINCT ...). Here that
+      keeps {=havingKept} sources.
+
+  - id: exam-ident
+    type: code-fill
+    skills: [rank-ties, join-types]
+    difficulty: 2
+    tags: [code]
+    generator: examQ
+    lang: text
+    lessonRef: { tab: intuition, id: ties }
+    prompt: 'Name the function or join type (one word each, as written in PySpark).'
+    code: |
+      Numbers the rows of each window 1, 1, 3 when the first two tie: __BLANK_1__
+      Numbers them 1, 1, 2 instead: __BLANK_2__
+      The join type that keeps only matching left rows and none of the right columns: how='__BLANK_3__'
+      The aggregation that returns the value of one column from the row where another is largest: F.__BLANK_4__
+    blanks:
+      '1': { accept: ['rank', 'rank()', 'F.rank'], hint: 'r…' }
+      '2': { accept: ['dense_rank', 'dense_rank()', 'F.dense_rank'], hint: 'd…' }
+      '3': { accept: ['left_semi', 'leftsemi', 'semi'], hint: 'l…' }
+      '4': { accept: ['max_by'], hint: 'm…' }
+    explanation: '[[rank-function|rank]] skips after ties, [[dense-rank]] does not; `left_semi` only filters; [[max-by]] picks from the top row.'
+
+  - id: exam-ambiguous
+    type: mcq
+    skills: [join-pitfalls]
+    difficulty: 2
+    tags: [code]
+    generator: examQ
+    lessonRef: { tab: intuition, id: join-traps }
+    prompt: |
+      `both = mentions.join(events, mentions.GlobalEventID == events.GlobalEventID)`, then
+      `both.select('GlobalEventID', 'EventRootCode').show()`. What happens?
+    options:
+      - 'AMBIGUOUS_REFERENCE: two columns are called GlobalEventID'
+      - 'It shows the mentions'' GlobalEventID and the code'
+      - 'It shows both GlobalEventID columns and the code'
+      - 'UNRESOLVED_COLUMN: GlobalEventID was dropped by the join'
+    answer: 0
+    optionFeedback:
+      '1': 'Spark does not guess which of the two you mean.'
+      '2': 'A select by a shared name is refused, not expanded.'
+      '3': 'A join written as a condition keeps both key columns; nothing is dropped.'
+    explanation: 'Join on the name, `mentions.join(events, ''GlobalEventID'')`, or select `mentions.GlobalEventID`. See [[ambiguous-reference]].'
