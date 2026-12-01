@@ -1,0 +1,797 @@
+scenes:
+  # ------------------------------------------------------------------------------------------
+  - id: every-action-reruns
+    title: Every action starts from scratch
+    goal: You ask Spark the same kind of question three times. Does it remember any of the work between questions?
+    skills: [recompute]
+    data: [taxi12]
+    state: { counterUpTo: 0 }
+    derive:
+      - { fn: tripsView, in: { table: '@taxi12', cols: [PULocationID, trip_distance, fare_amount] }, out: tv }
+      - { fn: counterSheet, in: { upTo: '@counterUpTo', through: 3 }, out: cs }
+      - { fn: realCell, in: { key: acc.setup }, out: setup }
+      - { fn: realCells, in: { keys: [acc.a1] }, out: first }
+      - { fn: realCells, in: { keys: [acc.a2, acc.a3] }, out: more }
+    stage:
+      - id: trips
+        widget: Matrix
+        props: { rows: '@tv.rows', cols: '@tv.cols', values: '@tv.values', rowHeader: trip, title: 'trips: the 12 lesson trips (3 of 10 columns)' }
+      - id: setup-code
+        widget: Code
+        hidden: true
+        props: { source: '@setup.code', lang: python, title: 'A UDF that counts its own calls' }
+      - id: first-out
+        widget: Text
+        hidden: true
+        props: { body: '@first.md' }
+      - id: sheet
+        widget: Matrix
+        region: side
+        hidden: true
+        props: { rows: '@cs.rows', cols: '@cs.cols', values: '@cs.values', rowHeader: action, title: 'UDF calls per action' }
+      - id: player
+        widget: StepPlayer
+        region: bottom
+        hidden: true
+        props: { fn: counterWalk, in: { from: 0, to: 3 }, roles: { sheet: sheet }, speed: 1 }
+      - id: more-out
+        widget: Text
+        hidden: true
+        props: { body: '@more.md' }
+      - id: beyond
+        widget: Callout
+        region: side
+        hidden: true
+        props: { kind: beyond, title: Not in the notebook, body: 'The counting UDF is our addition, so you can **see** each rerun. Every output here is a real run (PySpark 4.0.5, local).' }
+    beats:
+      - say: |
+          Here are 12 real taxi trips as a **DataFrame** called `trips`: a table whose rows Spark can spread over
+          many computers. Each row is one trip: where it started, how far it went, and the fare.
+        define: [dataframe]
+      - say: |
+          Commands come in two kinds. A **transformation** such as `withColumn` or `filter` describes a new table and
+          returns at once. An **action** such as `count()` or `show()` asks for an answer, so Spark must do the work.
+        define: [transformation, action]
+      - say: |
+          Spark waits as long as it can: transformations are only written down, and the work happens when an action
+          asks. This habit is called **lazy evaluation**.
+        define: [lazy-evaluation]
+      - say: |
+          To watch the work, we add a column with a **user-defined function (UDF)**, our own Python function run on
+          every row. Each call adds 1 to an **accumulator**, a counter the workers can add to and we can read.
+        show: [setup-code, beyond]
+        define: [udf, accumulator]
+        gate:
+          type: predict
+          question: 'The counter reads 0. We run `tagged.filter("long").count()` once. What does the counter read now?'
+          answer: { value: 12, tol: 0 }
+          explain: The UDF ran once for each of the 12 rows. The count itself is 4 (trips over 5 miles).
+      - say: |
+          Real run: 4 long trips, counter 12. Two more actions follow: a count per group, then the same count again.
+        show: [first-out, sheet]
+        gate:
+          type: predict
+          question: What will the counter read after those two actions?
+          answer: { value: 36, tol: 0 }
+          explain: 'Each action reruns the UDF on all 12 rows: $12 + 12 + 12 = 36$.'
+      - say: |
+          Step through it. Each action replays the whole **lineage**: the recipe of steps from the CSV file to the
+          answer. Nothing from the earlier action is kept.
+        show: [player, more-out]
+        define: [lineage]
+        gate:
+          type: event
+          prompt: Play the three actions.
+          target: player
+          event: done
+      - say: Now say it back in two words.
+        gate:
+          type: practice
+          template: rerun-cloze
+      - say: Spark threw away rows it had already computed. Why might that be a sensible default?
+        gate:
+          type: reflect
+          prompt: Why doesn't Spark keep every table's rows after an action, just in case?
+          model: |
+            Most tables are used once, and big data can be far larger than the cluster's memory. Keeping every
+            intermediate table would fill memory and disk. So Spark keeps only the recipe, which is tiny, and replays it.
+            You decide which tables are worth keeping.
+    takeaway: Without a cache, every action replays the whole lineage from the file. A UDF counter makes those reruns visible.
+
+  # ------------------------------------------------------------------------------------------
+  - id: cache-fills-later
+    title: cache() waits for the next action
+    goal: If you tell Spark to keep a table, when does it actually keep it, and how much work does that save?
+    skills: [cache-basics, recompute]
+    state: { counterUpTo: 3, actions: 6, cacheAfter: -1 }
+    derive:
+      - { fn: counterSheet, in: { upTo: '@counterUpTo', through: 7 }, out: cs }
+      - { fn: realCells, in: { keys: [acc.cache] }, out: mark }
+      - { fn: realCells, in: { keys: [acc.c1, acc.c2, acc.c3] }, out: after }
+      - { fn: realCells, in: { keys: [acc.unpersist] }, out: unp }
+      - { fn: callsModel, in: { n: 12, actions: '@actions', cacheAfter: '@cacheAfter' }, out: cm }
+    stage:
+      - id: sheet
+        widget: Matrix
+        props: { rows: '@cs.rows', cols: '@cs.cols', values: '@cs.values', rowHeader: '#', title: 'The counter story, continued' }
+      - id: mark-out
+        widget: Text
+        hidden: true
+        props: { body: '@mark.md' }
+      - id: player
+        widget: StepPlayer
+        region: bottom
+        hidden: true
+        props: { fn: counterWalk, in: { from: 3, to: 7 }, roles: { sheet: sheet }, speed: 1 }
+      - id: after-out
+        widget: Text
+        hidden: true
+        props: { body: '@after.md' }
+      - id: unp-out
+        widget: Text
+        hidden: true
+        props: { body: '@unp.md' }
+      - id: nact
+        widget: Slider
+        region: side
+        hidden: true
+        props: { label: Actions, min: 1, max: 8, step: 1 }
+        bind: { value: actions }
+      - id: when-cache
+        widget: Choice
+        region: side
+        hidden: true
+        props:
+          label: 'cache() is called'
+          options:
+            - { value: -1, label: never }
+            - { value: 0, label: before action 1 }
+            - { value: 1, label: after action 1 }
+            - { value: 2, label: after action 2 }
+            - { value: 3, label: after action 3 }
+        bind: { value: cacheAfter }
+      - id: total
+        widget: Readout
+        region: side
+        hidden: true
+        props: { items: [{ label: 'UDF calls (12 rows)', value: '@cm.total', tone: accent }] }
+    beats:
+      - say: |
+          The counter is at 36. Now we call `tagged.cache()`. **cache()** asks Spark to keep this table's rows once it
+          has them, so later actions can read them instead of rerunning the recipe.
+        define: [spark-cache]
+        gate:
+          type: predict
+          question: 'Right after `tagged.cache()`, what does the counter read?'
+          options: ['0', '12', '36', '48']
+          shuffle: false
+          answer: 2
+          optionFeedback:
+            '0': 'An accumulator is never reset by `cache()`.'
+            '1': 'The counter only goes up; nothing ran.'
+            '3': '`cache()` is lazy like a transformation: it computes nothing by itself.'
+          explain: '`cache()` only marks the table. The counter stays at 36.'
+      - say: |
+          Real run: still 36. The rows will be stored on the **executors**, the workers that run the tasks, one
+          **partition** (slice of rows) at a time. They get stored by the next action.
+        show: [mark-out]
+        define: [executor, spark-partition]
+        gate:
+          type: predict
+          question: 'Three more actions follow: count, count per group, count. What will the counter read after all three?'
+          answer: { value: 48, tol: 0 }
+          explain: 'The first action fills the cache (12 more calls); the next two read it: $36 + 12 + 0 + 0 = 48$.'
+      - say: Step through the three actions.
+        show: [player]
+        gate:
+          type: event
+          prompt: Play the steps after cache().
+          target: player
+          event: done
+      - say: |
+          The real counter: 48, then 48, then 48. Only the action right after `cache()` paid. When you are done,
+          **unpersist()** frees the stored rows, and the next action recomputes (counter 60).
+        show: [after-out, unp-out]
+        define: [unpersist]
+      - say: |
+          Now try the rule yourself on 12 rows. Pick how many actions run and when `cache()` is called.
+        show: [nact, when-cache, total]
+        gate:
+          type: when
+          prompt: Make 6 actions cost only 12 UDF calls.
+          when: 'actions == 6 and cm.total == 12'
+          hint: The earlier the cache, the fewer reruns.
+      - say: 'Right: cache before the first action, and only that first action computes. Your turn with new numbers.'
+        set: { actions: 6, cacheAfter: 0 }
+        gate:
+          type: practice
+          template: calls-numeric
+    takeaway: cache() only marks a table; the next action computes and stores it, and later actions read it.
+
+  # ------------------------------------------------------------------------------------------
+  - id: where-to-keep-it
+    title: Memory, disk, or two copies?
+    goal: When Spark keeps a table, where can the rows live, and what does each choice cost?
+    skills: [storage-levels]
+    state: { level: MEMORY_ONLY }
+    derive:
+      - { fn: nbCell, in: { cell: 115 }, out: nb115 }
+      - { fn: levelInfo, in: { level: '@level' }, out: li }
+      - { fn: levelInfo, in: { level: MEMORY_AND_DISK_DESER }, out: dflt }
+      - { fn: realCell, in: { key: st.change_level }, out: twice }
+    stage:
+      - id: nb-code
+        widget: Code
+        props: { source: '@nb115.code', lang: python, title: 'The notebook: keep trips2 in memory only' }
+      - id: default-info
+        widget: Text
+        hidden: true
+        props: { body: '@dflt.md' }
+      - id: pick
+        widget: Choice
+        region: side
+        hidden: true
+        props:
+          label: Storage level
+          style: dropdown
+          options:
+            - { value: MEMORY_ONLY, label: MEMORY_ONLY }
+            - { value: MEMORY_AND_DISK, label: MEMORY_AND_DISK }
+            - { value: DISK_ONLY, label: DISK_ONLY }
+            - { value: MEMORY_ONLY_2, label: MEMORY_ONLY_2 }
+            - { value: MEMORY_AND_DISK_2, label: MEMORY_AND_DISK_2 }
+            - { value: DISK_ONLY_2, label: DISK_ONLY_2 }
+        bind: { value: level }
+      - id: pick-info
+        widget: Text
+        region: side
+        hidden: true
+        props: { body: '@li.md' }
+      - id: twice-code
+        widget: Code
+        hidden: true
+        props: { source: '@twice.code', lang: python, title: 'Asking for a second level' }
+      - id: twice-out
+        widget: Text
+        hidden: true
+        props: { body: '@twice.out' }
+    beats:
+      - say: |
+          The notebook uses a sibling of `cache()`: **persist()**, which lets you say where the rows go. Here it asks
+          for memory only.
+        define: [spark-persist]
+      - say: |
+          The choice is a **storage level**: memory, disk or both, packed or not, and how many copies. `cache()`
+          uses a fixed default level.
+        define: [storage-level]
+        gate:
+          type: predict
+          question: 'Which storage level does `cache()` use for a DataFrame?'
+          options: ['`MEMORY_AND_DISK_DESER`', '`MEMORY_ONLY`', '`DISK_ONLY`', '`MEMORY_ONLY_2`']
+          answer: 0
+          optionFeedback:
+            '1': 'That is what the notebook asked for with `persist`, not the default.'
+            '2': 'The default tries memory first.'
+            '3': 'The default keeps one copy.'
+          explain: 'The notebook says so, and the real run printed `Disk Memory Deserialized 1x Replicated`.'
+      - say: |
+          Memory first, spilling to disk if memory runs out. **Deserialized** means rows kept ready to use;
+          **serialized** means packed into compact bytes that must be unpacked when read.
+        show: [default-info]
+        define: [serialized-storage]
+      - say: |
+          A level ending in `_2` keeps a **replica**: a second copy of each partition on another executor, so losing
+          one executor loses nothing. It costs twice the space.
+        define: [replica]
+        show: [pick, pick-info]
+        hide: [default-info]
+        gate:
+          type: when
+          prompt: Pick a level that keeps two copies and never uses disk.
+          when: 'li.twoCopiesNoDisk == true'
+          hint: Look for memory only, ending in _2.
+      - say: |
+          One trap. A table already persisted with `MEMORY_ONLY` is persisted again with `DISK_ONLY`.
+        show: [twice-code]
+        hide: [pick, pick-info]
+        gate:
+          type: predict
+          question: What does `storageLevel` print?
+          options: ['`Memory Serialized 1x Replicated`', '`Disk Serialized 1x Replicated`', '`Disk Memory Serialized 1x Replicated`', 'an error']
+          answer: 0
+          optionFeedback:
+            '1': 'Spark keeps the level the table was first persisted with.'
+            '2': 'Levels are not merged.'
+            '3': 'No error: Spark quietly keeps the old level.'
+          explain: The first level stays. To change it, `unpersist()` first.
+      - say: Real run, below. Now work out the space a level needs.
+        show: [twice-out]
+        gate:
+          type: practice
+          template: storage-numeric
+    takeaway: persist() picks a storage level; cache() uses MEMORY_AND_DISK_DESER. Two copies cost twice the space, and a second persist() changes nothing.
+
+  # ------------------------------------------------------------------------------------------
+  - id: reading-the-plan
+    title: Is it really cached?
+    goal: How can you tell, before and after running something, whether Spark will reuse stored rows?
+    skills: [cache-inspect]
+    derive:
+      - { fn: realCell, in: { key: nb.c100 }, out: plain }
+      - { fn: realCells, in: { keys: [st.before, st.cache, st.after_cache] }, out: marked }
+      - { fn: realCell, in: { key: st.explain_before_action }, out: before }
+      - { fn: realCell, in: { key: st.explain_after_action }, out: after }
+      - { fn: realCell, in: { key: tw.twin }, out: twin }
+    stage:
+      - id: plain-code
+        widget: Code
+        props: { source: '@plain.code', lang: python, title: 'The notebook query on the 12 trips' }
+      - id: plain-out
+        widget: Text
+        props: { body: '@plain.out' }
+      - id: marked-out
+        widget: Text
+        hidden: true
+        props: { body: '@marked.md' }
+      - id: before-out
+        widget: Text
+        hidden: true
+        props:
+          body: |
+            `zones.explain()` right after `cache()`, before any action (real run):
+            {=before.out}
+      - id: after-out
+        widget: Text
+        hidden: true
+        props:
+          body: |
+            The same `explain()` after `zones.count()` (real run):
+            {=after.out}
+      - id: twin-code
+        widget: Code
+        hidden: true
+        props: { source: '@twin.code', lang: python, title: 'Two identical queries' }
+      - id: twin-out
+        widget: Text
+        hidden: true
+        props: { body: '@twin.out' }
+      - id: bins
+        widget: DropBins
+        hidden: true
+        props:
+          chips:
+            - { id: collect, label: '`marked.collect()`' }
+            - { id: topandas, label: '`marked.toPandas()`' }
+            - { id: first, label: '`marked.first()`' }
+            - { id: show, label: '`marked.select(...).show(3)`' }
+            - { id: star, label: '`marked.select("*").collect()`' }
+          bins: [{ id: rerun, label: 'Reran the UDF (+12)' }, { id: read, label: 'Read the cache (+0)' }]
+          solution: { collect: rerun, topandas: rerun, first: read, show: read, star: read }
+    beats:
+      - say: |
+          `explain()` prints Spark's **plan**: the steps it will run, written before anything runs. Read it from the
+          bottom up: `FileScan csv` reads the file, then rows are grouped, shuffled and sorted.
+        define: [plan]
+      - say: |
+          Now a fresh table `zones` gets `cache()`. `is_cached` turns `True` at once and `storageLevel` names the
+          level. In the plan, a cached table appears as an **InMemoryRelation** node.
+        show: [marked-out]
+        define: [in-memory-relation]
+        gate:
+          type: predict
+          question: 'Before any action, the stored plan inside `InMemoryRelation` shows `isFinalPlan=` what?'
+          options: ['`false`: nothing has run yet', '`true`: cache() already ran it', 'there is no plan inside it', '`final`']
+          answer: 0
+          optionFeedback:
+            '1': '`cache()` runs nothing, so the plan inside cannot be final.'
+            '2': 'The old recipe is still printed inside it.'
+            '3': 'It is a true/false flag.'
+          explain: Marked, not filled. `is_cached` being `True` does not mean the rows are stored.
+      - say: |
+          Compare the two real plans. After `zones.count()`, the inner plan says `isFinalPlan=true`: an action has
+          filled the cache. Above it, `InMemoryTableScan` means the query reads the stored rows.
+        hide: [marked-out]
+        show: [before-out, after-out]
+      - say: |
+          A second, separate query is built exactly like a cached one, but nobody called `cache()` on it.
+        hide: [before-out, after-out]
+        show: [twin-code]
+        gate:
+          type: predict
+          question: 'What does `second.is_cached` print?'
+          options: ['`False`, yet its plan reads the cache', '`True`, because it matches a cache', '`False`, and it recomputes from the file', 'an error']
+          answer: 0
+          optionFeedback:
+            '1': '`is_cached` is only a note on the object you called `cache()` on.'
+            '2': 'Its plan shows `InMemoryTableScan`: Spark matched the cache by plan.'
+            '3': 'Checking a flag never fails.'
+          explain: Spark looks up caches by plan, not by variable name.
+      - say: |
+          Real run: `False`, but `storageLevel` and the plan show the cache. Last trap: `marked` ran `collect()`
+          **before** `cache()`; then `filter("short").count()` filled the cache. Sort what each later call did.
+        show: [twin-out, bins]
+        gate:
+          type: event
+          prompt: Sort all five calls.
+          target: bins
+          event: solved
+      - say: Why does the order of `cache()` and your first action matter?
+        gate:
+          type: reflect
+          prompt: What habit avoids every surprise in this scene, and why?
+          model: |
+            Call `cache()` right after building the table, before any action, `explain()` or `collect()` on it. An
+            object that already ran fixed its plan, and `collect()` and `toPandas()` kept that old plan, rerunning the
+            UDF. Then check with `explain()`: `InMemoryTableScan` above an `InMemoryRelation` whose inner plan is final.
+    takeaway: is_cached means marked; InMemoryRelation with isFinalPlan=true means filled. Cache before the first action on that object.
+
+  # ------------------------------------------------------------------------------------------
+  - id: does-it-pay
+    title: How much faster, and when?
+    goal: Storing rows costs time once. After how many questions does that pay off?
+    skills: [cache-payoff]
+    state: { k: 1 }
+    derive:
+      - { fn: realCell, in: { key: time.no_cache }, out: nc }
+      - { fn: realCell, in: { key: time.cache }, out: wc }
+      - { fn: timingData, in: {}, out: td }
+      - { fn: payoff, in: { t: '@td.t', t1: '@td.t1', t2: '@td.t2', k: '@k' }, out: p }
+    stage:
+      - id: nc-code
+        widget: Code
+        props: { source: '@nc.code', lang: python, title: '3 million rows, a slow UDF: timed without a cache' }
+      - id: nc-out
+        widget: Text
+        props: { body: '@nc.out' }
+      - id: wc-code
+        widget: Code
+        hidden: true
+        props: { source: '@wc.code', lang: python, title: '...then with cache()' }
+      - id: wc-out
+        widget: Text
+        hidden: true
+        props: { body: '@wc.out' }
+      - id: chart
+        widget: Chart
+        hidden: true
+        props: { kind: bar, series: '@td.series', xLabel: action, yLabel: seconds, title: 'Local run (one laptop): seconds per action' }
+      - id: kslider
+        widget: Slider
+        region: side
+        hidden: true
+        props: { label: 'Actions $k$', min: 1, max: 8, step: 1 }
+        bind: { value: k }
+      - id: totals
+        widget: Readout
+        region: side
+        hidden: true
+        props:
+          items:
+            - { label: 'No cache: k × t', value: '@p.noCache', format: 2 }
+            - { label: 'Cache: t₁ + (k − 1) × t₂', value: '@p.withCache', format: 2, tone: accent }
+    beats:
+      - say: |
+          A bigger job: 3 million rows through a slow UDF, then a mean per zone. Each run of the query takes about two
+          seconds on this laptop. Next we cache `per_zone` and time the same query again.
+        gate:
+          type: predict
+          question: 'Compared with an uncached run, the **first** action after `cache()` is…'
+          options: ['slower: it computes and also stores the rows', 'much faster: the rows are already stored', 'about the same: caching changes nothing', 'instant: cache() did the work']
+          answer: 0
+          optionFeedback:
+            '1': 'Nothing is stored until this action runs.'
+            '2': 'Later actions do change: they read the stored rows.'
+            '3': '`cache()` ran nothing.'
+          explain: 'Real run: 3.05 s, against about 2.27 s uncached.'
+      - say: |
+          Real run below. The medians: $t = 2.27$ s uncached, $t_1 = 3.05$ s for the filling action, $t_2 = 0.38$ s
+          for later ones. These are one laptop's seconds; trust the ratios, not the numbers.
+        show: [wc-code, wc-out, chart]
+        gate:
+          type: predict
+          question: How many times faster is a later cached action than an uncached one? (1 decimal place)
+          answer: { value: 5.97, tol: 0.06 }
+          explain: '$2.27 \div 0.38 = 5.97$, about 6 times faster.'
+      - say: |
+          But the first action cost extra. Slide the number of actions and compare the two totals.
+        show: [kslider, totals]
+        gate:
+          type: when
+          prompt: Find the smallest number of actions for which the cache wins.
+          when: 'k == 2'
+          hint: 'At k = 1 the cache loses: 3.05 s against 2.27 s.'
+      - say: 'From two actions on: $3.05 + 0.38 = 3.43$ s against $2 \times 2.27 = 4.54$ s. Your turn.'
+        set: { k: 2 }
+        gate:
+          type: practice
+          template: payoff-numeric
+      - say: When is caching a bad idea?
+        gate:
+          type: reflect
+          prompt: Name two situations where you should not cache a table.
+          model: |
+            When the table is used only once: the filling action is slower than a plain one. When the table is very
+            large and memory is tight, because storing it pushes out other data or spills to disk. And unpersist a
+            table as soon as you are done with it.
+    takeaway: A cache pays from the second use of a table. The first action after cache() is slower; later ones are several times faster.
+
+  # ------------------------------------------------------------------------------------------
+  - id: recipes-that-grow
+    title: Recipes that keep growing
+    goal: What happens to Spark's recipe when the same steps run over and over in a loop?
+    skills: [long-lineage]
+    state: { upTo: 3 }
+    derive:
+      - { fn: nbCell, in: { cell: 109 }, out: nb109 }
+      - { fn: realCell, in: { key: loop.no_ckpt }, out: loop }
+      - { fn: realCell, in: { key: loop.plan3 }, out: plan3 }
+      - { fn: lineageChart, in: { every: 3, upTo: '@upTo' }, out: lc }
+    stage:
+      - id: nb109
+        widget: Text
+        props:
+          body: |
+            The course notebook, after `trips2.cache()` and one action, on the full data (saved output):
+            {=nb109.out}
+      - id: loop-code
+        widget: Code
+        hidden: true
+        props: { source: '@loop.code', lang: python, title: 'Ten rounds of the same steps' }
+      - id: plan3
+        widget: Text
+        hidden: true
+        props:
+          body: |
+            `explain()` after 3 rounds (real run):
+            {=plan3.out}
+      - id: chart
+        widget: Chart
+        hidden: true
+        props: { kind: line, series: '@lc.series', xLabel: round, yLabel: 'lines of explain()', title: 'Real run: plan length per round' }
+      - id: rounds
+        widget: Slider
+        region: side
+        hidden: true
+        props: { label: Rounds shown, min: 1, max: 10, step: 1 }
+        bind: { value: upTo }
+    beats:
+      - say: |
+          The notebook's own warning. After caching, its plan reads `InMemoryTableScan`, yet under the
+          `InMemoryRelation` the whole old recipe is still printed. A cache keeps the [[lineage]]; it does not cut it.
+      - say: |
+          That matters in an **iterative job**: work that repeats the same steps many times, each round building on
+          the last. Many machine-learning methods work this way. Here each round regroups the zones and adds 1.
+        show: [loop-code]
+        define: [iterative-job]
+      - say: The real plan after 3 rounds. Each round added a groupBy to the recipe.
+        show: [plan3]
+        gate:
+          type: predict
+          question: '`explain()` printed 6, 8 and 10 lines after rounds 1, 2 and 3. How many lines after round 10?'
+          answer: { value: 24, tol: 0 }
+          explain: 'Two more lines per round: $4 + 2 \times 10 = 24$.'
+      - say: |
+          Watch it grow, round by round. The other line checkpoints every 3 rounds; we meet checkpoints next.
+        hide: [plan3]
+        show: [chart, rounds]
+        gate:
+          type: when
+          prompt: Show all 10 rounds.
+          when: 'upTo == 10'
+          hint: Drag the slider to the right.
+      - say: Why should a longer recipe worry you?
+        gate:
+          type: reflect
+          prompt: What can go wrong when a loop's recipe keeps growing for hundreds of rounds?
+          model: |
+            Before every action Spark must check and plan the whole recipe, which grows each round. And if stored
+            rows are lost, rebuilding them means replaying every round from the file. A cache does not help, because it
+            keeps the full recipe underneath.
+    takeaway: In a loop the lineage grows every round, and a cache keeps all of it underneath.
+
+  # ------------------------------------------------------------------------------------------
+  - id: cutting-the-recipe
+    title: Cutting the recipe with checkpoint()
+    goal: How can a table forget how it was made, and start fresh from saved rows?
+    skills: [checkpoint-basics]
+    derive:
+      - { fn: realCell, in: { key: ck.no_dir }, out: nodir }
+      - { fn: realCells, in: { keys: [nb.c122, nb.c123] }, out: ck }
+      - { fn: realCell, in: { key: ck.trips4_explain }, out: t4 }
+      - { fn: nbCell, in: { cell: 126 }, out: nb126 }
+      - { fn: realCell, in: { key: dbg.before }, out: dbgb }
+      - { fn: realCell, in: { key: dbg.after }, out: dbga }
+      - { fn: realCell, in: { key: nb.c125 }, out: c125 }
+    stage:
+      - id: nodir-code
+        widget: Code
+        props: { source: '@nodir.code', lang: python, title: 'A checkpoint, first thing in a new session' }
+      - id: nodir-out
+        widget: Text
+        hidden: true
+        props: { body: '@nodir.out' }
+      - id: ck-cells
+        widget: Text
+        hidden: true
+        props: { body: '@ck.md' }
+      - id: t4-out
+        widget: Text
+        hidden: true
+        props:
+          body: |
+            `trips4.explain()` (real run):
+            {=t4.out}
+            The notebook's `trips4` query on the full data (saved output):
+            {=nb126.out}
+      - id: dbg
+        widget: Text
+        hidden: true
+        props:
+          body: |
+            `trips3.rdd.toDebugString()`, before:
+            {=dbgb.out}
+            `trips4.rdd.toDebugString()`, after:
+            {=dbga.out}
+      - id: c125
+        widget: Text
+        hidden: true
+        props:
+          body: |
+            A query on `trips3` after the checkpoint (real run, 12 trips, with `trips2` still persisted as in the notebook):
+            {=c125.out}
+    beats:
+      - say: |
+          A **checkpoint** saves a table's rows to files. It needs to know which folder to write to.
+        gate:
+          type: predict
+          question: 'What happens when you call `.checkpoint()` before telling Spark where to write?'
+          options: ['An error: the checkpoint directory has not been set', 'Spark writes to the current folder', 'Spark caches the table instead', 'Nothing until the next action']
+          answer: 0
+          optionFeedback:
+            '1': 'Spark has no default folder for checkpoints.'
+            '2': 'Caching and checkpointing are different commands.'
+            '3': 'A plain `checkpoint()` runs at once, and fails at once.'
+          explain: 'Real run: `Checkpoint directory has not been set in the SparkContext`.'
+      - say: |
+          The real error. So the notebook first sets the **checkpoint directory** with
+          `spark.sparkContext.setCheckpointDir("checkpoint")`, then calls `trips4 = trips3.checkpoint()`.
+        show: [nodir-out, ck-cells]
+        define: [checkpoint-directory]
+      - say: |
+          **checkpoint()** computes the table right away, writes its rows to files and returns a **new** DataFrame
+          that starts from those files.
+        define: [spark-checkpoint]
+        gate:
+          type: predict
+          question: 'What does the plan of the returned `trips4` start from?'
+          options: ['Only the saved rows', 'The CSV file, through the whole recipe', 'An `InMemoryRelation` holding the recipe', 'Nothing: it has no plan']
+          answer: 0
+          optionFeedback:
+            '1': 'That was the point: the recipe is cut.'
+            '2': 'That is a cache, which keeps the recipe.'
+            '3': 'Every DataFrame has a plan; this one is very short.'
+          explain: Its whole plan is one scan of the saved rows.
+      - say: |
+          One line: `Scan ExistingRDD`. An **RDD** is Spark's older, lower-level table that every DataFrame runs on;
+          "existing" means the rows already exist. The notebook's version shows the same scan at the bottom.
+        hide: [nodir-out, ck-cells]
+        show: [t4-out]
+        define: [rdd]
+      - say: |
+          The RDD lineage says the same thing: 12 lines before, 6 after, ending in `ReliableCheckpointRDD`, the
+          saved files.
+        hide: [t4-out]
+        show: [dbg]
+        gate:
+          type: predict
+          question: 'And a new query on the **original** `trips3`?'
+          options: ['It keeps its old plan, with the full recipe', 'It now reads the checkpoint files', 'It fails: trips3 was used up', 'It gets a one-line Scan ExistingRDD plan']
+          answer: 0
+          optionFeedback:
+            '1': '`checkpoint()` does not change `trips3`; it returns a new DataFrame.'
+            '2': 'Nothing is used up in Spark.'
+            '3': 'Only the returned `trips4` has that short plan.'
+          explain: Only the returned DataFrame starts from the files. Always keep it, as `state = state.checkpoint()`.
+      - say: |
+          Real run below. The full recipe is still there. It even reads `trips2`'s memory cache, which is still
+          persisted and has the same plan, just as in the notebook. Now count plan lines in a loop.
+        hide: [dbg]
+        show: [c125]
+        gate:
+          type: practice
+          template: lines-numeric
+    takeaway: checkpoint() writes the rows to the checkpoint directory and returns a DataFrame whose plan starts from them.
+
+  # ------------------------------------------------------------------------------------------
+  - id: three-checkpoints
+    title: Eager, lazy, local, and the files left behind
+    goal: Which kind of checkpoint should you use, and what will you find in the folder afterwards?
+    skills: [checkpoint-variants, checkpoint-files]
+    data: [coursecheckpoint]
+    derive:
+      - { fn: modesSheet, in: { upTo: 3 }, out: ms }
+      - { fn: realCells, in: { keys: [ck.acc_eager, ck.acc_eager_after, ck.acc_lazy, ck.acc_local] }, out: modes }
+      - { fn: realCell, in: { key: nb.listing }, out: listing }
+      - { fn: localTree, in: {}, out: lt }
+      - { fn: courseTree, in: { course: '@coursecheckpoint' }, out: ct }
+    stage:
+      - id: modes-code
+        widget: Text
+        hidden: true
+        props: { body: '@modes.md' }
+      - id: modes
+        widget: Matrix
+        region: side
+        hidden: true
+        props: { rows: '@ms.rows', cols: '@ms.cols', values: '@ms.values', format: int, rowHeader: mode, title: 'UDF calls on 12 rows; files written (1 = yes)' }
+      - id: listing
+        widget: Text
+        hidden: true
+        props: { body: '@listing.out' }
+      - id: local-tree
+        widget: Tree
+        hidden: true
+        props: { root: '@lt.root', orientation: right }
+      - id: course-tree
+        widget: Tree
+        hidden: true
+        props: { root: '@ct.root', orientation: right }
+      - id: serverless
+        widget: Callout
+        hidden: true
+        props:
+          kind: beyond
+          title: Classic Spark only
+          body: |
+            These lessons use classic Spark (a notebook server, a cluster such as EMR, or your laptop). Databricks
+            documents that on serverless compute `cache()` and `persist()` work only in recent environment versions
+            and ignore the storage level, and that `df.checkpoint()` is not supported. Serverless runs Spark Connect,
+            which has no `sparkContext`, so there is no `setCheckpointDir` either.
+    beats:
+      - say: |
+          The counting UDF again, on a table `far` of 12 rows. `checkpoint()` is eager: it runs at once. With
+          `checkpoint(eager=False)` it waits for the first action on the returned table.
+        gate:
+          type: predict
+          question: 'With `eager=False`, how many UDF calls does the **first action** on the checkpointed table cost?'
+          options: ['0', '12', '24', '36']
+          shuffle: false
+          answer: 2
+          optionFeedback:
+            '0': 'Nothing was computed at the call, so this action does all the work.'
+            '1': 'It must also write the files, and without a cache that means computing again.'
+            '3': 'Only two passes run.'
+          explain: 'Real run: 24 = one pass to answer, one pass to write the files.'
+      - say: |
+          A **localCheckpoint()** keeps the rows on the executors instead of writing files: faster, but lost if an
+          executor is lost. All three cut the recipe; later actions add 0 calls.
+        show: [modes-code, modes]
+        define: [local-checkpoint]
+      - say: |
+          Now the files. Our `trips4` checkpoint had 4 partitions. Spark writes one **part file** per partition,
+          named `part-00000` and so on, each with a hidden `.crc` checksum file.
+        hide: [modes-code, modes]
+        define: [part-file]
+        gate:
+          type: predict
+          question: How many files are in that checkpoint's rdd folder, hidden ones included?
+          answer: { value: 8, tol: 0 }
+          explain: '4 part files + 4 `.crc` files = 8.'
+      - say: 'Real listing: one id folder from `setCheckpointDir`, then `rdd-91/` with 8 files.'
+        show: [listing, local-tree]
+      - say: |
+          The course folder: two id folders, each with `rdd-296/` holding `part-00000` to `part-00173`. A second
+          `setCheckpointDir` call made a second id folder in our run, so this is two notebook runs.
+        hide: [listing, local-tree]
+        show: [course-tree]
+        gate:
+          type: predict
+          question: How many files are in the whole course checkpoint folder, hidden `.crc` files included?
+          answer: { value: 696, tol: 0 }
+          explain: '$2 \times 174 = 348$ part files, plus 348 `.crc` files: 696.'
+      - say: A note on platforms, then count files yourself.
+        show: [serverless]
+        gate:
+          type: practice
+          template: files-numeric
+    takeaway: Eager and local checkpoints compute once, a lazy one twice. Each checkpoint writes an rdd-N folder with a part file and a .crc per partition.

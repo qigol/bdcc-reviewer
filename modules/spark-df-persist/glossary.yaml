@@ -1,0 +1,177 @@
+terms:
+  - id: dataframe
+    term: DataFrame
+    aka: [DataFrames, data frame]
+    short: A table of rows with named columns. Spark spreads its rows across many computers so they can work on it together.
+    long: |
+      In this module a DataFrame is mostly a **recipe**: its [[lineage]] says how to rebuild the rows from the file.
+      Only a [[spark-cache]] or a [[spark-checkpoint]] keeps the rows themselves.
+    related: [lineage, spark-partition]
+  - id: transformation
+    term: Transformation
+    aka: [transformations]
+    short: 'A command that describes a new table from an old one, such as `select`, `filter` or `orderBy`. It returns at once and computes nothing.'
+    long: |
+      Each transformation adds one step to the [[lineage]]. Nothing runs until an [[action]] asks for a result.
+    related: [action, lazy-evaluation, lineage]
+  - id: action
+    term: Action
+    aka: [actions]
+    short: 'A command that asks for a result, such as `show`, `count` or `toPandas`. It makes Spark carry out the waiting steps.'
+    long: |
+      Without a [[spark-cache]], every action runs the whole [[lineage]] again from the file. The first action after
+      `cache()` is the one that fills the cache.
+    related: [transformation, lazy-evaluation, spark-cache]
+  - id: lazy-evaluation
+    term: Lazy evaluation
+    aka: [lazy, lazily]
+    short: "Spark's habit of waiting: it only writes steps down until an action asks for a result, then does all the work at once."
+    long: |
+      Laziness is why a [[spark-cache]] is empty right after `cache()`, and why a lazy [[spark-checkpoint]]
+      (`eager=False`) writes nothing until the next [[action]].
+    related: [action, plan]
+  - id: plan
+    term: Plan
+    aka: [plans, query plan, execution plan, physical plan]
+    short: "Spark's list of steps for building a result, written before anything runs. explain() prints it."
+    long: |
+      Read it from the bottom up: the file scan is at the bottom, the last step on top. A cached table shows up as
+      [[in-memory-relation|InMemoryRelation]]; a checkpointed one as `Scan ExistingRDD`.
+    related: [lineage, in-memory-relation]
+  - id: udf
+    term: User-defined function (UDF)
+    aka: [UDF, UDFs, user-defined functions, user defined function, udf]
+    short: 'Your own Python function, wrapped so Spark can run it on every row of a column and put the results in a new column.'
+    long: |
+      Here a UDF is our way of **seeing** work: it adds 1 to an [[accumulator]] every time Spark calls it, so the
+      count shows how many rows were computed.
+    related: [accumulator]
+  - id: accumulator
+    term: Accumulator
+    aka: [accumulators, sc.accumulator]
+    short: A shared counter that the workers can only add to and your notebook can read, made with sc.accumulator(0).
+    long: |
+      Our [[udf]] adds 1 per row it handles. Reading `calls.value` after each [[action]] tells us how many rows
+      Spark computed, which is how we count reruns of the [[lineage]].
+    related: [udf, action]
+  - id: lineage
+    term: Lineage
+    aka: [recipe, DAG, directed acyclic graph]
+    short: The full list of steps that rebuilds a table from its source file. Spark replays it whenever it needs the rows.
+    long: |
+      The notebook calls it the DAG (directed acyclic graph): steps joined by arrows that never loop back. Each
+      [[transformation]] adds a step; a loop adds steps every round ([[iterative-job]]). A [[spark-cache]] keeps the
+      lineage underneath; a [[spark-checkpoint]] cuts it.
+    related: [transformation, plan, spark-checkpoint]
+  - id: executor
+    term: Executor
+    aka: [executors]
+    short: A worker on the cluster that runs tasks on its own slice of the data, like a line cook.
+    long: |
+      A cached table lives in the executors' memory or local disk, one [[spark-partition]] at a time. A
+      [[local-checkpoint]] lives there too, so it is lost if an executor is lost.
+    related: [spark-partition, spark-cache]
+  - id: spark-partition
+    term: Partition
+    aka: [partitions, Spark partition]
+    short: One slice of a DataFrame's rows. Each executor works on whole partitions, and getNumPartitions() says how many there are.
+    long: |
+      A cache stores a table partition by partition. A [[spark-checkpoint]] writes one [[part-file]] per partition.
+    related: [executor, part-file]
+  - id: spark-cache
+    term: cache()
+    aka: [cache, caching, cached]
+    short: Marks a DataFrame so the next action stores its rows on the executors and later actions read them instead of recomputing.
+    long: |
+      `cache()` is [[spark-persist|persist()]] with the default [[storage-level]], `MEMORY_AND_DISK_DESER`. It is lazy:
+      the first [[action]] afterwards fills it. Spark matches a cache by its [[plan]], not by variable name.
+    related: [spark-persist, storage-level, unpersist, action]
+  - id: spark-persist
+    term: persist()
+    aka: [persist, persisted, persistence]
+    short: Like cache(), but you choose where the stored rows go, for example persist(StorageLevel.MEMORY_ONLY).
+    long: |
+      To change the [[storage-level]] of a table that is already persisted, call [[unpersist]] first: a second
+      `persist()` keeps the first level.
+    related: [spark-cache, storage-level, unpersist]
+  - id: storage-level
+    term: Storage level
+    aka: [StorageLevel, storage levels]
+    short: 'Where persisted rows are kept: memory, disk or both, serialized or not, and how many copies.'
+    formula: '\text{StorageLevel}(\text{useDisk}, \text{useMemory}, \text{useOffHeap}, \text{deserialized}, \text{replication})'
+    long: |
+      Names such as `MEMORY_ONLY`, `MEMORY_AND_DISK`, `DISK_ONLY` and the `_2` versions ([[replica|two copies]]). The
+      default for [[spark-cache|cache()]] is `MEMORY_AND_DISK_DESER` ([[serialized-storage|deserialized]]).
+    related: [spark-persist, serialized-storage, replica]
+  - id: serialized-storage
+    term: Serialized storage
+    aka: [serialized, deserialized]
+    short: Rows packed into compact bytes. They take less memory but must be unpacked when read; deserialized rows are ready to use.
+    long: |
+      Part of a [[storage-level]]: `MEMORY_AND_DISK` keeps packed bytes, `MEMORY_AND_DISK_DESER` keeps ready-to-use rows.
+    related: [storage-level]
+  - id: replica
+    term: Replica
+    aka: [replicas, replication, copies]
+    short: A copy of a stored partition on a second executor. Levels ending in _2 keep two, so losing one executor loses no data.
+    long: |
+      Two copies take twice the space. Pick a `_2` [[storage-level]] only when recomputing would be very slow.
+    related: [storage-level, executor]
+  - id: unpersist
+    term: unpersist()
+    aka: [uncache, unpersisted]
+    short: Removes a DataFrame's stored rows and its cache mark, freeing the space; the next action recomputes from the file.
+    related: [spark-cache, spark-persist]
+  - id: in-memory-relation
+    term: InMemoryRelation
+    aka: [InMemoryTableScan, in-memory table scan]
+    short: The node explain() prints for a cached table; InMemoryTableScan above it means the query reads the cache.
+    long: |
+      Under it the old [[plan]] is still printed. The inner `isFinalPlan=false` means the cache is not filled yet;
+      `isFinalPlan=true` means an [[action]] has filled it.
+    related: [plan, spark-cache]
+  - id: iterative-job
+    term: Iterative job
+    aka: [iterative algorithm, loop, iterations]
+    short: Work that repeats the same steps many times, each round building on the last, as many machine-learning methods do.
+    long: |
+      Each round adds steps to the [[lineage]], so the [[plan]] keeps growing. A [[spark-checkpoint]] every few rounds
+      keeps it short.
+    related: [lineage, spark-checkpoint]
+  - id: spark-checkpoint
+    term: checkpoint()
+    aka: [checkpoint, checkpointing, DataFrame checkpoint]
+    short: Writes a DataFrame's rows to files in the checkpoint directory and returns a new DataFrame that starts from those files.
+    long: |
+      The returned table's [[plan]] is just `Scan ExistingRDD`: the [[lineage]] is cut. It is eager by default
+      (`eager=True`). Use the **returned** DataFrame; the original keeps its long plan. Not to be confused with a model
+      checkpoint in deep learning.
+    related: [checkpoint-directory, local-checkpoint, lineage, rdd]
+  - id: checkpoint-directory
+    term: Checkpoint directory
+    aka: [setCheckpointDir, checkpoint dir]
+    short: The folder that checkpoint() writes to, set once with spark.sparkContext.setCheckpointDir(path) before any checkpoint.
+    long: |
+      Each `setCheckpointDir` call makes a new subfolder named by a random id; each checkpoint adds an `rdd-N`
+      folder of [[part-file|part files]] inside it. On a cluster it should be a folder every machine can reach, such as one on HDFS.
+    related: [spark-checkpoint, part-file]
+  - id: local-checkpoint
+    term: localCheckpoint()
+    aka: [local checkpoint]
+    short: A faster checkpoint that keeps the rows on the executors instead of writing files; it cuts the lineage but is lost with an executor.
+    related: [spark-checkpoint, executor]
+  - id: rdd
+    term: RDD
+    aka: [RDDs, resilient distributed dataset]
+    short: Spark's older, lower-level table of rows split into partitions. Every DataFrame runs on RDDs underneath.
+    long: |
+      `df.rdd.toDebugString()` prints an RDD's [[lineage]]. A checkpointed DataFrame is read back as an existing RDD,
+      hence `Scan ExistingRDD` in its [[plan]].
+    related: [lineage, spark-partition]
+  - id: part-file
+    term: Part file
+    aka: [part files, part-00000]
+    short: One file Spark writes per partition, named part-00000, part-00001 and so on, each with a hidden .crc checksum file.
+    long: |
+      A checksum lets Spark notice a damaged file. One [[spark-partition]] gives one part file and one `.crc` file.
+    related: [spark-partition, checkpoint-directory]

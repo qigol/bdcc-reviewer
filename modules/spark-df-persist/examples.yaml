@@ -1,0 +1,155 @@
+examples:
+  - id: counter-story
+    source: 'Real run fix.json acc.* (12 lesson trips, UDF + accumulator; three actions, cache(), three actions)'
+    fn: counterCheck
+    in: {}
+    expect: { same: true, total: 48, afterUnpersist: 12, real: [12, 12, 12, 12, 0, 0] }
+    tol: 0
+  - id: calls-no-cache
+    source: 'Rule from the counter story: three actions, no cache'
+    fn: callsModel
+    in: { n: 12, actions: 3 }
+    expect: { total: 36 }
+    tol: 0
+  - id: calls-cache-after-3
+    source: 'Rule from the counter story: cache() after action 3, six actions'
+    fn: callsModel
+    in: { n: 12, actions: 6, cacheAfter: 3 }
+    expect: { total: 48, per: [12, 12, 12, 12, 0, 0] }
+    tol: 0
+  - id: calls-cache-first
+    source: 'Real run final.json fr.* (cache() before the first action)'
+    fn: callsModel
+    in: { n: 12, actions: 4, cacheAfter: 0 }
+    expect: { total: 12 }
+    tol: 0
+  - id: counter-walk
+    source: 'Walk over the counter story (8 steps)'
+    fn: counterWalk
+    in: { from: 0, to: 8 }
+    expect: { steps: 8, final: 60 }
+    tol: 0
+  - id: stale-object
+    source: 'Real run final.json sa.*, fr.*, sh.* (stale and fresh objects; a shuffle in between)'
+    note: 'stale.count (+0) is not evidence of reading the cache: count() skips the UDF column (see column-pruning).'
+    fn: staleTable
+    in: {}
+    expect:
+      fresh.collect2: 0
+      fresh.toPandas: 0
+      stale.collect: 12
+      stale.toPandas: 12
+      stale.first: 0
+      stale.show: 0
+      stale.selectStar: 0
+      shuffle.show2: 12
+      shuffle.cachedShows: 0
+    tol: 0
+  - id: column-pruning
+    source: 'Real run prune.json prune.* (fresh, uncached table: count(), a count by another column, a filter on the UDF column)'
+    fn: pruneCheck
+    in: {}
+    expect: { wholeCount: 0, otherColumn: 0, usesColumn: 12 }
+    tol: 0
+  - id: default-level
+    source: 'Real run final.json sl.levels, sl.explain; notebook cell 109'
+    fn: levelInfo
+    in: { level: MEMORY_AND_DISK_DESER }
+    expect: { useDisk: true, useMemory: true, deserialized: true, replication: 1, explain: 'StorageLevel(disk, memory, deserialized, 1 replicas)' }
+  - id: memory-only-level
+    source: 'Real run final.json sl.levels; notebook cell 119 shows StorageLevel(memory, 1 replicas)'
+    fn: levelInfo
+    in: { level: MEMORY_ONLY }
+    expect: { useDisk: false, useMemory: true, deserialized: false, replication: 1, explain: 'StorageLevel(memory, 1 replicas)' }
+  - id: two-copies
+    source: 'Real run final.json sl.levels (MEMORY_AND_DISK_2)'
+    fn: storageNeed
+    in: { size: 5, level: MEMORY_AND_DISK_2 }
+    expect: { copies: 2, total: 10 }
+  - id: timing-medians
+    source: 'Real run final.json time.* (local run, 3,000,000 rows, a slow UDF, medians of 3)'
+    fn: timingData
+    in: {}
+    expect: { t: 2.27, t1: 3.05, t2: 0.38, ratio: 5.97 }
+    tol: 0.01
+  - id: payoff-three
+    source: 'Local-run medians, three actions'
+    fn: payoff
+    in: { t: 2.27, t1: 3.05, t2: 0.38, k: 3 }
+    expect: { noCache: 6.81, withCache: 3.81, saved: 3.0, breakEven: 2 }
+    tol: 0.01
+  - id: payoff-once
+    source: 'Local-run medians, one action: caching costs time'
+    fn: payoff
+    in: { t: 2.27, t1: 3.05, t2: 0.38, k: 1 }
+    expect: { pays: false, saved: -0.78 }
+    tol: 0.01
+  - id: plan-lines-none
+    source: 'Real run final.json loop.no_ckpt (10 iterations)'
+    fn: linesCheck
+    in: { every: 0 }
+    expect: { same: true, at10: 24 }
+    tol: 0
+  - id: plan-lines-every3
+    source: 'Real run final.json loop.every3'
+    fn: linesCheck
+    in: { every: 3 }
+    expect: { same: true, at10: 6 }
+    tol: 0
+  - id: plan-lines-every4
+    source: 'Real run final.json loop.every4'
+    fn: linesCheck
+    in: { every: 4 }
+    expect: { same: true, at10: 8 }
+    tol: 0
+  - id: lineage-walk
+    source: 'Walk of the loop with a checkpoint every 3 iterations'
+    fn: lineageCode
+    in: { every: 3, iterations: 10 }
+    expect: { final: 6 }
+    tol: 0
+  - id: checkpoint-calls
+    source: 'Real run final.json ck.acc_eager, ck.acc_lazy, ck.acc_local'
+    fn: ckptCheck
+    in: {}
+    expect: { eagerOk: true, lazyOk: true, localOk: true, lazy.afterFirst: 24, eager.atCall: 12 }
+    tol: 0
+  - id: lazy-twice
+    source: 'Rule from ck.acc_lazy'
+    fn: ckptCalls
+    in: { n: 12, mode: lazy, actions: 1 }
+    expect: { total: 24, atCall: 0 }
+    tol: 0
+  - id: local-files
+    source: 'Real run final.json nb.listing, nb.partitions (4 partitions)'
+    fn: localListing
+    in: {}
+    expect: { partitions: 4, partsInFolder: 4 }
+    tol: 0
+  - id: files-four
+    source: 'Rule from nb.listing: 4 partitions, one checkpoint'
+    fn: ckptFiles
+    in: { partitions: 4 }
+    expect: { parts: 4, files: 8, rddFolders: 1 }
+    tol: 0
+  - id: course-folder
+    source: 'Course folder spark-dataframe-exercises/checkpoint/ (listing counted by the build script)'
+    fn: courseTree
+    in: { course: '@coursecheckpoint' }
+    expect: { apps: 2, partsPerRdd: 174, totalParts: 348, totalFiles: 696, rddName: rdd-296 }
+    tol: 0
+  - id: checkpoint-plan
+    source: 'Real run final.json nb.c126 (trips4 child explain) vs notebook cell 126'
+    fn: planInfo
+    in: { key: nb.c126 }
+    expect: { existingRdd: true, fileScan: false, readsCache: false }
+  - id: cached-plan-before-action
+    source: 'Real run final.json st.explain_before_action'
+    fn: planInfo
+    in: { key: st.explain_before_action }
+    expect: { readsCache: true, filled: false }
+  - id: cached-plan-after-action
+    source: 'Real run final.json st.explain_after_action'
+    fn: planInfo
+    in: { key: st.explain_after_action }
+    expect: { readsCache: true, filled: true }

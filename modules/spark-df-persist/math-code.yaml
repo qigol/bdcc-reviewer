@@ -1,0 +1,411 @@
+sections:
+  - id: count-reruns
+    title: Counting reruns with and without a cache
+    skills: [recompute, cache-basics]
+    summary: |
+      A counting [[udf]] shows how many rows Spark computed. Without a cache each [[action]] reruns the whole
+      [[lineage]]; with [[spark-cache|cache()]] the first action after it computes and stores, and later ones read.
+    keyFormula: '\text{calls} = n \cdot a_{\text{before}} + n \cdot [\text{an action after cache()}]'
+    derive:
+      - { fn: counterSheet, in: { upTo: 0, through: 7 }, out: cs }
+    live:
+      - id: table
+        widget: Matrix
+        props: { rows: '@cs.rows', cols: '@cs.cols', values: '@cs.values', rowHeader: '#', title: 'The counter story on the 12 lesson trips (real run)' }
+    steps:
+      - tex: |
+          \anchor{udf}{\text{one call per row}} \quad\text{on a}\quad \anchor{lineage}{\text{recipe of } n = 12 \text{ rows}}
+        say: The UDF adds 1 to the counter for every row it handles. `withColumn` only adds a step to the recipe.
+      - tex: |
+          \text{calls} = \anchor{action}{n \cdot a_{\text{before}}} + \anchor{cached}{n \cdot [\text{an action after } \anchor{cache}{\text{cache()}}]}
+        say: '$a_{\text{before}}$ is the number of actions run before `cache()`. The bracket is 1 if any action runs after it, else 0.'
+      - tex: |
+          \text{calls} = \anchor{action}{12 \times 3} + \anchor{cached}{12 \times 1} = 48
+        say: Three actions before `cache()`, then three after; only the first of those computes.
+    code:
+      lang: python
+      title: The counter story (real run)
+      source: |
+        """Count how many rows Spark computes for each action.
+
+        Lecture: trips2.cache() is lazy; the next action fills it.
+        """
+        calls = sc.accumulator(0)
+
+        @udf("boolean")
+        def is_long(distance):                                  # @a:udf
+            """Return True for trips over 5 miles; count the call.
+
+            Args:
+                distance: one row's trip_distance.
+            Returns:
+                True when the trip is longer than 5 miles.
+            """
+            calls.add(1)
+            return distance > 5
+
+        tagged = trips.withColumn("long", is_long("trip_distance"))   # @a:lineage
+        tagged.filter("long").count()            # @a:action
+        tagged.groupBy("long").count().show()    # @a:action
+        tagged.filter("long").count()            # @a:action
+        tagged.cache()                           # @a:cache
+        tagged.filter("long").count()            # @a:cached
+        tagged.groupBy("long").count().show()    # @a:cached
+        tagged.filter("long").count()            # @a:cached
+        print(calls.value)                       # 48
+    links:
+      - { anchor: udf, label: 'The counting UDF', say: 'Runs once per row it computes.' }
+      - { anchor: lineage, label: 'The recipe', say: 'A transformation: nothing runs yet.' }
+      - { anchor: action, label: 'Actions before cache()', say: 'Each reruns the recipe: 12 calls.' }
+      - { anchor: cache, label: 'cache()', say: 'Marks the table; 0 calls.' }
+      - { anchor: cached, label: 'Actions after cache()', say: 'The first fills the cache (12); the rest read it (0).' }
+    trace: { fn: recomputeCode, in: {} }
+    examples: [counter-story, calls-no-cache, calls-cache-after-3, calls-cache-first, counter-walk, stale-object]
+    pitfalls:
+      - '`cache()` runs nothing: the counter does not move until the next action.'
+      - 'Calling `cache()` after a DataFrame already ran `collect()`: in the real run, `collect()` and `toPandas()` on that same object kept rerunning the UDF. Cache before the first action.'
+      - 'Do not count with `count()` on the whole table: Spark skips a UDF column no query reads (real run on a fresh, uncached table: `tagged.count()` added 0 calls, `tagged.filter("long").count()` added 12).'
+    examTip: Count reruns per action; only the first action after `cache()` pays, and only if `cache()` came before it.
+    tryIt: [calls-numeric, calls-hand, rerun-cloze]
+
+  - id: storage-levels
+    title: persist, storage levels and checking a cache
+    skills: [storage-levels, cache-inspect]
+    summary: |
+      [[spark-persist|persist()]] takes a [[storage-level]]: memory, disk or both, [[serialized-storage|packed or not]],
+      and one or two [[replica|copies]]. `explain()` shows the level on its [[in-memory-relation|InMemoryRelation]] line.
+    keyFormula: '\text{space} = \text{size} \times \text{replication}'
+    state: { level: MEMORY_AND_DISK_DESER }
+    derive:
+      - { fn: levelsSheet, in: { upTo: 0 }, out: ls }
+      - { fn: levelInfo, in: { level: '@level' }, out: li }
+    live:
+      - id: table
+        widget: Matrix
+        props: { rows: '@ls.rows', cols: '@ls.cols', values: '@ls.values', format: int, rowHeader: level, title: 'StorageLevel flags (1 = yes)' }
+      - id: pick
+        widget: Choice
+        props:
+          label: Storage level
+          style: dropdown
+          options:
+            - { value: MEMORY_ONLY, label: MEMORY_ONLY }
+            - { value: MEMORY_AND_DISK, label: MEMORY_AND_DISK }
+            - { value: MEMORY_AND_DISK_DESER, label: 'MEMORY_AND_DISK_DESER (cache)' }
+            - { value: DISK_ONLY, label: DISK_ONLY }
+            - { value: MEMORY_ONLY_2, label: MEMORY_ONLY_2 }
+            - { value: MEMORY_AND_DISK_2, label: MEMORY_AND_DISK_2 }
+            - { value: DISK_ONLY_2, label: DISK_ONLY_2 }
+        bind: { value: level }
+      - id: info
+        widget: Text
+        props: { body: '@li.md' }
+    steps:
+      - tex: |
+          \anchor{persist}{\text{StorageLevel}(\text{useDisk}, \text{useMemory}, \text{useOffHeap}, \text{deserialized}, \text{replication})}
+        say: Five fields describe a level. `MEMORY_AND_DISK_DESER`, the `cache()` default, is `(True, True, False, True, 1)`.
+      - tex: |
+          \anchor{loop}{\text{for each level}}: \anchor{explain}{\text{StorageLevel}(\text{disk}, \text{memory}, r \text{ replicas})} \;\to\; \anchor{unpersist}{\text{unpersist}}
+        say: '`explain()` names the places used and the copies $r$. Unpersist before trying the next level.'
+      - tex: |
+          \text{space} = \text{size} \times r = {=li.copies} \times \text{size}
+        say: 'Copies cost space. For `{=li.name}`, $r = {=li.copies}$. Pick another level in the box above.'
+    code:
+      lang: python
+      title: One fresh DataFrame per level (real run)
+      source: |
+        """Print the InMemoryRelation line that each storage level produces."""
+        from pyspark import StorageLevel
+
+        for name in ["MEMORY_ONLY", "MEMORY_AND_DISK", "MEMORY_AND_DISK_DESER",
+                     "DISK_ONLY", "MEMORY_AND_DISK_2"]:              # @a:loop
+            fresh = trips.groupBy("PULocationID").count()   # a new DataFrame each time
+            fresh.persist(getattr(StorageLevel, name))      # @a:persist
+            print(name, relation_line(fresh))               # @a:explain
+            fresh.unpersist()                               # @a:unpersist
+
+        zones = trips.groupBy("PULocationID").count()
+        zones.cache()
+        print(zones.is_cached)       # True: marked (not yet filled)
+        print(zones.storageLevel)    # Disk Memory Deserialized 1x Replicated
+    extraCode:
+      - lang: python
+        title: relation_line (helper used above)
+        source: |
+          import io, contextlib
+
+          def relation_line(df):
+              """Return the InMemoryRelation line of df.explain().
+
+              Args:
+                  df: a persisted DataFrame.
+              Returns:
+                  The plan line that names the storage level.
+              """
+              buf = io.StringIO()
+              with contextlib.redirect_stdout(buf):
+                  df.explain()
+              return [l.strip(" +-") for l in buf.getvalue().splitlines() if "InMemoryRelation" in l][0]
+    links:
+      - { anchor: loop, label: 'A fresh DataFrame per level', say: 'Reusing one object would print its first plan every time.' }
+      - { anchor: persist, label: 'persist(level)', say: 'Marks the table with that level.' }
+      - { anchor: explain, label: 'The InMemoryRelation line', say: 'Shows places and copies.' }
+      - { anchor: unpersist, label: 'unpersist()', say: 'Drops the mark before the next level.' }
+    trace: { fn: levelsCode, in: {} }
+    examples: [default-level, memory-only-level, two-copies]
+    pitfalls:
+      - 'A second `persist()` with another level keeps the first one (real run: `MEMORY_ONLY`, then `DISK_ONLY`, still printed `Memory Serialized 1x Replicated`). Unpersist first.'
+      - '`is_cached` is `True` right after `cache()`: it means marked, not filled.'
+      - '`explain()` and `collect()` fix an object''s plan. To compare levels, build a new DataFrame each time.'
+    examTip: '`cache()` = `persist(StorageLevel.MEMORY_AND_DISK_DESER)` for DataFrames; the `_2` levels double the space.'
+    tryIt: [storage-numeric, persist-code, inspect-code]
+
+  - id: cache-payoff
+    title: Does the cache pay off?
+    skills: [cache-payoff]
+    summary: |
+      Filling a cache costs a little extra once; every later action is fast. Over $k$ actions compare $k\,t$ with
+      $t_1 + (k-1)\,t_2$. Times below are from one **local run** (a laptop): use the ratios, not the seconds.
+    keyFormula: 'k\,t \;\text{vs}\; t_1 + (k-1)\,t_2'
+    state: { k: 3 }
+    derive:
+      - { fn: timingData, in: {}, out: td }
+      - { fn: payoffSheet, in: { t: '@td.t', t1: '@td.t1', t2: '@td.t2', k: '@k', upTo: 0 }, out: ps }
+      - { fn: payoff, in: { t: '@td.t', t1: '@td.t1', t2: '@td.t2', k: '@k' }, out: p }
+    live:
+      - id: table
+        widget: Matrix
+        props: { rows: '@ps.rows', cols: '@ps.cols', values: '@ps.values', rowHeader: action, title: 'Running totals in seconds (local run medians)' }
+      - id: kslider
+        widget: Slider
+        props: { label: 'Actions $k$', min: 1, max: 8, step: 1 }
+        bind: { value: k }
+    steps:
+      - tex: |
+          \anchor{times}{t = {=td.t}\,\text{s},\; t_1 = {=td.t1}\,\text{s},\; t_2 = {=td.t2}\,\text{s}}
+        say: '$t$: an action without a cache. $t_1$: the first action after `cache()`. $t_2$: a later cached action (medians of three).'
+      - tex: |
+          \anchor{nocache}{k\,t} \quad\text{vs}\quad \anchor{first}{t_1} + \anchor{later}{(k-1)\,t_2}
+        say: Without a cache every action costs $t$. With it, one filling action, then cheap reads.
+      - tex: |
+          \anchor{compare}{ {=k} \times {=td.t} = {=p.noCache|2} \;\text{vs}\; {=p.withCache|2} }
+        say: 'Time saved (no cache minus cache): {=p.saved|2} s; a negative number means the cache cost time. Caching pays from action {=p.breakEven} on.'
+    code:
+      lang: python
+      title: Timing the same query before and after cache() (real run)
+      source: |
+        """Time one query three times without a cache, then with one."""
+        import time
+
+        def timed(action):
+            """Run action() once and return the seconds it took.
+
+            Args:
+                action: a function that runs one Spark action.
+            Returns:
+                Elapsed seconds, rounded to 2 decimals.
+            """
+            t0 = time.perf_counter()
+            action()
+            return round(time.perf_counter() - t0, 2)
+
+        top = lambda: per_zone.orderBy(desc("mean_score")).first()
+        print([timed(top) for run in range(3)])   # @a:nocache
+        per_zone.cache()
+        print(timed(top))                         # @a:first
+        print([timed(top) for run in range(3)])   # @a:later
+        # @a times
+        # no cache: [2.54, 1.97, 2.27]  first: 3.05  cached: [0.43, 0.35, 0.38]
+        # @end
+        # @a compare
+        # median 2.27 s vs 0.38 s: about 6 times faster after the first
+        # @end
+    links:
+      - { anchor: times, label: 'The three times', say: 'Local run; your machine will differ.' }
+      - { anchor: nocache, label: 'k × t', say: 'Every action reruns the recipe.' }
+      - { anchor: first, label: 't₁', say: 'Compute and store: slower than t.' }
+      - { anchor: later, label: '(k − 1) × t₂', say: 'Read the stored rows.' }
+      - { anchor: compare, label: 'The comparison', say: 'Smaller total wins.' }
+    trace: { fn: payoffCode, in: { t: '@td.t', t1: '@td.t1', t2: '@td.t2', k: '@k' } }
+    examples: [timing-medians, payoff-three, payoff-once]
+    pitfalls:
+      - 'One action never pays: the filling action is slower than an uncached one (3.05 s vs 2.27 s in the local run).'
+      - 'Do not quote these seconds as Spark facts: they come from one laptop. Quote ratios.'
+    examTip: Cache a table you will use at least twice; unpersist it when you are done.
+    tryIt: [payoff-numeric, payoff-hand, speedup-numeric]
+
+  - id: lineage-length
+    title: Plans that grow, and the checkpoint that cuts them
+    skills: [long-lineage, checkpoint-basics]
+    summary: |
+      Each round of an [[iterative-job|iterative job]] adds steps to the [[lineage]]. In the real loop the [[plan]]
+      grew by 2 lines a round. A [[spark-checkpoint|checkpoint]] saves the rows and starts a 2-line plan from them.
+    keyFormula: 'L(i) = 4 + 2\,(i - c), \quad L(c) = 2'
+    state: { every: 3 }
+    derive:
+      - { fn: lineageChart, in: { every: '@every', upTo: 10 }, out: lc }
+    live:
+      - id: chart
+        widget: Chart
+        props: { kind: line, series: '@lc.series', xLabel: iteration, yLabel: 'lines printed by explain()', title: 'Real run: plan length per iteration' }
+      - id: pickevery
+        widget: Choice
+        props: { label: 'Checkpoint every', options: [{ value: 3, label: '3 iterations' }, { value: 4, label: '4 iterations' }] }
+        bind: { value: every }
+    steps:
+      - tex: |
+          \anchor{start}{L(0)}: \text{select on the trips} \qquad \anchor{step}{L(i) = 4 + 2i}
+        say: '$L(i)$ is the number of lines `explain()` prints after round $i$. Each round adds a groupBy: 2 more lines.'
+      - tex: |
+          \anchor{ckpt}{L(c) = 2}, \qquad L(i) = 4 + 2\,(i - c) \;\text{ for } i > c
+        say: '$c$ is the round of the last checkpoint. Its plan is just a scan of the saved rows.'
+      - tex: |
+          L(10) = 4 + 2 \times 10 = {=lc.now} \;\text{(no checkpoint)}, \quad {=lc.nowC} \;\text{(every {=every})}
+        say: The real loop printed exactly these numbers for all ten rounds.
+    code:
+      lang: python
+      title: A loop that grows its plan, with a checkpoint every 3 rounds (real run)
+      source: |
+        """Ten rounds of groupBy; checkpoint every 3 to keep the plan short."""
+        from pyspark.sql import functions as F
+
+        spark.sparkContext.setCheckpointDir("checkpoint")
+        state = trips.select("PULocationID", F.lit(0).alias("step"))   # @a:start
+        for i in range(1, 11):
+            state = (state.groupBy("PULocationID")                     # @a:step
+                          .agg(F.max("step").alias("step"))
+                          .withColumn("step", F.col("step") + 1))
+            if i % 3 == 0:
+                state = state.checkpoint()                             # @a:ckpt
+            print(i, plan_lines(state))
+    extraCode:
+      - lang: python
+        title: plan_lines (helper)
+        source: |
+          import io, contextlib
+
+          def plan_lines(df):
+              """Return how many lines df.explain() prints.
+
+              Args:
+                  df: any DataFrame.
+              Returns:
+                  The number of lines in its physical plan.
+              """
+              buf = io.StringIO()
+              with contextlib.redirect_stdout(buf):
+                  df.explain()
+              return len(buf.getvalue().strip().splitlines())
+    links:
+      - { anchor: start, label: 'The start', say: 'One select: the loop builds on it.' }
+      - { anchor: step, label: 'One round', say: 'groupBy, agg, withColumn: +2 plan lines.' }
+      - { anchor: ckpt, label: 'checkpoint()', say: 'Use the returned DataFrame: its plan is 2 lines.' }
+    trace: { fn: lineageCode, in: { every: '@every', iterations: 10 } }
+    examples: [plan-lines-none, plan-lines-every3, plan-lines-every4, lineage-walk, checkpoint-plan]
+    pitfalls:
+      - '`state.checkpoint()` without `state = ...` changes nothing: the loop keeps the long plan.'
+      - '`cache()` in the loop does not help the plan: `InMemoryRelation` still prints the whole recipe under it.'
+      - 'Forgetting `setCheckpointDir`: real error `Checkpoint directory has not been set in the SparkContext`.'
+    examTip: In a loop, write `state = state.checkpoint()` every few rounds.
+    errata:
+      - 'If you are reading the notebook: the Checkpointing text says "no longing evaluating"; it means "no longer evaluating".'
+    tryIt: [lines-numeric, checkpoint-code, checkpoint-parsons]
+
+  - id: checkpoint-modes
+    title: Eager, lazy and local checkpoints
+    skills: [checkpoint-variants]
+    summary: |
+      An eager [[spark-checkpoint|checkpoint()]] computes once, right away. `eager=False` waits for an action and then
+      computes twice: once to answer, once to write. A [[local-checkpoint]] computes once and writes no files.
+    keyFormula: 'C_{\text{eager}} = n,\quad C_{\text{lazy}} = 2n,\quad C_{\text{local}} = n'
+    derive:
+      - { fn: modesSheet, in: { upTo: 0 }, out: ms }
+    live:
+      - id: table
+        widget: Matrix
+        props: { rows: '@ms.rows', cols: '@ms.cols', values: '@ms.values', format: int, rowHeader: mode, title: 'UDF calls on 12 rows, and files written (real run)' }
+    steps:
+      - tex: |
+          \anchor{dir}{\text{setCheckpointDir}} \;\to\; \anchor{eager}{C_{\text{eager}} = n} \;\to\; \anchor{eager-use}{+0 \text{ per action}}
+        say: '$C$ is the number of UDF calls, $n$ the rows. The eager checkpoint runs at once.'
+      - tex: |
+          \anchor{lazy}{0 \text{ at the call}} \;\to\; \anchor{lazy-use}{C_{\text{lazy}} = n + n = 2n}
+        say: The lazy one computes at its first action, then again to write the files.
+      - tex: |
+          \anchor{local}{C_{\text{local}} = n} \;\to\; \anchor{local-use}{+0}, \quad \text{no files}
+        say: The local one keeps the rows on the executors.
+    code:
+      lang: python
+      title: Three checkpoints of the same table (real run)
+      source: |
+        """Count UDF calls for eager, lazy and local checkpoints of 12 rows."""
+        spark.sparkContext.setCheckpointDir("checkpoint")   # @a:dir
+        far = trips.withColumn("far", is_far("trip_distance"))
+
+        saved = far.checkpoint()                 # @a:eager
+        saved.filter("far").count()              # @a:eager-use
+
+        later = far.checkpoint(eager=False)      # @a:lazy
+        later.filter("far").count()              # @a:lazy-use
+
+        quick = far.localCheckpoint()            # @a:local
+        quick.filter("far").count()              # @a:local-use
+    links:
+      - { anchor: dir, label: 'The checkpoint folder', say: 'Needed by checkpoint(), not by localCheckpoint().' }
+      - { anchor: eager, label: 'Eager', say: '12 calls at once; files written.' }
+      - { anchor: eager-use, label: 'Using it', say: 'Reads the files: +0.' }
+      - { anchor: lazy, label: 'Lazy', say: '0 calls until an action.' }
+      - { anchor: lazy-use, label: 'First action', say: '24 calls: answer, then write.' }
+      - { anchor: local, label: 'Local', say: '12 calls; rows kept on the executors.' }
+      - { anchor: local-use, label: 'Using it', say: '+0.' }
+    trace: { fn: modesCode, in: {} }
+    examples: [checkpoint-calls, lazy-twice]
+    pitfalls:
+      - 'A lazy checkpoint is not cheaper: in the real run its first action cost 24 calls on 12 rows.'
+      - 'A local checkpoint is lost with its executor, and the cut lineage cannot rebuild it.'
+    examTip: Eager by default; local for speed when losing an executor does not matter.
+    tryIt: [ckpt-calls-numeric, lazy-code, local-vs-reliable-mcq]
+
+  - id: checkpoint-files
+    title: What a checkpoint leaves on disk
+    skills: [checkpoint-files]
+    summary: |
+      [[checkpoint-directory|setCheckpointDir]] makes a folder named by a random id. Each checkpoint adds an `rdd-N`
+      folder with one [[part-file]] per [[spark-partition|partition]], each with a hidden `.crc` partner.
+    keyFormula: '\text{files} = 2 \times p \times m'
+    derive:
+      - { fn: localTree, in: {}, out: lt }
+    live:
+      - id: tree
+        widget: Tree
+        props: { root: '@lt.root', orientation: right }
+    steps:
+      - tex: |
+          \anchor{walk}{\texttt{checkpoint/} \to \texttt{<id>/} \to \texttt{rdd-N/}}
+        say: One id folder per `setCheckpointDir` call, one `rdd-N` folder per checkpoint.
+      - tex: |
+          \anchor{print}{\text{files} = 2 \times p \times m = 2 \times {=lt.partitions} \times 1 = 8}
+        say: '$p$ partitions, $m$ checkpoints; each part file has a `.crc` checksum file.'
+    code:
+      lang: python
+      title: Listing the checkpoint folder (real run)
+      source: |
+        """List every folder under checkpoint/ with its files."""
+        import os
+
+        for folder, subfolders, files in sorted(os.walk("checkpoint")):   # @a:walk
+            print(folder, sorted(files))                                   # @a:print
+        # checkpoint []
+        # checkpoint/fe75e846-.../ []
+        # checkpoint/fe75e846-.../rdd-91 ['.part-00000.crc', ..., 'part-00003']
+    links:
+      - { anchor: walk, label: 'Walk the folders', say: 'Top folder, id folder, rdd-N folder.' }
+      - { anchor: print, label: 'Count the files', say: '4 partitions → 4 part files + 4 .crc.' }
+    trace: { fn: filesCode, in: {} }
+    examples: [local-files, files-four, course-folder]
+    pitfalls:
+      - 'Forgetting the hidden `.crc` files when counting: `ls` hides names that start with a dot.'
+      - 'Checkpoint files are not cleaned up for you; old id folders stay until you delete them.'
+    examTip: Part files = partitions; the number after `rdd-` is Spark's internal id, not a count.
+    beyondSlides: true
+    tryIt: [files-numeric, course-folder-mcq]

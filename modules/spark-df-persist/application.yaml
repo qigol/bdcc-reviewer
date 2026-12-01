@@ -1,0 +1,276 @@
+intro: |
+  Real Spark notebooks rarely ask one question. They build an expensive table once and then ask it many things, or
+  they loop. Knowing when Spark reruns work, what to keep, where to keep it, and when to cut the recipe is what
+  turns a notebook that takes an hour into one that takes minutes. It also keeps a long job from failing at round 40.
+case:
+  id: night-report
+  title: Fixing a teammate's nightly zone report
+  story: |
+    A teammate's notebook builds `clean`, a table of trips with a slow scoring [[udf]], then runs **four reports**
+    on it (top zones, fares per vendor, a tip summary, a chart). After that, a 12-round loop smooths each zone's
+    score. On the classic Spark cluster the whole thing takes far too long, and once the loop died near the end.
+    You have the real timings from our local run for one such table: $t = 2.27$ s per uncached action, $t_1 = 3.05$ s
+    for the first action after `cache()`, $t_2 = 0.38$ s for later ones.
+  state: { partitions: 8, rounds: 12, every: 4 }
+  derive:
+    - { fn: payoffChoices, in: { t: 2.27, t1: 3.05, t2: 0.38, k: 4 }, out: pc }
+    - { fn: filesChoices, in: { partitions: '@partitions', rounds: '@rounds', every: '@every' }, out: fc }
+    - { fn: loopChoices, in: { rounds: '@rounds', every: '@every' }, out: lc }
+    - { fn: realCell, in: { key: st.explain_before_action }, out: before }
+    - { fn: realCell, in: { key: st.explain_after_action }, out: after }
+  cells:
+    - id: teammate-notebook
+      title: The notebook as it is
+      say: |
+        Read the teammate's cells. `clean` is built with a [[transformation]], and each report is one [[action]].
+        Nobody called `cache()`.
+      stage:
+        - id: tn-code
+          widget: Code
+          props:
+            title: The teammate's cells (simplified)
+            lang: python
+            source: |
+              clean = trips.withColumn("score", slow_score("trip_distance", "fare_amount"))
+
+              clean.filter("score > 500").groupBy("PULocationID").count().show()    # report 1
+              clean.groupBy("VendorID").avg("score").show()                         # report 2
+              clean.agg(F.max("score")).show()                                      # report 3
+              chart = clean.groupBy("PULocationID").avg("score").toPandas()         # report 4
+      decision:
+        prompt: How many times does the slow scoring UDF run over the whole table during the four reports?
+        type: mcq
+        options: ['4 times', '1 time', '5 times', '0 times: transformations are lazy']
+        shuffle: false
+        answer: 0
+        optionFeedback:
+          '1': 'Only a cache would let later reports reuse the scores, and there is none.'
+          '2': 'Building `clean` runs nothing; only the four actions do.'
+          '3': 'Lazy means the work waits for an action, not that it never happens.'
+        model: |
+          Four. Building `clean` is a transformation and runs nothing. Each report is an action that reads `score`,
+          and without a cache each one replays the lineage from the file, scoring every row again. (A report that
+          never touched `score` would let Spark skip the UDF column.)
+
+    - id: where-to-cache
+      title: One line to add
+      say: You may add one `clean.cache()`. Where does it save the most work?
+      decision:
+        prompt: Where should `clean.cache()` go?
+        type: mcq
+        options:
+          - 'After report 2'
+          - 'Right after `clean = ...`, before report 1'
+          - 'After report 4'
+          - 'Before every report'
+        answer: 1
+        optionFeedback:
+          '0': 'Reports 1 and 2 would still each rerun the UDF.'
+          '2': 'No action is left to use it.'
+          '3': 'One mark is enough; later calls return the same object and change nothing.'
+        model: |
+          Right after building `clean`, before its first action. Report 1 then fills the cache, and reports 2 to 4 read
+          it. This also avoids the trap where an object that already ran `collect()` keeps its old plan.
+
+    - id: is-it-cached
+      title: Proving the cache works
+      say: |
+        After adding `cache()`, the teammate prints the plan twice: once before report 1 and once after. These are the
+        real plans from our run on a smaller table, `zones`.
+      stage:
+        - id: before-plan
+          widget: Text
+          props:
+            body: |
+              Before the first action:
+              {=before.out}
+        - id: after-plan
+          widget: Text
+          props:
+            body: |
+              After the first action:
+              {=after.out}
+      decision:
+        prompt: Which detail shows that the cache has actually been **filled**?
+        type: mcq
+        options:
+          - '`InMemoryTableScan` at the top'
+          - '`StorageLevel(disk, memory, deserialized, 1 replicas)`'
+          - '`isFinalPlan=true` inside the `InMemoryRelation`'
+          - '`FileScan csv` near the bottom'
+        answer: 2
+        optionFeedback:
+          '0': 'It appears in both plans, already before any action: it only says the query will use the cache.'
+          '1': 'That is the storage level; both plans show it.'
+          '3': 'The old recipe is printed in both plans, under the cache.'
+        model: |
+          Only the inner `isFinalPlan` changes, from `false` to `true`: the recipe under the cache has run, so the rows
+          are stored. `is_cached` would print `True` in both cases.
+
+    - id: how-much-faster
+      title: Is it worth it?
+      say: |
+        Using the local-run times from the story, compare four reports without and with the cache.
+      decision:
+        prompt: About how many seconds does the cache save over the four reports?
+        type: mcq
+        options:
+          - '{=pc.noFirst} s'
+          - '{=pc.right} s'
+          - '{=pc.tAsFirst} s'
+          - '{=pc.oneLess} s'
+        answer: 1
+        optionFeedback:
+          '0': 'That treats the first cached report as cheap. It costs t₁, because it computes and stores.'
+          '2': 'The filling report costs t₁ = 3.05 s, more than an uncached one.'
+          '3': 'Without the cache all four reports pay t, not three.'
+        model: |
+          Without: $4 \times 2.27 = {=pc.noCache}$ s. With: $3.05 + 3 \times 0.38 = {=pc.withCache}$ s. Saved
+          {=pc.right} s. On the real cluster the seconds differ, but the shape is the same: one dearer report, then
+          cheap ones.
+
+    - id: pick-a-level
+      title: The table outgrows memory
+      say: |
+        In production `clean` is 60 GB, and the executors have 40 GB of memory between them. A full rebuild takes
+        25 minutes.
+      decision:
+        prompt: Which storage level should `clean` use?
+        type: mcq
+        options:
+          - '`MEMORY_ONLY`'
+          - '`MEMORY_ONLY_2`'
+          - '`DISK_ONLY_2`'
+          - '`MEMORY_AND_DISK`'
+        answer: 3
+        optionFeedback:
+          '0': 'Partitions that do not fit in memory are not kept and are recomputed when needed.'
+          '1': 'Two copies need 120 GB of memory; there are 40.'
+          '2': 'Everything on disk, twice: slow and 120 GB, when memory could hold two thirds of one copy.'
+        model: |
+          Memory and disk (the `cache()` default, `MEMORY_AND_DISK_DESER`, works too): what fits stays in memory,
+          the rest spills to local disk, so nothing is recomputed. A `_2`
+          level doubles the space, which is only worth it when losing an executor would be very costly.
+
+    - id: fix-the-loop
+      title: The loop that died
+      say: |
+        The 12-round loop calls `state.cache()` every round. You change it to checkpoint every {=every} rounds,
+        after `setCheckpointDir` on shared storage. In the lesson's loop, `explain()` printed $4 + 2i$ lines after
+        round $i$, and 2 lines right after a checkpoint.
+      stage:
+        - id: loop-code
+          widget: Code
+          props:
+            title: The fixed loop
+            lang: python
+            source: |
+              spark.sparkContext.setCheckpointDir("hdfs:///user/team/checkpoints")
+              for i in range(1, 13):
+                  state = smooth(state)            # one round of groupBy and agg
+                  if i % 4 == 0:
+                      state = state.checkpoint()   # keep the returned DataFrame
+      decision:
+        prompt: If this loop's plan grows like the lesson's, how many lines does `explain()` print after round 12?
+        type: mcq
+        options: ['{=lc.oneBefore}', '{=lc.none}', '{=lc.withCk}', '6']
+        shuffle: false
+        answer: 2
+        optionFeedback:
+          '0': 'That is round 11. Round 12 is itself a checkpoint round.'
+          '1': 'That is the plan with no checkpoint at all: $4 + 2 \times 12$.'
+          '3': 'That is one round after a checkpoint, not the checkpoint round itself.'
+        model: |
+          Rounds 4, 8 and 12 checkpoint, so after round 12 the plan is just the scan of saved rows: {=lc.withCk} lines,
+          against {=lc.none} without checkpoints. The cache did not help, because it keeps the whole recipe underneath.
+
+    - id: count-files
+      title: What the loop leaves on disk
+      say: |
+        Each checkpointed `state` has {=partitions} partitions. The team wonders how much the checkpoint folder will
+        hold after one run of the {=rounds}-round loop.
+      decision:
+        prompt: How many files (part files and `.crc` files) are inside the `rdd-N` folders after one run?
+        type: mcq
+        options: ['{=fc.noCrc}', '{=fc.oneCkpt}', '{=fc.files}', '{=fc.perRound}']
+        shuffle: false
+        answer: 2
+        optionFeedback:
+          '0': 'Each part file also has a hidden `.crc` partner.'
+          '1': 'That is one checkpoint; the loop makes one every 4 rounds.'
+          '3': 'Only the checkpoint rounds write files, not every round.'
+        model: |
+          {=fc.checkpoints} checkpoints × {=partitions} partitions × 2 files = {=fc.files} files, in {=fc.checkpoints}
+          `rdd-N` folders under one id folder. Spark does not delete them for you, so the team should clear old runs.
+
+    - id: write-it-up
+      title: Your fix list
+      say: Write the change list you would send the teammate, one line per change, with the reason.
+      decision:
+        prompt: List your changes and why each one helps.
+        type: open
+        model: |
+          1. `clean.cache()` right after building `clean`, before report 1: the UDF runs once instead of four times.
+          2. Check with `explain()`: `isFinalPlan=true` inside `InMemoryRelation` after report 1.
+          3. Default level (memory and disk), since `clean` is bigger than memory.
+          4. `clean.unpersist()` after report 4.
+          5. In the loop, `setCheckpointDir` on shared storage and `state = state.checkpoint()` every 4 rounds instead
+             of `cache()`: the plan stays short, and the saved rows survive a lost executor.
+          6. Clear old checkpoint folders.
+atScale:
+  title: On a real cluster
+  body: |
+    On a cluster the same rules hold, with bigger numbers. A cached table is split into partitions on many executors;
+    the Spark UI's **Storage** tab lists cached tables and how much memory and disk each uses. A `_2` level puts a
+    second copy on another executor. The checkpoint directory must be a folder every machine can reach (HDFS, or the
+    storage your platform documents); a local folder on the driver only works when Spark runs on one machine, as in
+    our runs. `localCheckpoint()` needs no directory, but its rows vanish with their executor.
+
+    **Databricks serverless** (Spark Connect) is different: its docs say `cache()` and `persist()` work only in recent
+    environment versions and ignore the storage level, and that `df.checkpoint()` is not supported. These lessons use
+    classic Spark.
+  code:
+    - lang: python
+      title: The pattern on a cluster (not run here)
+      source: |
+        spark.sparkContext.setCheckpointDir("hdfs:///user/team/checkpoints")
+
+        clean = trips.withColumn("score", slow_score("trip_distance", "fare_amount"))
+        clean.persist(StorageLevel.MEMORY_AND_DISK)   # mark before the first action
+        report_1 = clean.groupBy("PULocationID").avg("score")
+        report_1.show()                               # fills the cache
+        # ... reports 2 to 4 read it ...
+        clean.unpersist()
+
+        for i in range(1, 51):
+            state = smooth(state)
+            if i % 5 == 0:
+                state = state.checkpoint()            # cut the lineage, keep the result
+tradeoffs:
+  title: Four ways to keep a table
+  columns: ['', '`cache()` / `persist()`', '`checkpoint()`', '`checkpoint(eager=False)`', '`localCheckpoint()`']
+  rows:
+    - ['Runs when', 'the next action', 'at the call', 'the next action', 'at the call']
+    - ['UDF calls on 12 rows (real run)', '12, then 0', '12, then 0', '24 at the first action, then 0', '12, then 0']
+    - ['Keeps the lineage', 'yes (InMemoryRelation)', 'no (Scan ExistingRDD)', 'no', 'no']
+    - ['Where rows live', 'executors: memory and/or disk', 'files in the checkpoint directory', 'files in the checkpoint directory', 'executors only']
+    - ['Survives a lost executor', 'rebuilt from the lineage (or a `_2` copy)', 'yes', 'yes', 'no']
+    - ['Use it for', 'a table reused by several actions', 'long loops; long jobs', 'when you will act on it anyway', 'speed when a failure is acceptable']
+connections:
+  - module: spark-df-basics
+    note: Transformations, actions and lazy evaluation are where this module starts.
+  - module: spark-df-debugging
+    note: Reading `explain()` plans and the lazy-versus-eager timing of errors.
+  - module: spark-df-formats
+    note: Problems 2 to 4 sit under the notebook's Checkpointing heading but are solved there. Writing Parquet is another way to save a result and start fresh.
+explainBack:
+  prompt: |
+    Explain to a classmate, without code, why a notebook can get slower the more questions it asks, and what
+    `cache()` and `checkpoint()` each change.
+  rubric:
+    - Says every action replays the recipe from the file unless the rows are kept.
+    - Says `cache()` is filled by the next action, and later actions read it.
+    - Names at least one storage-level choice (memory, disk, two copies) and its cost.
+    - Says a cache keeps the recipe, while a checkpoint saves rows to files and starts a short plan.
+    - Mentions using the DataFrame that `checkpoint()` returns.
+    - Uses ratios, not one machine's seconds, when judging speed-ups.
