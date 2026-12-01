@@ -1,0 +1,232 @@
+intro: |
+  Real data rarely sits on your laptop. It sits in a bucket, behind permissions, and Spark has to be taught how to reach
+  it. This case walks one small analysis end to end: storing results, granting access, choosing credentials, fixing the
+  Spark set-up, counting fetches per hour, and moving the job to an EMR cluster.
+case:
+  id: crawl-hours
+  title: When does the crawler work?
+  story: |
+    A Manila newsroom's data team wants to know at which hours of the day its partner's web crawler fetched pages. The
+    crawl logs are a **public** dataset in S3, one JSON record per fetch with `url` and `fetch_ms`. Results go to the
+    team's **private** bucket `crawl-results-ph` (Region us-east-1). You work on Jojie first, then on EMR.
+  data: [fetches12, policies]
+  state: { hourUpTo: 0 }
+  derive:
+    - { fn: hourCounts, in: { rows: '@fetches12.rows', upTo: '@hourUpTo' }, out: hc }
+    - { fn: realCells, in: { keys: [read.s3_nojar] }, out: o1 }
+    - { fn: realCells, in: { keys: [late.builder, late.jars_still_unset, late.read_still_fails] }, out: o2 }
+    - { fn: realCells, in: { keys: [read.s3a_nojar] }, out: o0 }
+    - { fn: realCells, in: { keys: [ts.hour, ts.counts] }, out: oc }
+    - { fn: livyCase, in: { inAdmin: false }, out: lv }
+  cells:
+    - id: where-results
+      title: 1 · Where the results go
+      say: |
+        The results will be written per day under the [[key-prefix]] `hours/2025/03/14/` in the bucket. Spark on Jojie
+        will write them through the [[s3a]] connector.
+      decision:
+        prompt: Which path should the Spark job write to?
+        type: mcq
+        options:
+          - '`s3a://crawl-results-ph/hours/2025/03/14/`'
+          - '`s3a://hours/2025/03/14/crawl-results-ph/`'
+          - '`s3://crawl-results-ph/hours/2025/03/14/`'
+          - '`s3a://us-east-1/crawl-results-ph/hours/2025/03/14/`'
+        answer: 0
+        optionFeedback:
+          '1': 'The first part after `://` is always the bucket.'
+          '2': 'Outside EMR, Hadoop has no connector for `s3://`.'
+          '3': 'The Region is not part of an S3 URI; the bucket name is enough.'
+        model: 'Scheme `s3a`, then the bucket, then the prefix: `s3a://crawl-results-ph/hours/2025/03/14/`. The Region belongs to the bucket, not the path; `s3://` only works on EMR.'
+    - id: grant-access
+      title: 2 · Granting access
+      say: |
+        The analyst needs to read the results bucket's objects, write new ones, and list the bucket, but must never
+        delete. The team lead suggests `AmazonS3FullAccess` "to save time".
+      stage:
+        - id: full-text
+          widget: Text
+          props: { body: '`AmazonS3FullAccess`: Allow `s3:*` and `s3-object-lambda:*` on `*`.' }
+      decision:
+        prompt: Which policy fits the job best?
+        type: mcq
+        options:
+          - 'Allow `s3:ListBucket` on the bucket ARN and `s3:GetObject`, `s3:PutObject` on `bucket/*`'
+          - '`AmazonS3FullAccess`'
+          - 'Allow `s3:ListBucket`, `s3:GetObject`, `s3:PutObject` on `bucket/*` only'
+          - 'Allow `s3:*` on `bucket/*` plus Deny `s3:*` on `*`'
+        answer: 0
+        optionFeedback:
+          '1': 'Full access also lets the analyst delete, in every bucket of the account.'
+          '2': 'Listing acts on the bucket ARN, so `ListBucket` on `bucket/*` never matches: listings are denied by default.'
+          '3': 'A Deny on `*` beats every Allow: nothing would work.'
+        model: '[[least-privilege]]: `ListBucket` on `arn:aws:s3:::crawl-results-ph`, `GetObject`/`PutObject` on `arn:aws:s3:::crawl-results-ph/*`. Deletes are not allowed, so they are denied by default.'
+    - id: which-credentials
+      title: 3 · Whose keys?
+      say: |
+        On Jojie the session uses the lecture's provider list (profile, then anonymous). This Jojie account has **no**
+        `~/.aws/credentials` yet, and `AWS_PROFILE` is `default`. The job reads the public crawl logs and then writes to
+        the private results bucket.
+      decision:
+        prompt: What happens?
+        type: mcq
+        options:
+          - 'The read works anonymously; the write is refused with 403 Access Denied'
+          - 'Both work, because anonymous access works everywhere'
+          - 'Both fail, because no keys means no requests at all'
+          - 'The read is refused, the write works'
+        answer: 0
+        optionFeedback:
+          '1': 'Anonymous requests only work on public data; the results bucket is private.'
+          '2': 'The anonymous provider always answers, so requests are sent, unsigned.'
+          '3': 'Unsigned requests can read public data but not write to a private bucket.'
+        model: 'The profile provider finds no file, so [[anonymous-access]] answers. Public data reads fine; the private bucket refuses the write. Fix: `aws configure` to create the `[default]` profile, then restart Spark.'
+    - id: fix-builder
+      title: 4 · The first read fails
+      say: |
+        A teammate's first session was built without the package line. Their read of the crawl prefix ended like this
+        (a real run). They try fixes in the same notebook.
+      stage:
+        - id: first-error
+          widget: Text
+          props: { body: '@o0.md' }
+      decision:
+        prompt: Which fix works?
+        type: mcq
+        options:
+          - 'Restart the kernel, then build the session with `spark.jars.packages = org.apache.hadoop:hadoop-aws:3.4.1`'
+          - 'Change the path to `s3://…`'
+          - 'Run `SparkSession.builder.config("spark.jars.packages", "org.apache.hadoop:hadoop-aws:3.4.1").getOrCreate()` in the running notebook'
+        answer: 0
+        optionFeedback:
+          '1': 'Outside EMR nothing handles `s3://`; see the real error.'
+          '2': 'The running session is returned unchanged; see the real run.'
+        outcomes:
+          '1':
+            say: 'The real run of an `s3://` read on this Spark:'
+            stage:
+              - id: out-s3
+                widget: Text
+                props: { body: '@o1.md' }
+          '2':
+            say: 'The real run: the same session comes back, the package is not set, and the read still fails.'
+            stage:
+              - id: out-late
+                widget: Text
+                props: { body: '@o2.md' }
+        model: '`spark.jars.packages` only counts when Spark first starts. Restart (or stop the session), then build with the hadoop-aws version that matches `hadoop-client-runtime-3.4.1.jar`.'
+    - id: count-hours
+      title: 5 · The busiest hour
+      say: |
+        With the set-up fixed, the job reads the day's fetches. Here are twelve of them; the session time zone is UTC.
+        Work out each row's hour: ⌊ms/1000⌋, then ⌊·/3600⌋, then mod 24.
+      stage:
+        - id: fetch-rows
+          widget: Matrix
+          props: { rows: '@hc.view.rows', cols: '@hc.view.cols', values: '@hc.view.values', format: int, rowHeader: row, title: 'fetch_ms (hours left blank)' }
+        - id: fetch-real
+          widget: Text
+          hidden: true
+          props: { body: '@oc.md' }
+      decision:
+        prompt: Which UTC hour has the most fetches, and how many?
+        type: mcq
+        options:
+          - 'Hour 3, with 3 fetches'
+          - 'Hour 11, with 3 fetches'
+          - 'Hour 0, with 2 fetches'
+          - 'Hour 4, with 2 fetches'
+        answer: 0
+        optionFeedback:
+          '1': 'That is the Manila hour (UTC + 8). The session time zone here is UTC.'
+          '2': 'Hour 0 has 2 fetches, but another hour has more.'
+          '3': 'Row 6 is 03:59:59.001; Spark drops the fraction, so it stays in hour 3, and nothing falls in hour 4.'
+        model: 'Rows 4, 5 and 6 fall in hour 3 (03:02:59, 03:30:30, 03:59:59), so hour 3 leads with 3 fetches; hours 0, 7 and 15 have 2 each.'
+    - id: local-time
+      title: 6 · Hours for the newsroom
+      say: |
+        The editors in Manila want the chart in **their** hours. The data stays the same; only the clock used to read it
+        changes.
+      decision:
+        prompt: What is the cleanest change?
+        type: mcq
+        options:
+          - 'Set `spark.sql.session.timeZone` to `Asia/Manila` before computing the hour'
+          - 'Add 8 to `fetch_ms`'
+          - 'Divide `fetch_ms` by 1000 twice'
+          - 'Change the bucket''s Region to ap-southeast-1'
+        answer: 0
+        optionFeedback:
+          '1': 'Adding 8 milliseconds changes nothing visible; you would need 8 hours, and the zone setting already does that.'
+          '2': 'That turns the timestamps into nonsense.'
+          '3': 'Where the data is stored does not change what time it records.'
+        model: 'The [[session-time-zone]] decides which clock `hour` reads. In Asia/Manila every hour is 8 later: the busiest hour becomes 11.'
+    - id: on-emr
+      title: 7 · Moving to EMR
+      say: |
+        The full crawl is far bigger, so the job moves to an EMR cluster, run from an EMR Studio notebook. Intermediate
+        results go to HDFS under `/user/output` (owner `hdfs`, group `hadoop`, mode `rwxr-xr-x`). The first write fails
+        with a permission error.
+      stage:
+        - id: livy-check
+          widget: Matrix
+          hidden: true
+          props: { rows: '@lv.view.rows', cols: '@lv.view.cols', values: '@lv.view.values', rowHeader: rule, title: 'Which rule applied to livy' }
+      decision:
+        prompt: What fixes it, as in the lecture?
+        type: mcq
+        options:
+          - 'Connect to the primary node with SSM and run `sudo usermod -a -G hdfsadmingroup livy`'
+          - 'Run `aws configure` on the primary node'
+          - 'Attach `AmazonS3FullAccess` to your IAM user'
+          - 'Run `sudo usermod -G hdfsadmingroup ec2-user`'
+        answer: 0
+        optionFeedback:
+          '1': 'HDFS permissions are Linux users and groups on the cluster, not AWS keys.'
+          '2': 'IAM policies govern S3, not the cluster''s own HDFS.'
+          '3': 'Notebook jobs run as livy, not ec2-user, and without `-a` the user loses its other groups.'
+        model: 'Notebook code reaches Spark through [[livy]], so jobs run as `livy`, which falls under the "other" bits `r-x`. Adding livy to the [[hdfs-superuser-group]] (with `-a`, keeping its other groups) lets it write.'
+atScale:
+  title: The same job on a cluster
+  body: |
+    On EMR the S3 connector is already installed: no `spark.jars.packages` line (adding another hadoop-aws version risks
+    a mismatch). Since EMR 7.10.0 both `s3://` and `s3a://` are served by S3A; earlier releases served `s3://` with EMRFS.
+    Credentials come from the cluster's **instance role**, so no access key is stored anywhere. Spark lists the prefix,
+    turns each object (or each piece of a large one) into a task, and the core and task nodes read them in parallel
+    straight from S3; HDFS is only scratch space that disappears with the cluster. Counting per hour is a `groupBy`, so
+    each task counts its own rows first and only small per-hour totals (at most 24 per task) cross the network.
+  code:
+    - lang: python
+      title: On EMR (beyond the slides)
+      source: |
+        from pyspark.sql import functions as F
+        spark.conf.set("spark.sql.session.timeZone", "UTC")
+        logs = spark.read.json("s3://<public-bucket>/<crawl-prefix>/")
+        hours = (logs
+                 .withColumn("hour", F.hour(F.from_unixtime(F.col("fetch_ms") / 1000)))
+                 .groupBy("hour").count().orderBy("hour"))
+        hours.write.mode("overwrite").csv("s3://crawl-results-ph/hours/2025/03/14/")
+tradeoffs:
+  title: Choices on the way from laptop to cluster
+  columns: [Choice, Upside, Downside]
+  rows:
+    - ['`AmazonS3FullAccess`', 'One click; everything works', 'Any leak or typo can delete any bucket in the account']
+    - ['Least-privilege policy', 'Damage limited to one bucket and its actions', 'Must be written and kept up to date']
+    - ['Access keys in `~/.aws`', 'Works anywhere, including Jojie', 'Long-term secret: must be guarded and rotated']
+    - ['Instance role', 'No stored secret; credentials expire on their own', 'Only on AWS machines (EC2, EMR)']
+    - ['Anonymous provider last', 'Public datasets read with no keys', 'Hides a missing profile until a private bucket answers 403']
+    - ['HDFS on EMR', 'Fast local scratch for a job', 'Lost when the cluster ends; needs Linux permissions (livy)']
+    - ['S3', 'Durable, shared, survives the cluster', 'Network reads; needs IAM permissions and a connector']
+connections:
+  - module: spark-df-basics
+    note: 'The SparkSession, `select`, `withColumn` and `show` used here are introduced there.'
+  - module: spark-df-formats
+    note: 'Reading JSON and writing CSV or Parquet work the same on `s3a://` paths as on local ones.'
+explainBack:
+  prompt: 'Explain to a classmate everything that has to be in place before `spark.read.json("s3a://bucket/prefix/")` works on Jojie, and how each piece is used.'
+  rubric:
+    - 'An IAM identity with a policy allowing the needed S3 actions (attached via the user group)'
+    - 'An access key saved by `aws configure` in ~/.aws/credentials under the profile AWS_PROFILE names'
+    - 'The hadoop-aws package, same version as Spark''s Hadoop, given in spark.jars.packages when the session first starts'
+    - 'The S3A provider list (spark.hadoop.fs.s3a.aws.credentials.provider) tried in order, anonymous last'
+    - 'The s3a:// scheme, bucket and key prefix in the path'

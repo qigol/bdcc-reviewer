@@ -1,0 +1,553 @@
+sections:
+  # ------------------------------------------------------------------------------------------------
+  - id: s3-uri
+    title: Reading an S3 URI
+    skills: [s3-storage]
+    summary: |
+      An [[s3-uri]] packs three things: the scheme (which program reads it), the [[s3-bucket]] and one [[s3-key]].
+      The "folders" are only the [[key-prefix|prefixes]] of the key that end in `/`.
+    keyFormula: '\text{scheme}\;\texttt{://}\;\text{bucket}\;\texttt{/}\;\text{key}, \quad p_i = s_1/\dots/s_i/'
+    state: { uri: 's3a://amzn-s3-demo-bucket/crawl/2025/03/14/part-00000.json' }
+    derive:
+      - { fn: parseS3Uri, in: { uri: '@uri' }, out: u }
+    live:
+      - id: parts
+        widget: Matrix
+        props: { rows: '@u.parts.rows', cols: '@u.parts.cols', values: '@u.parts.values', rowHeader: part, title: 'The pieces of the URI' }
+    steps:
+      - tex: |
+          \text{URI} = \anchor{scheme}{\text{scheme}}\;\texttt{://}\;\anchor{bucket}{\text{bucket}}\;\texttt{/}\;\anchor{key}{\text{key}}
+        say: The scheme ends at `://`, the bucket ends at the next `/`, and everything after is one key.
+      - tex: |
+          \text{key} = s_1/s_2/\dots/s_n, \qquad \anchor{loop}{i = 1, \dots, n-1}: \quad \anchor{prefix}{p_i = s_1/\dots/s_i/}
+        say: Cut the key at its slashes into $n$ parts $s_1 \dots s_n$. Each start that ends in `/` is a "folder".
+      - tex: |
+          \anchor{scheme}{ {=u.scheme|text} } \;\big|\; \anchor{bucket}{ {=u.bucket|text} } \;\big|\; \anchor{key}{\text{key with } {=u.nFolders} \text{ folders}}
+        say: 'The live URI: scheme `{=u.scheme}`, bucket `{=u.bucket}`, and {=u.nFolders} folder prefixes.'
+    code:
+      lang: python
+      source: |
+        def parse_s3_uri(uri):
+            """Split an S3 URI into scheme, bucket, key and folder prefixes.
+
+            Args:
+                uri: e.g. "s3a://amzn-s3-demo-bucket/crawl/2025/03/14/part-00000.json".
+            Returns:
+                (scheme, bucket, key, folders); folders are the key's prefixes ending in "/".
+            Lecture: the create-bucket form shows the format s3://bucket/prefix.
+            """
+            scheme, rest = uri.split("://", 1)              # @a:scheme
+            bucket, _, key = rest.partition("/")            # @a:bucket
+            parts = key.split("/")                          # @a:key
+            folders = []
+            for i in range(1, len(parts)):                  # @a:loop
+                folders.append("/".join(parts[:i]) + "/")   # @a:prefix
+            return scheme, bucket, key, folders
+    links:
+      - { anchor: scheme, label: Scheme, say: 's3a, s3 or s3n: decides which connector reads the path.' }
+      - { anchor: bucket, label: Bucket }
+      - { anchor: key, label: Key, say: One name; slashes are just characters. }
+      - { anchor: loop, label: Each slash }
+      - { anchor: prefix, label: Folder prefix }
+    trace: { fn: parseS3Uri, in: { uri: '@uri' } }
+    examples: [uri-parts, uri-folders, uri-bucket-only]
+    pitfalls:
+      - 'Treating `crawl/2025/` as a real folder that exists on its own. It exists only while some key starts with it.'
+      - 'Putting the bucket name inside the key (`s3a://crawl/amzn-s3-demo-bucket/…`): the first part is always the bucket.'
+    examTip: 'Read a URI right to left only after you have split off `scheme://` and the bucket.'
+    tryIt: [uri-codefill, bucket-names]
+
+  # ------------------------------------------------------------------------------------------------
+  - id: list-prefix
+    title: What the console lists at a prefix
+    skills: [s3-storage]
+    summary: |
+      Opening a folder in the console lists the keys that start with its [[key-prefix]]. Each key with another `/`
+      after the prefix collapses into one sub-folder; keys with no `/` left are [[s3-object|objects]] at this level.
+    keyFormula: 'k = p\,r: \; \begin{cases} p\,r_1/ & \text{if } / \in r \\ k & \text{otherwise} \end{cases}'
+    data: [labkeys]
+    state: { prefix: '' }
+    derive:
+      - { fn: listPrefix, in: { keys: '@labkeys', prefix: '@prefix' }, out: lp }
+    live:
+      - id: keys
+        widget: Matrix
+        props: { rows: '@lp.plain.rows', cols: '@lp.plain.cols', values: '@lp.plain.values', rowHeader: '#', title: 'Every key in the bucket' }
+    steps:
+      - tex: |
+          k = \anchor{test}{p}\;\anchor{rest}{r}
+        say: A key is listed only if it starts with the prefix $p$; the rest of it is $r$.
+      - tex: |
+          \anchor{loop}{\text{for each } k}: \quad \begin{cases} \anchor{folder}{p\,r_1/} & \text{if } r \text{ contains } / \\ \anchor{object}{k} & \text{otherwise} \end{cases}
+        say: $r_1$ is the part of $r$ before its first `/`. Equal folder names are listed once.
+      - tex: |
+          \anchor{folder}{ {=lp.nFolders} \text{ folders} } + \anchor{object}{ {=lp.nObjects} \text{ objects} } \text{ at } \anchor{test}{ \text{the prefix} }
+        say: 'At the live prefix the console shows {=lp.nFolders} folders and {=lp.nObjects} objects.'
+    code:
+      lang: python
+      source: |
+        def list_prefix(keys, prefix):
+            """List one level of a bucket, as the S3 console does with the delimiter "/".
+
+            Args:
+                keys: every object key in the bucket.
+                prefix: the folder being opened, e.g. "crawl/" ("" = top level).
+            Returns:
+                (objects, folders) shown at this level.
+            """
+            objects, folders = [], []
+            for key in keys:                                    # @a:loop
+                if not key.startswith(prefix):                  # @a:test
+                    continue
+                rest = key[len(prefix):]                        # @a:rest
+                if "/" in rest:
+                    folder = prefix + rest.split("/")[0] + "/"
+                    if folder not in folders:
+                        folders.append(folder)                  # @a:folder
+                else:
+                    objects.append(key)                         # @a:object
+            return objects, folders
+    links:
+      - { anchor: loop, label: Each key }
+      - { anchor: test, label: Starts with the prefix }
+      - { anchor: rest, label: The rest of the key }
+      - { anchor: folder, label: Shown as a folder }
+      - { anchor: object, label: Shown as an object }
+    trace: { fn: listPrefix, in: { keys: '@labkeys', prefix: '@prefix' } }
+    examples: [list-top, list-crawl]
+    pitfalls:
+      - 'Counting every key under the prefix as a row: keys deeper down collapse into one folder.'
+      - 'Counting folders at every depth: `crawl/2025/03/` appears only after you open `crawl/2025/`.'
+    examTip: 'For each key: cut the prefix, look for a `/`. Before it = folder name, none = object.'
+    tryIt: [list-folders, list-objects]
+
+  # ------------------------------------------------------------------------------------------------
+  - id: policy-eval
+    title: How AWS decides a request
+    skills: [policy-eval, iam-identities]
+    summary: |
+      AWS checks each statement of the [[iam-policy|policies]] that apply (the user's and its groups'). A statement
+      matches when its Action and its Resource ([[arn]]) both match. Any matching Deny wins ([[explicit-deny]]);
+      otherwise a matching Allow allows; otherwise [[implicit-deny]].
+    keyFormula: '\text{explicit Deny} \succ \text{Allow} \succ \text{implicit deny}'
+    data: [policies]
+    state: { action: 's3:ListBucket', resource: 'arn:aws:s3:::amzn-s3-demo-bucket' }
+    derive:
+      - { fn: evaluatePolicy, in: { statements: '@policies.labLeast', action: '@action', resource: '@resource' }, out: ev }
+    live:
+      - id: stmts
+        widget: Matrix
+        props: { rows: '@ev.view.rows', cols: '@ev.view.cols', values: '@ev.view.values', rowHeader: stmt, title: 'The least-privilege policy, statement by statement' }
+    steps:
+      - tex: |
+          \anchor{start}{\text{allowed} = \text{false}}, \qquad \text{match}(s) = \anchor{act}{a \sim \text{Action}_s} \;\wedge\; \anchor{res}{r \sim \text{Resource}_s}
+        say: Start from "not allowed". $a \sim$ means "matches one of the patterns", where `*` matches any text.
+      - tex: |
+          \text{decision} = \begin{cases} \anchor{deny}{\text{explicit deny}} & \text{a matching statement says Deny} \\ \anchor{allow}{\text{allow}} & \text{else, a matching statement says Allow} \\ \anchor{default}{\text{implicit deny}} & \text{otherwise} \end{cases}
+        say: A Deny ends the search at once. An Allow is remembered while the other statements are checked.
+      - tex: |
+          \text{decision} = \anchor{default}{\text{ {=ev.verdict} }}
+        say: 'The live request `{=action}` on `{=resource}`: **{=ev.verdict}**.'
+    code:
+      lang: python
+      source: |
+        from fnmatch import fnmatchcase
+
+        def evaluate(statements, action, resource):
+            """Decide one request against a list of policy statements.
+
+            Args:
+                statements: dicts with "Effect", "Action" (list) and "Resource" (list).
+                action: e.g. "s3:ListBucket"; resource: an ARN.
+            Returns:
+                "allow", "explicit deny" or "implicit deny".
+            Note: IAM patterns use only * and ?; action names ignore case.
+            """
+            allowed = False                                                  # @a:start
+            for st in statements:
+                if not any(fnmatchcase(action.lower(), a.lower()) for a in st["Action"]):  # @a:act
+                    continue
+                if not any(fnmatchcase(resource, r) for r in st["Resource"]):           # @a:res
+                    continue
+                if st["Effect"] == "Deny":
+                    return "explicit deny"                                   # @a:deny
+                allowed = True                                               # @a:allow
+            return "allow" if allowed else "implicit deny"                   # @a:default
+    links:
+      - { anchor: start, label: Denied until allowed }
+      - { anchor: act, label: Action matches }
+      - { anchor: res, label: Resource matches, say: 'ListBucket needs the bucket ARN; object actions need bucket/*.' }
+      - { anchor: deny, label: Explicit deny }
+      - { anchor: allow, label: Allow }
+      - { anchor: default, label: Final verdict }
+    trace: { fn: evaluatePolicy, in: { statements: '@policies.labLeast', action: '@action', resource: '@resource' } }
+    examples: [full-delete, least-list, least-delete, deny-delete, least-table]
+    pitfalls:
+      - 'Granting `s3:ListBucket` on `arn:aws:s3:::bucket/*`: it never matches a listing, which acts on the bucket ARN.'
+      - 'Forgetting that a Deny anywhere beats every Allow, even an Allow of `s3:*`.'
+    examTip: 'Write down, per statement, two ticks (Action, Resource); only rows with both ticks count.'
+    tryIt: [policy-verdict, policy-hand, least-codefill]
+
+  # ------------------------------------------------------------------------------------------------
+  - id: profile-files
+    title: Where aws configure puts things
+    skills: [access-keys]
+    summary: |
+      `aws configure` writes the [[access-key]] to `~/.aws/credentials` and the Region and output format to
+      `~/.aws/config`, under the [[aws-profile]]'s section. Tools pick the profile from `AWS_PROFILE` (default:
+      `default`).
+    keyFormula: '\text{credentials}[p], \quad \text{config}[\,p = \text{default} \;?\; \text{default} : \text{profile } p\,]'
+    data: [awsfiles]
+    state: { profile: lab }
+    derive:
+      - { fn: profileLookup, in: { files: '@awsfiles', profile: '@profile' }, out: pl }
+      - { fn: filesText, in: { files: '@awsfiles' }, out: ft }
+    live:
+      - id: files
+        widget: Matrix
+        props: { rows: '@pl.view.rows', cols: '@pl.view.cols', values: '@pl.view.values', rowHeader: lookup, title: 'What the lookup finds' }
+      - id: filetext
+        widget: Text
+        props: { body: '@ft.md' }
+    steps:
+      - tex: |
+          \anchor{pick}{p} = \texttt{AWS\_PROFILE} \text{ or } \texttt{default}
+        say: The profile name $p$ comes from the environment variable, else it is `default`.
+      - tex: |
+          \anchor{cred}{\text{credentials}[\,p\,]} \to \anchor{key}{\text{key ID, secret}}, \qquad \anchor{conf}{\text{config}[\,\text{profile } p\,]} \to \anchor{region}{\text{region, output}}
+        say: Same profile, two section names. Only `default` is written without the word "profile" in config.
+      - tex: |
+          \anchor{cred}{ [\text{ {=pl.credSection} }] } \to \anchor{key}{\text{ {=pl.masked} }}, \quad \anchor{conf}{ [\text{ {=pl.confSection} }] } \to \anchor{region}{\text{ {=pl.region} }}
+        say: 'Profile `{=profile}` reads its keys and Region from these sections.'
+    code:
+      lang: python
+      source: |
+        import os
+
+        def lookup(credentials, config):
+            """Find the key ID and Region the AWS tools would use.
+
+            Args:
+                credentials, config: the two ~/.aws files, read with configparser.
+            Returns:
+                (key_id, region) for the profile named by AWS_PROFILE.
+            Lecture: aws configure fills both files for the default profile.
+            """
+            profile = os.environ.get("AWS_PROFILE", "default")               # @a:pick
+            cred_section = profile                                           # @a:cred
+            conf_section = "default" if profile == "default" else "profile " + profile  # @a:conf
+            key_id = credentials[cred_section]["aws_access_key_id"]          # @a:key
+            region = config[conf_section].get("region")                      # @a:region
+            return key_id, region
+    links:
+      - { anchor: pick, label: Which profile }
+      - { anchor: cred, label: 'Section in credentials' }
+      - { anchor: conf, label: 'Section in config' }
+      - { anchor: key, label: Access key }
+      - { anchor: region, label: Region }
+    trace: { fn: profileLookup, in: { files: '@awsfiles', profile: '@profile' } }
+    examples: [profile-default, profile-lab, profile-missing]
+    pitfalls:
+      - 'Writing `[profile lab]` in the credentials file: there it is just `[lab]`.'
+      - 'Pasting keys into a notebook instead of the credentials file; notebooks get shared and committed.'
+    examTip: 'Keys live in credentials, preferences live in config.'
+    tryIt: [profile-codefill, configure-match]
+
+  # ------------------------------------------------------------------------------------------------
+  - id: cred-chain
+    title: The credential provider chain
+    skills: [credential-chain]
+    summary: |
+      A [[credential-provider-chain]] tries places in a fixed order and stops at the first that has credentials. The
+      lecture's S3A list is the profile provider, then [[anonymous-access]], which always answers and so must be last.
+    keyFormula: 'w = \min\{\, i : P_i \text{ has credentials} \,\}'
+    state: { hasDefault: false, hasLab: true, awsProfile: default, bucketPublic: true }
+    derive:
+      - { fn: chainCase, in: { chain: lecture, hasDefault: '@hasDefault', hasLab: '@hasLab', awsProfile: '@awsProfile', bucketPublic: '@bucketPublic' }, out: cc }
+    live:
+      - id: chain
+        widget: Matrix
+        props: { rows: '@cc.view.rows', cols: '@cc.view.cols', values: '@cc.view.values', rowHeader: order, title: "The lecture's provider list" }
+    steps:
+      - tex: |
+          \anchor{loop}{P_1, P_2, \dots, P_m}: \quad \anchor{try}{\text{ask } P_i \text{ for credentials}}
+        say: Ask each provider $P_i$ in order.
+      - tex: |
+          \anchor{win}{w = \min\{\, i : P_i \text{ answers} \,\}}, \qquad \anchor{none}{\text{no } i \Rightarrow \text{error}}
+        say: The first that answers, number $w$, signs every request. If none answers, nothing is sent.
+      - tex: |
+          \anchor{win}{w = {=cc.winner}} \;(\text{ {=cc.providerLabel} }) \Rightarrow \text{ {=cc.outcome} }
+        say: 'With the live settings, provider {=cc.winner} answers: {=cc.outcome}.'
+    code:
+      lang: python
+      source: |
+        def resolve(chain, has_credentials):
+            """Return the first provider in the chain that has credentials.
+
+            Args:
+                chain: provider names in order, e.g. ["Profile", "Anonymous"].
+                has_credentials: function telling whether a provider can answer here.
+            Returns:
+                (position, provider), positions counted from 1.
+            Lecture: fs.s3a.aws.credentials.provider lists Profile, then Anonymous.
+            """
+            for i, provider in enumerate(chain, start=1):     # @a:loop
+                if has_credentials(provider):                 # @a:try
+                    return i, provider                        # @a:win
+            raise RuntimeError("no provider has credentials")  # @a:none
+    links:
+      - { anchor: loop, label: In order }
+      - { anchor: try, label: Ask the provider }
+      - { anchor: win, label: First answer wins }
+      - { anchor: none, label: Nobody answers }
+    trace: { fn: chainCase, in: { chain: lecture, hasDefault: '@hasDefault', hasLab: '@hasLab', awsProfile: '@awsProfile', bucketPublic: '@bucketPublic' } }
+    examples: [chain-lecture-file, chain-lecture-nofile, chain-lecture-private, chain-boto3-env]
+    pitfalls:
+      - 'Expecting a `[lab]` section to be used while `AWS_PROFILE` is `default`: the profile provider looks only for `[default]`.'
+      - 'Putting the anonymous provider first: your keys would never be used, and private buckets answer 403.'
+    examTip: 'Write the list, mark each provider yes/no, circle the first yes.'
+    tryIt: [chain-position, chain-who]
+
+  # ------------------------------------------------------------------------------------------------
+  - id: hadoop-aws-version
+    title: Picking the hadoop-aws version
+    skills: [s3a-setup, s3a-read]
+    summary: |
+      The [[s3a]] connector comes in the [[hadoop-aws]] package, which must have the same version as Spark's own Hadoop.
+      Spark's jar folder tells you: `hadoop-client-runtime-<v>.jar` means Hadoop `<v>`.
+    keyFormula: '\texttt{hadoop-client-runtime-}v\texttt{.jar} \Rightarrow \texttt{org.apache.hadoop:hadoop-aws:}v'
+    data: [sparkjars]
+    derive:
+      - { fn: hadoopAwsCoordinate, in: { jars: '@sparkjars' }, out: hv }
+    live:
+      - id: jars
+        widget: Matrix
+        props: { rows: '@hv.view.rows', cols: '@hv.view.cols', values: '@hv.view.values', rowHeader: '#', title: 'Hadoop jars in $SPARK_HOME/jars (real listing)' }
+    steps:
+      - tex: |
+          \anchor{loop}{\text{each jar}} \;\anchor{match}{\sim \texttt{hadoop-client-runtime-}v\texttt{.jar}}
+        say: Look for the one jar whose name has exactly this shape.
+      - tex: |
+          \anchor{version}{v} \Rightarrow \anchor{coord}{\texttt{org.apache.hadoop:hadoop-aws:}v}
+        say: A Maven coordinate is group, artifact and version joined by colons.
+      - tex: |
+          \anchor{version}{v = \text{ {=hv.version} }} \Rightarrow \anchor{coord}{\text{ {=hv.coordinate} }}
+        say: 'This Spark has Hadoop {=hv.version}, so it needs hadoop-aws {=hv.version}.'
+    code:
+      lang: python
+      source: |
+        import re
+
+        def hadoop_aws_coordinate(jar_names):
+            """Build the spark.jars.packages value that matches Spark's Hadoop.
+
+            Args:
+                jar_names: file names in $SPARK_HOME/jars.
+            Returns:
+                "org.apache.hadoop:hadoop-aws:<version>", or None.
+            Lecture: Hadoop version can be deduced from hadoop-client-runtime-*.jar.
+            """
+            for name in jar_names:                                               # @a:loop
+                m = re.fullmatch(r"hadoop-client-runtime-(.+)\.jar", name)       # @a:match
+                if m:
+                    version = m.group(1)                                         # @a:version
+                    return "org.apache.hadoop:hadoop-aws:" + version             # @a:coord
+            return None
+    links:
+      - { anchor: loop, label: Each jar }
+      - { anchor: match, label: The client jar }
+      - { anchor: version, label: Hadoop version }
+      - { anchor: coord, label: Maven coordinate }
+    trace: { fn: hadoopAwsCoordinate, in: { jars: '@sparkjars' } }
+    examples: [jar-coordinate, slide-version-mismatch, real-s3a-error, real-s3-error]
+    pitfalls:
+      - 'Copying the slide''s 3.4.2 onto a Spark whose Hadoop is 3.4.1. Versions must be identical.'
+      - 'Reading the version off `parquet-hadoop-1.15.2.jar`: that is Parquet''s version, not Hadoop''s.'
+    examTip: '`ls $SPARK_HOME/jars | grep hadoop-client-runtime` answers the version question in one line.'
+    tryIt: [coordinate-codefill, scheme-error]
+
+  # ------------------------------------------------------------------------------------------------
+  - id: spark-hadoop-prefix
+    title: Which settings reach Hadoop
+    skills: [s3a-setup]
+    summary: |
+      The builder holds Spark settings. Spark copies only the keys that start with `spark.hadoop.` into the
+      [[hadoop-configuration]], cutting that prefix off. That is how the lecture's provider list reaches [[s3a]].
+    keyFormula: '\texttt{spark.hadoop.}k = v \;\Rightarrow\; k = v \text{ in Hadoop}'
+    data: [builderconf]
+    derive:
+      - { fn: sparkToHadoop, in: { conf: '@builderconf' }, out: sh }
+    live:
+      - id: conf
+        widget: Matrix
+        props: { rows: '@sh.view.rows', cols: '@sh.view.cols', values: '@sh.view.values', rowHeader: '#', title: "The lecture's builder settings" }
+    steps:
+      - tex: |
+          \anchor{loop}{(k, v) \in \text{builder}}: \quad \anchor{test}{k = \texttt{spark.hadoop.}\,k'} \Rightarrow \anchor{strip}{\text{Hadoop}[k'] = v}
+        say: Every other key stays a Spark setting.
+      - tex: |
+          \anchor{strip}{ {=sh.count} } \text{ of } \anchor{loop}{ {=sh.total} } \text{ settings reach Hadoop}
+        say: 'Here only `{=sh.hadoopKeys}` reaches Hadoop.'
+    code:
+      lang: python
+      source: |
+        def hadoop_settings(conf):
+            """Which builder settings Spark copies into the Hadoop configuration.
+
+            Args:
+                conf: (key, value) pairs given to SparkSession.builder.config.
+            Returns:
+                dict of Hadoop keys (prefix removed) to values.
+            Lecture: spark.hadoop.fs.s3a.aws.credentials.provider reaches S3A.
+            """
+            hadoop = {}
+            for key, value in conf:                              # @a:loop
+                if key.startswith("spark.hadoop."):              # @a:test
+                    hadoop[key[len("spark.hadoop."):]] = value   # @a:strip
+            return hadoop
+    links:
+      - { anchor: loop, label: Each setting }
+      - { anchor: test, label: Has the prefix }
+      - { anchor: strip, label: Copied without it }
+    trace: { fn: sparkToHadoop, in: { conf: '@builderconf' } }
+    examples: [builder-hadoop-keys, real-late-packages]
+    pitfalls:
+      - 'Writing `.config("fs.s3a.aws.credentials.provider", …)` without `spark.hadoop.`: Spark keeps it, S3A never sees it.'
+      - 'Adding `spark.jars.packages` to a session that is already running: the real run shows it is ignored.'
+    examTip: 'S3A settings in a Spark builder always start `spark.hadoop.fs.s3a.`'
+    tryIt: [hadoop-count, builder-parsons]
+
+  # ------------------------------------------------------------------------------------------------
+  - id: epoch-hour
+    title: From epoch milliseconds to hour of day
+    skills: [epoch-hour]
+    summary: |
+      An [[unix-epoch-ms]] value counts milliseconds from midnight UTC on 1 January 1970. Divide by 1000 for seconds,
+      by 3600 for hours, take the remainder after 24, and shift by the [[session-time-zone]]. Then [[group-by]] hour and count.
+    keyFormula: 'h = \left(\left\lfloor \frac{\lfloor ms/1000 \rfloor}{3600} \right\rfloor + o\right) \bmod 24'
+    data: [fetches12]
+    state: { offset: 0 }
+    derive:
+      - { fn: hourCounts, in: { rows: '@fetches12.rows', offsetHours: '@offset' }, out: hc }
+    live:
+      - id: rows
+        widget: Matrix
+        props: { rows: '@hc.view.rows', cols: '@hc.view.cols', values: '@hc.view.values', format: int, rowHeader: row, title: 'The twelve fetches and their hours' }
+      - id: offset-pick
+        widget: Choice
+        props: { label: Session time zone, options: [{ value: 0, label: 'UTC' }, { value: 8, label: 'Asia/Manila (UTC+8)' }] }
+        bind: { value: offset }
+    steps:
+      - tex: |
+          \anchor{sec}{s = \lfloor ms / 1000 \rfloor}, \qquad \anchor{hour}{h = (\lfloor s / 3600 \rfloor + o) \bmod 24}
+        say: $o$ is the time zone's offset in hours (0 for UTC, 8 for Manila). The floors drop fractions, as Spark does.
+      - tex: |
+          \anchor{loop}{\text{each row}}: \; \anchor{count}{c_h \mathrel{+}= 1}, \qquad \anchor{sort}{\text{sort by } h}
+        say: Counting per hour is a groupBy on $h$ followed by count, sorted by hour.
+      - tex: |
+          \anchor{sort}{ {=hc.nHours} \text{ hours, busiest has } {=hc.maxCount} }
+        say: 'With offset {=offset}, the fetches fall into {=hc.nHours} different hours.'
+    code:
+      lang: python
+      source: |
+        def hour_counts(rows, offset_hours=0):
+            """Count fetches per hour of day, like groupBy("hour").count().orderBy("hour").
+
+            Args:
+                rows: (url, fetch_ms) pairs; fetch_ms = milliseconds since 1970-01-01 UTC.
+                offset_hours: the session time zone's offset (0 = UTC, 8 = Asia/Manila).
+            Returns:
+                sorted list of (hour, count).
+            """
+            counts = {}
+            for url, fetch_ms in rows:                               # @a:loop
+                seconds = fetch_ms // 1000                           # @a:sec
+                hour = (seconds // 3600 + offset_hours) % 24         # @a:hour
+                counts[hour] = counts.get(hour, 0) + 1               # @a:count
+            return sorted(counts.items())                            # @a:sort
+    extraCode:
+      - title: The same in PySpark (real run)
+        lang: python
+        source: |
+          from pyspark.sql import functions as F
+          spark.conf.set("spark.sql.session.timeZone", "UTC")
+          with_hour = fetches.withColumn(
+              "hour", F.hour(F.from_unixtime(F.col("fetch_ms") / 1000))
+          )
+          with_hour.groupBy("hour").count().orderBy("hour").show()
+    links:
+      - { anchor: loop, label: Each row }
+      - { anchor: sec, label: Milliseconds to seconds }
+      - { anchor: hour, label: Hour of day }
+      - { anchor: count, label: Count per hour }
+      - { anchor: sort, label: Sorted by hour }
+    trace: { fn: hourCounts, in: { rows: '@fetches12.rows', offsetHours: '@offset' } }
+    examples: [edge-hour, no-divide-hour, hour-show-real, hour-counts-real, hour-manila-real, hour-walk]
+    pitfalls:
+      - 'Passing milliseconds straight to `from_unixtime`: the real run prints the year +57168.'
+      - 'Leaving the session time zone at Manila when the question means UTC: every hour moves 8 later.'
+      - 'Rounding 03:59:59.999 up to hour 4: Spark drops the fraction, so it stays hour 3.'
+    examTip: 'Say the time zone out loud before you count hours.'
+    tryIt: [hour-utc, hour-count-hand, hour-codefill]
+
+  # ------------------------------------------------------------------------------------------------
+  - id: hdfs-permission
+    title: May livy write here?
+    skills: [hdfs-emr]
+    summary: |
+      [[hdfs]] checks each write against the folder's owner, group and mode, using only the first rule that applies.
+      Members of the [[hdfs-superuser-group]] skip the check, which is why the lecture adds [[livy]] to it.
+    keyFormula: '\text{super} \;\rightarrow\; \text{owner bits} \;\rightarrow\; \text{group bits} \;\rightarrow\; \text{other bits}'
+    state: { inAdmin: false, inHadoop: false }
+    derive:
+      - { fn: livyCase, in: { inAdmin: '@inAdmin', inHadoop: '@inHadoop' }, out: lc }
+    live:
+      - id: check
+        widget: Matrix
+        props: { rows: '@lc.view.rows', cols: '@lc.view.cols', values: '@lc.view.values', rowHeader: rule, title: '/user/output: owner hdfs, group hadoop, mode rwxr-xr-x' }
+    steps:
+      - tex: |
+          \anchor{super}{\text{admin group}} \Rightarrow \text{yes}; \quad \text{else bits} = \begin{cases} \anchor{owner}{\text{owner triple}} & u = \text{owner} \\ \anchor{group}{\text{group triple}} & \text{group} \in G_u \\ \anchor{other}{\text{other triple}} & \text{otherwise} \end{cases}
+        say: $G_u$ is the user's set of groups. Mode `rwxr-xr-x` is three triples, for owner, group and everyone else.
+      - tex: |
+          \text{write allowed} \iff \anchor{w}{\texttt{w} \in \text{bits}}
+        say: Writing a new file needs `w` in the triple that applies.
+      - tex: |
+          \text{livy: } \anchor{w}{\text{ {=lc.via} } \Rightarrow \text{ {=lc.allowed} }}
+        say: 'With the live groups, the {=lc.via} rule applies; write allowed: {=lc.allowed}.'
+    code:
+      lang: python
+      source: |
+        def can_write(user, groups, inode, supergroup="hdfsadmingroup"):
+            """HDFS's permission check for writing into a folder.
+
+            Args:
+                user, groups: who asks; inode: dict with "owner", "group", "mode" ("rwxr-xr-x").
+                supergroup: the HDFS admin group (dfs.permissions.superusergroup).
+            Returns:
+                True if the write is allowed.
+            Lecture: sudo usermod -a -G hdfsadmingroup livy
+            """
+            if supergroup in groups:                   # @a:super
+                return True
+            if user == inode["owner"]:                 # @a:owner
+                bits = inode["mode"][0:3]
+            elif inode["group"] in groups:             # @a:group
+                bits = inode["mode"][3:6]
+            else:
+                bits = inode["mode"][6:9]              # @a:other
+            return "w" in bits                         # @a:w
+    links:
+      - { anchor: super, label: Admin group }
+      - { anchor: owner, label: Owner bits }
+      - { anchor: group, label: Group bits }
+      - { anchor: other, label: Other bits }
+      - { anchor: w, label: Needs w }
+    trace: { fn: livyCase, in: { inAdmin: '@inAdmin', inHadoop: '@inHadoop' } }
+    examples: [livy-before, livy-after, usermod-append, usermod-replace]
+    pitfalls:
+      - 'Checking every triple and allowing if any has `w`: only the first rule that applies counts.'
+      - 'Running `usermod -G` without `-a`, which replaces the user''s other groups.'
+    examTip: 'Admin group, owner, group, other: stop at the first that fits.'
+    beyondSlides: true
+    tryIt: [usermod-mcq, hdfs-write]

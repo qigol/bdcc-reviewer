@@ -1,0 +1,1241 @@
+templates:
+  # =====================================================================================
+  # S3 buckets, keys and folders
+  # =====================================================================================
+  - id: list-folders
+    type: numeric
+    skills: [s3-storage]
+    difficulty: 1
+    tags: [math]
+    generator: listQ
+    lessonRef: { tab: math-code, id: list-prefix }
+    prompt: |
+      A bucket holds exactly these object keys:
+
+      {=keysMd}
+
+      You open {=where} in the S3 console. How many **folders** does it show?
+    answer: { var: nFolders, tol: 0 }
+    hints:
+      - 'S3 has no real folders. The console groups keys by the part before the next `/`.'
+      - 'For each key, cut off the prefix you are looking at. If a `/` is left, the text up to it is a folder name.'
+      - 'Count each folder name once, however many keys sit inside it.'
+    explanation: |
+      Keys with a `/` left after the prefix collapse into their next part: {=foldersMd}. That is {=nFolders} folder(s).
+      The other key(s) at this level are objects: {=objectsMd}.
+
+  - id: list-objects
+    type: numeric
+    skills: [s3-storage]
+    difficulty: 2
+    tags: [math]
+    generator: listQ
+    lessonRef: { tab: math-code, id: list-prefix }
+    prompt: |
+      A bucket holds exactly these object keys:
+
+      {=keysMd}
+
+      You open the folder {=where} in the S3 console. How many **objects** (not folders) does it list directly?
+    answer: { var: nObjects, tol: 0 }
+    hints:
+      - 'Only keys that start with the folder''s prefix are listed at all.'
+      - 'After cutting off the prefix, a key with no `/` left is an object at this level.'
+    explanation: |
+      Objects at this level: {=objectsMd}, so {=nObjects}. Keys with a `/` left show as the folder(s) {=foldersMd} instead.
+
+  - id: uri-codefill
+    type: code-fill
+    skills: [s3-storage]
+    difficulty: 1
+    tags: [code]
+    lessonRef: { tab: math-code, id: s3-uri }
+    prompt: 'Complete the function that splits an S3 URI such as `s3a://amzn-s3-demo-bucket/crawl/README.txt` into its scheme, bucket and key.'
+    code: |
+      def parse_s3_uri(uri):
+          scheme, rest = uri.split(__BLANK_1__, 1)
+          bucket, _, key = rest.partition(__BLANK_2__)
+          return scheme, bucket, key
+    blanks:
+      '1': { accept: ['"://"'], hint: 'The text between the scheme and the bucket.' }
+      '2': { accept: ['"/"'], hint: 'The bucket ends at the first …' }
+    hints: ['Split once at the scheme separator, then once at the first slash.']
+    explanation: 'The scheme ends at `://`; the bucket ends at the first `/`; the rest, slashes and all, is one [[s3-key]].'
+
+  - id: bucket-names
+    type: multi
+    skills: [s3-storage]
+    difficulty: 1
+    tags: [term]
+    lessonRef: { tab: intuition, id: bucket-and-keys }
+    prompt: 'Which of these are **valid** general purpose [[s3-bucket]] names? (Assume nobody else has taken them.)'
+    options:
+      - '`bdcc-crawl-2026`'
+      - '`BDCC_Crawl`'
+      - '`ab`'
+      - '`team.results.lab`'
+      - '`-crawl-data`'
+    answer: [0, 3]
+    optionFeedback:
+      '0': 'Lowercase letters, digits and hyphens, starting and ending with a letter or digit: valid.'
+      '1': 'Uppercase letters and underscores are not allowed in bucket names.'
+      '2': 'Too short: a name needs at least 3 characters.'
+      '3': 'Dots are allowed (though AWS discourages them for some uses), so this is valid.'
+      '4': 'A name must begin with a letter or a number, not a hyphen.'
+    variants:
+      - prompt: 'Which of these are **valid** general purpose bucket names?'
+        options:
+          - '`lab-logs-01`'
+          - '`lab_logs_01`'
+          - '`lab-logs-`'
+          - '`a1b`'
+          - '`LabLogs`'
+        answer: [0, 3]
+        optionFeedback:
+          '0': 'Valid: lowercase, digits and hyphens.'
+          '1': 'Underscores are not allowed.'
+          '2': 'A name must end with a letter or a number.'
+          '3': 'Valid: exactly 3 characters is the minimum.'
+          '4': 'Uppercase letters are not allowed.'
+      - prompt: 'A teammate proposes bucket names. Which are **valid**?'
+        options:
+          - '`crawl-results-ph`'
+          - '`my bucket`'
+          - '`x`'
+          - '`2026-final-data`'
+          - '`data..lake`'
+        answer: [0, 3]
+        optionFeedback:
+          '0': 'Valid.'
+          '1': 'Spaces are not allowed.'
+          '2': 'Too short: at least 3 characters.'
+          '3': 'Valid: a name may start with a digit.'
+          '4': 'Two dots next to each other are not allowed.'
+    hints: ['Check each name for length (3–63), allowed characters (a–z, 0–9, . and -), and its first and last character.']
+    explanation: 'Bucket names: 3–63 characters of a–z, 0–9, `.` and `-`, starting and ending with a letter or digit, and (by default) unique across all AWS accounts.'
+
+  # =====================================================================================
+  # IAM identities
+  # =====================================================================================
+  - id: iam-match
+    type: match
+    skills: [iam-identities]
+    difficulty: 1
+    tags: [term]
+    lessonRef: { tab: intuition, id: who-gets-in }
+    prompt: Match each IAM piece to what it is.
+    pairs:
+      - ['IAM user', 'One person or program, with long-term credentials']
+      - ['IAM user group', 'A set of users that share the policies attached to it']
+      - ['IAM policy', 'A JSON list of Allow/Deny statements on actions and resources']
+      - ['IAM role', 'An identity others take on, giving short-lived credentials']
+      - ['Access key', 'A key ID plus a secret that a program signs requests with']
+    hints: ['Ask of each: is it who, a bundle of whos, a rule, or a credential?']
+    explanation: 'Users and roles are *who*; groups bundle users; policies say *what*; access keys are how a user''s program proves who it is.'
+
+  - id: group-inherit
+    type: two-tier
+    skills: [iam-identities]
+    difficulty: 2
+    tags: [intuition]
+    lessonRef: { tab: intuition, id: who-gets-in }
+    prompt: 'As in the lecture, `AmazonS3FullAccess` is attached to an [[iam-user-group]], not to any user. Next week a new [[iam-user]] is added to that group. Can the new user read the class bucket?'
+    options:
+      - 'Yes, from the moment they join the group'
+      - 'No, until the policy is attached to the new user directly'
+      - 'No, until the policy is detached and attached to the group again'
+    answer: 0
+    reasons:
+      - 'Every user in a group gets the permissions of the policies attached to the group'
+      - 'A policy only applies to the users who were in the group when it was attached'
+      - 'Groups only organise users; permissions must sit on each user'
+    reasonAnswer: 0
+    optionFeedback:
+      '1': 'That is the job groups save you: the console itself says all users in the group inherit the attached permissions.'
+      '2': 'Nothing needs to be re-attached; membership is checked at each request.'
+    reasonFeedback:
+      '1': 'Permissions are worked out at each request from the current membership, not frozen when attached.'
+      '2': 'Groups do carry policies; that is why the lecture attaches the policy to the group.'
+    hints: ['Read what the "Attach policies" page says about the users in the group.']
+    explanation: 'A group''s policies apply to every current member, so one attachment covers the whole class, including people added later.'
+
+  - id: role-not-keys
+    type: mcq
+    skills: [iam-identities, access-keys]
+    difficulty: 2
+    tags: [application]
+    lessonRef: { tab: intuition, id: who-gets-in }
+    prompt: 'A data team runs a nightly Spark job on an EC2 machine that reads one S3 bucket. What is the safest way to give the job access?'
+    options:
+      - 'Attach an [[iam-role]] to the machine with a policy for that bucket'
+      - 'Create an IAM user and paste its access key into the job''s code'
+      - 'Make the bucket public so no credentials are needed'
+      - 'Run `aws configure` on the machine with the team lead''s keys'
+    answer: 0
+    optionFeedback:
+      '1': 'Keys in code end up in repositories and logs, and they never expire.'
+      '2': 'Anyone on the internet could then read (and, with a wrong policy, change) the data.'
+      '3': 'That works but spreads one person''s long-term key, with all their rights, onto a server.'
+    variants:
+      - prompt: 'An EMR cluster''s Spark jobs must write results to a team bucket. How should they get permission?'
+        options:
+          - 'Store an access key in the notebook so every job can use it'
+          - 'Give the cluster''s instance role a policy allowing writes to that bucket'
+          - 'Attach `AmazonS3FullAccess` to every student''s IAM user'
+          - 'Turn on anonymous access for the bucket'
+        answer: 1
+        optionFeedback:
+          '0': 'A key in a notebook is a long-term secret in plain text, the first thing the console''s best practices forbid.'
+          '2': 'The jobs run as the cluster, not as students; and full access to every bucket is far more than needed.'
+          '3': 'Anonymous requests cannot write to a bucket that is not public, and making it public exposes it.'
+      - prompt: 'Your laptop script needs S3 for an hour of testing. Which choice follows the console''s access-key advice best?'
+        options:
+          - 'Create a key, use it, and leave it active in case you need it later'
+          - 'Commit the key to the repository so teammates can run the script'
+          - 'Use short-lived credentials (a role you assume) instead of a long-term key'
+          - 'Create two keys so one is a backup'
+        answer: 2
+        optionFeedback:
+          '0': 'Keys you no longer need should be disabled or deleted.'
+          '1': 'Never store a key in a code repository.'
+          '3': 'A second key only doubles what can leak.'
+    hints: ['Which option leaves no long-term secret lying around?']
+    explanation: 'Prefer short-lived credentials from a [[iam-role]] over long-term [[access-key|access keys]], and grant only what the job needs.'
+
+  # =====================================================================================
+  # Policy evaluation
+  # =====================================================================================
+  - id: policy-verdict
+    type: mcq
+    skills: [policy-eval]
+    difficulty: 2
+    tags: [math]
+    generator: policyQ
+    lessonRef: { tab: math-code, id: policy-eval }
+    shuffle: false
+    prompt: |
+      A user's only policy is:
+
+      {=policyMd}
+
+      The user requests `{=action}` on `{=resource}`. What does AWS decide?
+    optionFeedback:
+      '0': 'Check every statement: a request needs a matching **Allow** (Action *and* Resource) and no matching Deny.'
+      '1': 'A Deny only counts if both its Action and its Resource patterns match the request.'
+      '2': 'Look again: is there a statement whose Action and Resource both match?'
+    hints:
+      - 'For each statement, test the Action first, then the Resource. `*` matches any text.'
+      - '`s3:ListBucket` acts on the bucket ARN; object actions act on `bucket/…`.'
+    explanation: |
+      Matching statements decide it: any matching Deny → explicit deny; else any matching Allow → allowed; else
+      implicit deny. Here the verdict is **{=verdict}**.
+
+  - id: policy-count
+    type: numeric
+    skills: [policy-eval]
+    difficulty: 2
+    tags: [application]
+    generator: policyCountQ
+    lessonRef: { tab: math-code, id: policy-eval }
+    prompt: |
+      A research group shares the bucket `{=bucket}`. A member's only policy is:
+
+      {=policyMd}
+
+      {=reqMd}
+
+      How many of these requests are **allowed**?
+    answer: { var: allowed, tol: 0 }
+    hints:
+      - 'Evaluate each request on its own: Action match, Resource match, then Deny beats Allow.'
+      - '`s3:Delete*` matches `s3:DeleteObject` and `s3:DeleteBucket`.'
+    explanation: 'Request by request: {=verdictMd}. Allowed: {=allowed}.'
+
+  - id: policy-hand
+    type: hand-calc
+    skills: [policy-eval]
+    difficulty: 3
+    tags: [math]
+    generator: policyHandQ
+    lessonRef: { tab: math-code, id: policy-eval }
+    prompt: |
+      Evaluate `{=action}` on `{=resource}` against this policy, step by step:
+
+      {=policyMd}
+    steps:
+      - prompt: How many statements have an **Action** pattern that matches the request's action?
+        answer: { var: nAct, tol: 0 }
+        hint: '`*` matches any text, so `s3:Delete*` matches `s3:DeleteObject`.'
+      - prompt: Of those, how many also have a matching **Resource**?
+        answer: { var: nBoth, tol: 0 }
+        hint: '`arn:aws:s3:::b` is only the bucket; `arn:aws:s3:::b/*` is only the objects in it.'
+      - prompt: Of the fully matching statements, how many are **Deny**?
+        answer: { var: nDeny, tol: 0 }
+    hints:
+      - 'Work through the statements in order; a statement counts only if both its Action and Resource match.'
+    explanation: '{=nAct} statement(s) match the action, {=nBoth} match the resource too, {=nDeny} of them deny. Verdict: **{=verdict}**.'
+
+  - id: policy-find-error
+    type: find-error
+    skills: [policy-eval]
+    difficulty: 3
+    tags: [math]
+    lessonRef: { tab: math-code, id: policy-eval }
+    prompt: |
+      A student checks whether `s3:ListBucket` on `arn:aws:s3:::amzn-s3-demo-bucket` is allowed by this policy. Statement 1:
+      Allow `s3:GetObject`, `s3:ListBucket` on `arn:aws:s3:::amzn-s3-demo-bucket/*`. Statement 2: Deny `s3:Delete*` on
+      `arn:aws:s3:::amzn-s3-demo-bucket/*`. Click the first wrong step.
+    steps:
+      - 'Statement 1''s Action list contains `s3:ListBucket`, so its Action matches.'
+      - 'Statement 1''s Resource `arn:aws:s3:::amzn-s3-demo-bucket/*` matches `arn:aws:s3:::amzn-s3-demo-bucket`, because `*` can match nothing.'
+      - 'Statement 2''s Action `s3:Delete*` does not match `s3:ListBucket`, so it is skipped.'
+      - 'An Allow matched and no Deny did, so the request is allowed.'
+    wrong: 1
+    stepFeedback:
+      '0': 'Correct: `s3:ListBucket` is in the list.'
+      '2': 'Correct, but it does not matter: the mistake is earlier.'
+      '3': 'This follows from step 2. Fix step 2 first.'
+    hints: ['Write out exactly what the pattern `…bucket/*` requires after the bucket name.']
+    explanation: 'The pattern requires a `/` after the bucket name; the bucket ARN has none, so Statement 1 does not match. Nothing allows the request: **implicit deny**. Listing needs the bucket ARN itself.'
+
+  - id: least-codefill
+    type: code-fill
+    skills: [policy-eval]
+    difficulty: 2
+    tags: [code]
+    lang: json
+    lessonRef: { tab: math-code, id: policy-eval }
+    prompt: 'Finish this [[least-privilege]] policy so the user can list `amzn-s3-demo-bucket` and read and write its objects, and nothing else.'
+    code: |
+      {
+        "Version": "2012-10-17",
+        "Statement": [
+          { "Effect": "Allow", "Action": "s3:ListBucket",
+            "Resource": "__BLANK_1__" },
+          { "Effect": "Allow", "Action": ["s3:GetObject", "s3:PutObject"],
+            "Resource": "__BLANK_2__" }
+        ]
+      }
+    blanks:
+      '1': { accept: ['arn:aws:s3:::amzn-s3-demo-bucket'], hint: 'Listing acts on the bucket itself.' }
+      '2': { accept: ['arn:aws:s3:::amzn-s3-demo-bucket/*'], hint: 'Reading and writing act on the objects inside.' }
+    hints: ['Listing acts on the bucket; reading and writing act on its objects.']
+    explanation: '`s3:ListBucket` needs the bucket [[arn]]; `s3:GetObject`/`s3:PutObject` need `bucket/*`. Swapping them leaves both denied by default.'
+
+  # =====================================================================================
+  # Access keys and aws configure
+  # =====================================================================================
+  - id: secret-lost
+    type: mcq
+    skills: [access-keys]
+    difficulty: 1
+    tags: [intuition]
+    lessonRef: { tab: intuition, id: keys-and-configure }
+    prompt: 'You closed the "Retrieve access keys" page without copying the **secret** access key. What now?'
+    options:
+      - 'Create a new access key and make the old one inactive (then delete it)'
+      - 'Open Security credentials again and click Show'
+      - 'Ask AWS Support to resend the secret'
+      - 'Run `aws configure` with only the access key ID'
+    answer: 0
+    optionFeedback:
+      '1': 'The secret is shown only once, at creation; the page later lists only the key ID.'
+      '2': 'Nobody can retrieve it, not even AWS: it is not stored in a form that can be shown again.'
+      '3': 'A request needs both halves; the key ID alone signs nothing.'
+    variants:
+      - prompt: 'Your access key was pushed to a public GitHub repository by mistake. What should you do first?'
+        options:
+          - 'Delete the file from the repository and keep using the key'
+          - 'Make the key inactive (and delete it), then create a new one'
+          - 'Rename the IAM user'
+          - 'Change the default region in `aws configure`'
+        answer: 1
+        optionFeedback:
+          '0': 'The key is already exposed; old commits and copies keep it.'
+          '2': 'The key stays valid whatever the user is called.'
+          '3': 'Keys work in every Region.'
+      - prompt: 'The Create access key page says a user may have at most how many access keys at a time?'
+        options:
+          - 'One'
+          - 'Two (active or inactive)'
+          - 'Ten, like managed policies per group'
+          - 'No limit'
+        answer: 1
+        optionFeedback:
+          '0': 'Two are allowed, so you can rotate: create the new key before removing the old one.'
+          '2': 'Ten is the limit for managed policies on a group, not for keys.'
+          '3': 'There is a limit of two.'
+    hints: ['What does the "Retrieve access keys" page say about the secret?']
+    explanation: 'The secret access key is shown once. Lose it or leak it, and you replace the key; rotating keys is routine.'
+
+  - id: configure-match
+    type: match
+    skills: [access-keys]
+    difficulty: 1
+    tags: [term]
+    lessonRef: { tab: math-code, id: profile-files }
+    prompt: 'Match each `aws configure` answer to where it is saved.'
+    pairs:
+      - ['AWS Access Key ID', '`~/.aws/credentials`, under the profile''s section']
+      - ['AWS Secret Access Key', '`~/.aws/credentials`, under the profile''s section']
+      - ['Default region name', '`~/.aws/config`']
+      - ['Default output format', '`~/.aws/config`']
+    hints: ['Secrets and preferences go to different files.']
+    explanation: 'Secrets go to `credentials`; preferences (Region, output format) go to `config`. Both use the profile name as the section.'
+
+  - id: profile-codefill
+    type: code-fill
+    skills: [access-keys]
+    difficulty: 2
+    tags: [code]
+    lang: text
+    lessonRef: { tab: math-code, id: profile-files }
+    prompt: 'You ran `aws configure --profile lab`. Fill in the section headers it writes in each file.'
+    code: |
+      # ~/.aws/credentials
+      __BLANK_1__
+      aws_access_key_id = AKIA****************
+      aws_secret_access_key = ****************************************
+
+      # ~/.aws/config
+      __BLANK_2__
+      region = ap-southeast-1
+    blanks:
+      '1': { accept: ['[lab]'], hint: 'In credentials, the section is just the name in brackets.' }
+      '2': { accept: ['[profile lab]'], hint: 'In config, named profiles get a word in front.' }
+    hints: ['The two files spell named profiles differently.']
+    explanation: 'The credentials file uses `[lab]`; the config file uses `[profile lab]`. Only the default profile is `[default]` in both.'
+
+  - id: setup-order
+    type: order
+    skills: [access-keys, iam-identities]
+    difficulty: 1
+    tags: [intuition]
+    lessonRef: { tab: intuition, id: keys-and-configure }
+    prompt: 'Put the lecture''s set-up for the AWS CLI on Jojie in order.'
+    items:
+      - 'IAM console → User groups → your group'
+      - 'Permissions → Add permissions → Attach policies → AmazonS3FullAccess'
+      - 'IAM console → Users → your user → Security credentials'
+      - 'Create access key → use case Command Line Interface (CLI)'
+      - 'Copy the access key and secret access key somewhere safe'
+      - 'In a JupyterLab terminal, run `aws configure` and answer its four questions'
+    hints: ['Permission first, then credentials, then configuration.']
+    explanation: 'First give the group S3 permission, then get the user''s credentials, then configure the CLI: the three phases of the lecture''s flow.'
+
+  # =====================================================================================
+  # Credential provider chains
+  # =====================================================================================
+  - id: chain-position
+    type: numeric
+    skills: [credential-chain]
+    difficulty: 3
+    tags: [math]
+    generator: chainQ
+    lessonRef: { tab: math-code, id: cred-chain }
+    prompt: |
+      {=tool} tries these credential providers in order:
+
+      {=chainMd}
+
+      On this machine:
+
+      {=ctxMd}
+
+      Which provider **number** supplies the credentials?
+    answer: { var: winner, tol: 0 }
+    hints:
+      - 'Walk down the list; ask of each provider "does it have credentials here?"'
+      - 'A credentials file only helps if it has a section for the profile in AWS_PROFILE.'
+      - 'Stop at the first yes.'
+    explanation: 'The first provider that has credentials is number {=winner} ({=winnerLabel}); the ones after it are never asked.'
+
+  - id: chain-who
+    type: mcq
+    skills: [credential-chain]
+    difficulty: 1
+    tags: [application]
+    generator: chainQ
+    lessonRef: { tab: math-code, id: cred-chain }
+    prompt: |
+      A colleague's Python script uses {=tool}, which tries these providers in order:
+
+      {=chainMd}
+
+      On their machine (a laptop or a cloud server):
+
+      {=ctxMd}
+
+      Whose credentials sign the script's S3 requests?
+    hints: ['The search stops at the first provider that has credentials.']
+    explanation: 'Provider {=winner} ({=winnerLabel}) is the first with credentials, so it signs every request.'
+
+  - id: profile-late
+    type: two-tier
+    skills: [credential-chain]
+    difficulty: 2
+    tags: [code]
+    lessonRef: { tab: intuition, id: who-signs }
+    prompt: |
+      A notebook runs the lecture's builder with `os.environ['AWS_PROFILE'] = 'default'` before it. Later, in the same
+      session, it runs `os.environ['AWS_PROFILE'] = 'lab'` and reads from `s3a://`. Which profile does S3A use?
+    options:
+      - '`default`'
+      - '`lab`'
+      - 'Neither: changing the variable makes the read fail'
+    answer: 0
+    reasons:
+      - 'Spark''s Java process copied the environment when it started; later Python changes do not reach it'
+      - 'S3A reads `AWS_PROFILE` again before every request'
+      - 'Setting a variable twice is an error'
+    reasonAnswer: 0
+    optionFeedback:
+      '1': 'The real run shows the JVM still reading `default` after Python set `lab`.'
+      '2': 'Nothing fails; the change is simply not seen by Java.'
+    reasonFeedback:
+      '1': 'The JVM''s environment is fixed when it starts; it never sees later changes made in Python.'
+      '2': 'Python allows it; it just has no effect on the running JVM.'
+    hints: ['Where does the S3A code run: in Python, or in Java started by `getOrCreate()`?']
+    explanation: 'Set `AWS_PROFILE` before `getOrCreate()`. To switch profiles later, restart the kernel (or stop the session) so the JVM starts again.'
+
+  - id: anon-last
+    type: mcq
+    skills: [credential-chain]
+    difficulty: 2
+    tags: [intuition]
+    lessonRef: { tab: intuition, id: who-signs }
+    prompt: 'Why does the lecture list `AnonymousAWSCredentialsProvider` **after** `ProfileCredentialsProvider`?'
+    options:
+      - 'The anonymous provider always answers, so anything after it would never be tried'
+      - 'Hadoop sorts providers alphabetically'
+      - 'Anonymous access is faster, so it should be tried last'
+      - 'Profile credentials only work when they come first in any list'
+    answer: 0
+    optionFeedback:
+      '1': 'Order is exactly as written; Hadoop''s docs say the anonymous provider must come last.'
+      '2': 'Speed is not the point; with anonymous first, your own keys would never be used, and private buckets would refuse you.'
+      '3': 'Any position works for the profile provider as long as nothing that always answers comes before it.'
+    variants:
+      - prompt: 'With the lecture''s provider list, a machine has **no** `~/.aws/credentials` file. What happens when Spark reads a **private** bucket?'
+        options:
+          - 'It reads the data with the default profile'
+          - 'The anonymous provider answers, and S3 refuses with 403 Access Denied'
+          - 'Spark asks for a password'
+          - 'It reads the data because anonymous access works everywhere'
+        answer: 1
+        optionFeedback:
+          '0': 'There is no file, so the profile provider has nothing to give.'
+          '2': 'Nothing is interactive; the chain moves to the next provider.'
+          '3': 'Anonymous requests only work on public data.'
+      - prompt: 'With the lecture''s provider list, a machine **has** a `[default]` profile and reads a **public** dataset. Which provider signs the requests?'
+        options:
+          - 'AnonymousAWSCredentialsProvider, because the data is public'
+          - 'ProfileCredentialsProvider, because it comes first and has keys'
+          - 'Both, one after the other'
+          - 'Neither: public data needs no provider list'
+        answer: 1
+        optionFeedback:
+          '0': 'The chain does not look at the data; it stops at the first provider with credentials.'
+          '2': 'Only one provider is used.'
+          '3': 'S3A always walks its list; the first answer signs.'
+    explanation: 'The chain stops at the first provider that answers. An anonymous provider always answers, so it belongs last: a fallback for public data.'
+
+  # =====================================================================================
+  # Spark set-up for S3A
+  # =====================================================================================
+  - id: coordinate-codefill
+    type: code-fill
+    skills: [s3a-setup]
+    difficulty: 1
+    tags: [code]
+    lessonRef: { tab: math-code, id: hadoop-aws-version }
+    prompt: '`ls $SPARK_HOME/jars` shows `hadoop-client-runtime-3.4.1.jar`. Complete the setting.'
+    code: |
+      .config(
+          "spark.jars.packages",
+          "__BLANK_1__:__BLANK_2__:__BLANK_3__",
+      )
+    blanks:
+      '1': { accept: ['org.apache.hadoop'], hint: 'The Maven group of Hadoop.' }
+      '2': { accept: ['hadoop-aws'], hint: 'The package that holds S3A.' }
+      '3': { accept: ['3.4.1'], hint: 'Read it from the jar name.' }
+    hints: ['group:artifact:version, with the version from the jar name.']
+    explanation: 'A Maven coordinate is group:artifact:version: `org.apache.hadoop:hadoop-aws:3.4.1`, the same version as Spark''s own Hadoop.'
+
+  - id: builder-parsons
+    type: order
+    skills: [s3a-setup, credential-chain]
+    difficulty: 3
+    tags: [code]
+    code: true
+    lessonRef: { tab: math-code, id: spark-hadoop-prefix }
+    prompt: 'Build a minimal set-up that lets Spark on Jojie (Hadoop 3.4.1) load the S3A connector with the default profile. Two lines do not belong.'
+    items:
+      - "os.environ['AWS_PROFILE'] = 'default'"
+      - 'spark = (SparkSession.builder.master("local[*]")'
+      - '    .config("spark.jars.packages", "org.apache.hadoop:hadoop-aws:3.4.1")'
+      - '    .getOrCreate())'
+    distractors:
+      - '    .config("fs.s3a.aws.credentials.provider", "com.amazonaws.auth.profile.ProfileCredentialsProvider")'
+      - '    .config("spark.jars.packages", "org.apache.hadoop:hadoop-aws:3.3.4")'
+    hints: ['Which lines would Spark ignore or get wrong for Hadoop 3.4.1?']
+    explanation: 'The profile is set before Java starts; the package version matches Hadoop 3.4.1; Hadoop settings need the `spark.hadoop.` prefix, or Spark keeps them to itself.'
+
+  - id: hadoop-count
+    type: numeric
+    skills: [s3a-setup]
+    difficulty: 1
+    tags: [math]
+    generator: hadoopConfQ
+    lessonRef: { tab: math-code, id: spark-hadoop-prefix }
+    prompt: |
+      A builder sets:
+
+      {=confMd}
+
+      How many of these settings end up in the **Hadoop configuration** that S3A reads?
+    answer: { var: count, tol: 0 }
+    hints:
+      - 'Spark copies a setting into Hadoop only if its key starts with one particular prefix.'
+      - 'Look at the keys, not the values.'
+    explanation: 'Only keys that start with `spark.hadoop.` are copied (prefix removed): {=hadoopMd}. That is {=count}.'
+
+  - id: explain-jar
+    type: explain
+    skills: [s3a-setup, s3a-read]
+    difficulty: 3
+    tags: [intuition]
+    lessonRef: { tab: intuition, id: spark-needs-a-jar }
+    prompt: 'A classmate asks why `spark.read.json("s3a://…")` fails on a fresh Spark, and why the lecture says the hadoop-aws version "should match". Explain.'
+    model: |
+      Spark reads every path through Hadoop's FileSystem layer, which picks a connector class from the URI scheme. For
+      `s3a://` that class, S3AFileSystem, lives in the hadoop-aws jar, which Spark does not ship; without it the read
+      fails with ClassNotFoundException. `spark.jars.packages` downloads it (and the AWS SDK it needs) when the session
+      starts. hadoop-aws calls into the other Hadoop jars, so it must be the same Hadoop version, read from
+      hadoop-client-runtime-*.jar.
+    checklist:
+      - 'Spark uses Hadoop FileSystem connectors chosen by the URI scheme'
+      - 'The S3A connector is in hadoop-aws, which Spark does not include'
+      - '`spark.jars.packages` downloads it when the session starts'
+      - 'Its version must equal Spark''s Hadoop version (hadoop-client-runtime jar)'
+    explanation: 'Scheme → connector class → jar → version that fits the rest of Hadoop.'
+
+  # =====================================================================================
+  # Reading S3 from Spark
+  # =====================================================================================
+  - id: scheme-error
+    type: mcq
+    skills: [s3a-read]
+    difficulty: 2
+    tags: [code]
+    lessonRef: { tab: intuition, id: spark-needs-a-jar }
+    prompt: |
+      On Jojie, `spark.read.json("s3a://amzn-s3-demo-bucket/logs/")` ends with:
+
+      ```text
+      : java.lang.RuntimeException: java.lang.ClassNotFoundException: Class org.apache.hadoop.fs.s3a.S3AFileSystem not found
+      ```
+
+      What is the fix?
+    options:
+      - 'Start the session with `spark.jars.packages` set to `org.apache.hadoop:hadoop-aws:<Spark''s Hadoop version>`'
+      - 'Change the path to `s3://amzn-s3-demo-bucket/logs/`'
+      - 'Run `aws configure` again'
+      - 'Attach `AmazonS3FullAccess` to the IAM group'
+    answer: 0
+    optionFeedback:
+      '1': 'Outside EMR nothing handles `s3://`: the real run fails with `No FileSystem for scheme "s3"`.'
+      '2': 'Credentials are checked later; this error happens before any request, because the connector class is missing.'
+      '3': 'Permissions only matter once a request reaches S3; this one never left Spark.'
+    variants:
+      - prompt: |
+          On Jojie, `spark.read.json("s3://amzn-s3-demo-bucket/logs/")` ends with:
+
+          ```text
+          : org.apache.hadoop.fs.UnsupportedFileSystemException: No FileSystem for scheme "s3"
+          ```
+
+          What does it mean?
+        options:
+          - 'The bucket does not exist'
+          - 'Hadoop has no connector for the scheme `s3` here; use `s3a://` with hadoop-aws'
+          - 'The access key is wrong'
+          - 'The folder `logs/` is empty'
+        answer: 1
+        optionFeedback:
+          '0': 'Spark never contacted S3; it failed while choosing a connector.'
+          '2': 'No request was signed, so the key was never used.'
+          '3': 'An empty prefix gives a "path does not exist" error, after a request.'
+      - prompt: 'A notebook already has a running session. It then runs `SparkSession.builder.config("spark.jars.packages", "org.apache.hadoop:hadoop-aws:3.4.1").getOrCreate()` and reads `s3a://…`. What happens?'
+        options:
+          - 'The jar downloads and the read works'
+          - 'The read still fails with ClassNotFoundException: the running session ignores the new package setting'
+          - 'Spark starts a second session with the jar'
+          - 'Python raises an error at `getOrCreate()`'
+        answer: 1
+        optionFeedback:
+          '0': 'The real run shows `spark.jars.packages` still "not set" afterwards and the same error on read.'
+          '2': '`getOrCreate()` returns the session that is already running (`spark2 is spark` was True).'
+          '3': 'It returns quietly; that is what makes this trap easy to miss.'
+    hints: ['Read the last Java exception: a missing class, or a missing scheme?']
+    explanation: 'Read the Java cause line: a missing class means a missing jar; "No FileSystem for scheme" means nothing handles that scheme; both happen before any request.'
+
+  - id: s3-vs-s3a
+    type: mcq
+    skills: [s3a-read]
+    difficulty: 2
+    tags: [application]
+    lessonRef: { tab: intuition, id: spark-needs-a-jar }
+    prompt: 'You move a notebook from Jojie to an EMR cluster on release 7.10.0 or later. It reads `s3a://bucket/data/`. What changes?'
+    options:
+      - 'Nothing needs to change: EMR ships S3 support, and `s3a://` (or `s3://`) both work there'
+      - 'You must add `spark.jars.packages` with hadoop-aws on EMR too'
+      - 'EMR cannot read S3; copy the data to HDFS first'
+      - 'You must switch to `s3n://`'
+    answer: 0
+    optionFeedback:
+      '1': 'EMR already has its S3 connector on the classpath; adding another version risks a mismatch.'
+      '2': 'Reading S3 directly is the normal way on EMR; HDFS is temporary.'
+      '3': '`s3n://` is the old connector, removed from Apache Hadoop.'
+    variants:
+      - prompt: 'Outside EMR (on Jojie), which path does the lecture''s set-up read?'
+        options:
+          - '`s3://bucket/data/`'
+          - '`s3a://bucket/data/`'
+          - '`hdfs://bucket/data/`'
+          - '`file://bucket/data/`'
+        answer: 1
+        optionFeedback:
+          '0': 'Jojie''s Hadoop has no connector for `s3://` (real run: No FileSystem for scheme "s3").'
+          '2': '`hdfs://` is a cluster''s own file system, not S3.'
+          '3': '`file://` is the local disk.'
+      - prompt: 'On an EMR release before 7.10.0, what served `s3://` paths?'
+        options:
+          - 'S3A'
+          - 'EMRFS, Amazon''s own connector'
+          - 'HDFS'
+          - 'Nothing; only `s3a://` worked'
+        answer: 1
+        optionFeedback:
+          '0': 'S3A serves `s3://` only from EMR 7.10.0 on.'
+          '2': 'HDFS stores data on the cluster''s disks, not in S3.'
+          '3': '`s3://` was the usual scheme on EMR, through EMRFS.'
+    hints: ['Outside EMR you add the connector yourself; on EMR it is preinstalled.']
+    explanation: 'Outside EMR: `s3a://` + hadoop-aws. On EMR the connector is preinstalled; since EMR 7.10.0 `s3://` also uses S3A (earlier, EMRFS).'
+
+  - id: read-codefill
+    type: code-fill
+    skills: [s3a-read]
+    difficulty: 1
+    tags: [code]
+    lessonRef: { tab: application, id: crawl-hours }
+    prompt: 'Read every JSON file under the prefix `crawl/2025/03/14/` of `amzn-s3-demo-bucket` on Jojie.'
+    code: |
+      df = spark.read.json("__BLANK_1__://amzn-s3-demo-bucket/__BLANK_2__")
+    blanks:
+      '1': { accept: ['s3a'], hint: 'The scheme of Hadoop''s S3 connector.' }
+      '2': { accept: ['crawl/2025/03/14/', 'crawl/2025/03/14'], hint: 'The prefix, like a folder path.' }
+    hints: ['Scheme of the S3A connector, then bucket, then the prefix like a folder path.']
+    explanation: 'A prefix reads every object under it: `s3a://amzn-s3-demo-bucket/crawl/2025/03/14/`.'
+
+  # =====================================================================================
+  # Millisecond timestamps → hour of day
+  # =====================================================================================
+  - id: hour-utc
+    type: numeric
+    skills: [epoch-hour]
+    difficulty: 1
+    tags: [math]
+    generator: hourQ
+    lessonRef: { tab: math-code, id: epoch-hour }
+    calculator: true
+    prompt: 'A fetch has `fetch_ms` = {=ms} (milliseconds since 1970-01-01 00:00:00 UTC). What **hour of day in UTC** (0–23) was it fetched?'
+    answer: { var: hourUtc, tol: 0 }
+    hints:
+      - 'Divide by 1000 (drop the fraction) to get seconds.'
+      - 'Divide the seconds by 3600 (drop the fraction) to get whole hours since 1970.'
+      - 'The hour of day is that number modulo 24.'
+    explanation: |
+      $\lfloor {=ms}/1000 \rfloor = {=seconds}$ s; $\lfloor {=seconds}/3600 \rfloor = {=hours}$ h; ${=hours} \bmod 24 = {=hourUtc}$
+      (the clock reads {=clockUtc} UTC).
+
+  - id: hour-manila
+    type: numeric
+    skills: [epoch-hour]
+    difficulty: 2
+    tags: [math]
+    generator: hourQ
+    lessonRef: { tab: math-code, id: epoch-hour }
+    calculator: true
+    prompt: 'With `spark.sql.session.timeZone` set to `Asia/Manila` (UTC+8), what does `F.hour(F.from_unixtime(F.col("fetch_ms") / 1000))` give for `fetch_ms` = {=ms}?'
+    answer: { var: hourManila, tol: 0 }
+    hints:
+      - 'First find the UTC hour: milliseconds → seconds → hours → modulo 24.'
+      - 'Manila''s clock is 8 hours ahead of UTC; wrap past 24.'
+    explanation: 'UTC hour {=hourUtc}; Manila is 8 hours ahead, so $({=hourUtc} + 8) \bmod 24 = {=hourManila}$.'
+
+  - id: hour-count-hand
+    type: hand-calc
+    skills: [epoch-hour]
+    difficulty: 3
+    tags: [math]
+    generator: hourCountQ
+    lessonRef: { tab: math-code, id: epoch-hour }
+    calculator: true
+    prompt: |
+      The session time zone is UTC. The fetches are:
+
+      {=rowsMd}
+    steps:
+      - prompt: What is the hour of day of row {=k}?
+        answer: { var: rowHour, tol: 0 }
+        hint: '$\lfloor ms/1000 \rfloor$, then $\lfloor \cdot / 3600 \rfloor$, then mod 24.'
+      - prompt: In `groupBy("hour").count()`, what is the count for hour {=target}?
+        answer: { var: countTarget, tol: 0 }
+        hint: 'Work out every row''s hour, then count those equal to the asked hour.'
+    hints:
+      - 'Every row''s hour comes from the same three steps; do them for all rows before counting.'
+    explanation: 'Row {=k}: $\lfloor {=rowSec}/3600 \rfloor = {=rowHours}$, mod 24 = {=rowHour}. All hours: {=hoursList}; hour {=target} appears {=countTarget} times.'
+
+  - id: hour-codefill
+    type: code-fill
+    skills: [epoch-hour]
+    difficulty: 2
+    tags: [code]
+    lessonRef: { tab: math-code, id: epoch-hour }
+    prompt: 'Count fetches per UTC hour of day, sorted by hour. `fetch_ms` holds epoch milliseconds.'
+    code: |
+      spark.conf.set("spark.sql.session.timeZone", "__BLANK_1__")
+      with_hour = fetches.withColumn(
+          "hour", F.hour(F.from_unixtime(F.col("fetch_ms") / __BLANK_2__))
+      )
+      with_hour.__BLANK_3__("hour").count().orderBy("hour").show()
+    blanks:
+      '1': { accept: ['UTC'], hint: 'The zone the question asks about.' }
+      '2': { accept: ['1000'], hint: '`from_unixtime` wants seconds.' }
+      '3': { accept: ['groupBy', 'groupby'], hint: 'Make one group per hour.' }
+    hints: ['from_unixtime wants seconds, and the question asks for UTC hours.']
+    explanation: 'UTC session time zone, milliseconds ÷ 1000 into `from_unixtime`, `hour`, then [[group-by|groupBy]] and count, sorted by hour.'
+
+  # =====================================================================================
+  # HDFS on EMR
+  # =====================================================================================
+  - id: emr-match
+    type: match
+    skills: [hdfs-emr]
+    difficulty: 1
+    tags: [term]
+    lessonRef: { tab: intuition, id: hdfs-on-emr }
+    prompt: Match each EMR piece to its job.
+    pairs:
+      - ['NameNode (primary node)', 'Keeps the list of HDFS files, their blocks and permissions']
+      - ['DataNode (core nodes)', 'Stores the HDFS blocks on local disks']
+      - ['Apache Livy', 'Runs Spark code that notebooks send over the web']
+      - ['Session Manager (SSM)', 'Opens a shell on the primary node from the browser, with no SSH key']
+      - ['hdfsadmingroup', 'Linux group whose members skip HDFS permission checks on the lecture''s cluster']
+    hints: ['Primary node manages, core nodes store; one item is a way in, one is a group.']
+    explanation: 'Primary node: managers (NameNode, Livy). Core nodes: data (DataNodes). SSM is how you get a shell; the admin group is what lets `livy` write.'
+
+  - id: usermod-mcq
+    type: mcq
+    skills: [hdfs-emr]
+    difficulty: 2
+    tags: [code]
+    lessonRef: { tab: math-code, id: hdfs-permission }
+    prompt: 'The lecture runs `sudo usermod -a -G hdfsadmingroup livy`. What does `-a` do?'
+    options:
+      - 'Adds `hdfsadmingroup` to livy''s other groups instead of replacing them'
+      - 'Creates the group if it does not exist'
+      - 'Applies the change to all users'
+      - 'Makes livy the group''s administrator'
+    answer: 0
+    optionFeedback:
+      '1': 'usermod never creates groups; `groupadd` does.'
+      '2': 'It changes only the user named last, `livy`.'
+      '3': 'Members are just members; there is no group administrator here.'
+    variants:
+      - prompt: 'Someone types `sudo usermod -G hdfsadmingroup livy` (no `-a`). Before, livy''s extra (supplementary) groups were just `hadoop`. What happens?'
+        options:
+          - 'livy gains hdfsadmingroup and keeps hadoop'
+          - 'livy''s supplementary groups become just hdfsadmingroup: it loses hadoop'
+          - 'The command fails without `-a`'
+          - 'Nothing changes until the cluster restarts'
+        answer: 1
+        optionFeedback:
+          '0': 'That is what `-a` (append) is for; without it the list is replaced.'
+          '2': '`-G` alone is valid; it sets the full list.'
+          '3': 'The Linux groups change at once (HDFS may take a few minutes to notice).'
+      - prompt: 'Why does the lecture add **livy**, not your own user, to hdfsadmingroup?'
+        options:
+          - 'EMR notebooks run Spark through Livy, so the jobs run as the Linux user livy'
+          - 'livy is the user that owns the S3 bucket'
+          - 'Your own user cannot be in more than one group'
+          - 'SSM sessions always run as livy'
+        answer: 0
+        optionFeedback:
+          '1': 'Buckets belong to AWS accounts, not to Linux users on a cluster.'
+          '2': 'Linux users can be in many groups.'
+          '3': 'SSM gives you a shell as an SSM user (the lecture then uses sudo); it is not livy.'
+    hints: ['-G names the groups; what does adding -a change?']
+    explanation: '`-G` sets the supplementary group list; `-a` appends to it. livy needs the group because notebook jobs run as livy.'
+
+  - id: hdfs-write
+    type: mcq
+    skills: [hdfs-emr]
+    difficulty: 2
+    tags: [application]
+    generator: hdfsQ
+    lessonRef: { tab: math-code, id: hdfs-permission }
+    shuffle: false
+    prompt: |
+      On another team's EMR cluster, a notebook job runs as `livy`, whose groups are {=groupsMd}. It tries to write a
+      file into `{=path}`, owned by `{=owner}`, group `{=group}`, mode `{=mode}`. The HDFS admin group is
+      `hdfsadmingroup`. Can it write, and why?
+    optionFeedback:
+      '0': 'Only members of `hdfsadmingroup` skip the bits. Check livy''s groups again.'
+      '1': 'The owner bits apply only when livy is the owner of the folder.'
+      '2': 'The group bits apply only when livy is not the owner and is in the folder''s group.'
+      '3': 'The other bits apply only when neither the owner rule nor the group rule fits.'
+      '4': 'Find the one triple that applies to livy, then look for a `w` in it.'
+    hints:
+      - 'Check the admin group first, then owner, then group, then everyone else; use only the first that applies.'
+      - 'Mode is three triples: owner, group, other. Writing needs a `w` in the triple that applies.'
+    explanation: 'HDFS checks the admin group, then owner, then group, then other, and uses the first that applies. {=whyMd}'
+
+  # =====================================================================================
+  # The whole pipeline
+  # =====================================================================================
+  - id: crawl-case
+    type: case
+    skills: [epoch-hour, credential-chain, s3a-read]
+    difficulty: 3
+    tags: [application]
+    generator: caseQ
+    lessonRef: { tab: application, id: crawl-hours }
+    prompt: |
+      **A news-site crawl.** A teammate set up Spark with the lecture's builder. On their machine `~/.aws/credentials`
+      {=fileMd}. The public crawl data they read (session time zone UTC) is:
+
+      {=rowsMd}
+    parts:
+      - type: numeric
+        prompt: 'With the lecture''s provider list (profile, then anonymous), which provider **number** supplies the credentials?'
+        answer: { var: chainPos, tol: 0 }
+        explanation: 'The profile provider answers only if the file has a `[default]` section; otherwise the anonymous provider (number 2) answers, which works for public data.'
+      - type: mcq
+        prompt: 'The first read failed with `ClassNotFoundException: Class org.apache.hadoop.fs.s3a.S3AFileSystem not found`. Which builder line was missing?'
+        options:
+          - '`.config("spark.jars.packages", "org.apache.hadoop:hadoop-aws:<version>")`'
+          - '`.config("spark.hadoop.fs.s3a.aws.credentials.provider", …)`'
+          - '`.config("spark.driver.extraJavaOptions", "-Dcom.amazonaws.services.s3.enableV4=true")`'
+          - '`os.environ[''AWS_PROFILE''] = ''default''`'
+        answer: 0
+        optionFeedback:
+          '1': 'Without a provider list S3A uses its default list; the class would still load.'
+          '2': 'A JVM option does not put a class on the classpath.'
+          '3': 'Without it the profile is `default` anyway; the class is still missing.'
+      - type: numeric
+        prompt: What is the hour of day of row {=k}?
+        answer: { var: rowHour, tol: 0 }
+      - type: numeric
+        prompt: In the per-hour count, how many fetches does hour {=target} have?
+        answer: { var: countTarget, tol: 0 }
+    hints: ['Credentials: first provider that answers. Hours: ms → s → h → mod 24, then count.']
+    explanation: 'Provider {=chainPos} signs; the missing piece was the hadoop-aws package; row {=k} is hour {=rowHour}; hour {=target} has {=countTarget} fetches.'
+
+  # =====================================================================================
+  # Mock exam (exam.yaml): every template below uses examQ, so one seed gives one story
+  # =====================================================================================
+  - id: exam-s3
+    type: case
+    skills: [s3-storage]
+    difficulty: 3
+    tags: [application]
+    generator: examQ
+    lessonRef: { tab: math-code, id: list-prefix }
+    prompt: |
+      The team's bucket `{=bucket}` holds exactly these keys:
+
+      {=keysMd}
+
+      A notebook reads `{=uri}`.
+    parts:
+      - type: numeric
+        prompt: How many folder prefixes (ending in `/`) does the key in that URI have?
+        answer: { var: uriFolders, tol: 0 }
+        hints: ['Take off `s3a://` and the bucket first; count the slashes left in the key.']
+        explanation: 'The key is `{=uriKey}`; its folder prefixes are {=uriFoldersMd}.'
+      - type: numeric
+        prompt: 'In the S3 console you open the folder `{=prefix}`. How many **folders** does it list?'
+        answer: { var: lsFolders, tol: 0 }
+        hints: ['Cut `{=prefix}` off each key that starts with it; a `/` left means a folder.']
+        explanation: 'Folders at `{=prefix}`: {=lsFoldersMd}.'
+      - type: numeric
+        prompt: 'And how many **objects** does it list directly in `{=prefix}`?'
+        answer: { var: lsObjects, tol: 0 }
+        hints: ['Objects are the keys with no `/` left after the prefix.']
+        explanation: 'Objects at `{=prefix}`: {=lsObjectsMd}.'
+    hints: ['Scheme, bucket, key; then prefix, rest, slash or no slash.']
+    explanation: 'URI key `{=uriKey}` has {=uriFolders} folder prefixes. At `{=prefix}` the console shows {=lsFolders} folder(s) and {=lsObjects} object(s).'
+
+  - id: exam-policy
+    type: case
+    skills: [policy-eval]
+    difficulty: 3
+    tags: [application]
+    generator: examQ
+    lessonRef: { tab: math-code, id: policy-eval }
+    prompt: |
+      An analyst's only policy on `{=bucket}` is:
+
+      {=policyMd}
+
+      {=reqMd}
+    parts:
+      - type: two-tier
+        prompt: Is request 1 allowed?
+        options: ['Allowed', 'Denied']
+        answer: '@a1'
+        reasonPrompt: Why?
+        reasons:
+          - 'A statement matches its Action and Resource with Allow, and no matching statement says Deny'
+          - 'A statement matching its Action and Resource says Deny, which beats any Allow'
+          - 'No statement matches both its Action and its Resource, so it is denied by default'
+        reasonAnswer: '@v1'
+        reasonFeedback:
+          '0': 'An Allow counts only if both its Action and its Resource match the request, and no matching Deny exists.'
+          '1': 'Check the Deny statement against both the action and the resource; it only wins when both match.'
+          '2': 'Look again for a statement whose Action and Resource both match; `*` matches any text.'
+        shuffle: false
+      - type: two-tier
+        prompt: Is request 2 allowed?
+        options: ['Allowed', 'Denied']
+        answer: '@a2'
+        reasonPrompt: Why?
+        reasons:
+          - 'A statement matches its Action and Resource with Allow, and no matching statement says Deny'
+          - 'A statement matching its Action and Resource says Deny, which beats any Allow'
+          - 'No statement matches both its Action and its Resource, so it is denied by default'
+        reasonAnswer: '@v2'
+        reasonFeedback:
+          '0': 'An Allow counts only if both its Action and its Resource match the request, and no matching Deny exists.'
+          '1': 'Check the Deny statement against both the action and the resource; it only wins when both match.'
+          '2': 'Look again for a statement whose Action and Resource both match; `*` matches any text.'
+        shuffle: false
+      - type: two-tier
+        prompt: Is request 3 allowed?
+        options: ['Allowed', 'Denied']
+        answer: '@a3'
+        reasonPrompt: Why?
+        reasons:
+          - 'A statement matches its Action and Resource with Allow, and no matching statement says Deny'
+          - 'A statement matching its Action and Resource says Deny, which beats any Allow'
+          - 'No statement matches both its Action and its Resource, so it is denied by default'
+        reasonAnswer: '@v3'
+        reasonFeedback:
+          '0': 'An Allow counts only if both its Action and its Resource match the request, and no matching Deny exists.'
+          '1': 'Check the Deny statement against both the action and the resource; it only wins when both match.'
+          '2': 'Look again for a statement whose Action and Resource both match; `*` matches any text.'
+        shuffle: false
+    hints: ['Per statement: Action matches? Resource matches? Then a matching Deny beats any matching Allow.']
+    explanation: 'Verdicts: {=verdictsMd}. `ListBucket` needs the bucket ARN; object actions need `bucket/*`; `s3:Delete*` matches every delete.'
+
+  - id: exam-creds
+    type: case
+    skills: [credential-chain]
+    difficulty: 3
+    tags: [application]
+    generator: examQ
+    lessonRef: { tab: math-code, id: cred-chain }
+    prompt: |
+      The analyst's machine (a laptop or a cloud server):
+
+      {=ctxMd}
+
+      boto3 and the AWS CLI try these providers in order:
+
+      {=chainMd}
+    parts:
+      - type: numeric
+        prompt: Which provider **number** gives boto3 its credentials?
+        answer: { var: botoWinner, tol: 0 }
+        hints: ['Mark each provider yes or no on this machine; the first yes wins.']
+        explanation: 'Provider {=botoWinner} ({=botoLabel}) is the first with credentials.'
+      - type: numeric
+        prompt: 'Spark on the same machine uses the lecture''s S3A list: 1. ProfileCredentialsProvider, 2. AnonymousAWSCredentialsProvider. Which provider number answers?'
+        answer: { var: lectureWinner, tol: 0 }
+        hints: ['The profile provider reads the section `AWS_PROFILE` names in `~/.aws/credentials`.']
+        explanation: 'Provider {=lectureWinner} ({=lectureLabel}) answers.'
+    hints: ['Same rule for both lists: first provider with credentials wins.']
+    explanation: 'boto3 uses provider {=botoWinner} ({=botoLabel}); S3A with the lecture''s list uses provider {=lectureWinner} ({=lectureLabel}).'
+
+  - id: exam-spark
+    type: case
+    skills: [s3a-setup, s3a-read]
+    difficulty: 3
+    tags: [application]
+    generator: examQ
+    lessonRef: { tab: math-code, id: hadoop-aws-version }
+    prompt: |
+      A Jojie-like server's `$SPARK_HOME/jars` contains (among others):
+
+      {=jarsMd}
+    parts:
+      - type: two-tier
+        prompt: Which `spark.jars.packages` value matches this Spark?
+        options: '@jarOptions'
+        answer: '@jarIdx'
+        reasonPrompt: Why that version?
+        reasons:
+          - 'It equals the Hadoop version in `hadoop-client-runtime-*.jar`; hadoop-aws must match the other Hadoop jars exactly'
+          - 'It is the newest Hadoop release, and newer is always compatible'
+          - 'It equals the Parquet library version, which reads the files'
+        reasonAnswer: 0
+        reasonFeedback:
+          '1': 'hadoop-aws calls into the other Hadoop jars; a different version, newer or older, can break.'
+          '2': 'Parquet has its own version numbers, unrelated to Hadoop''s.'
+        explanation: '`hadoop-client-runtime-{=version}.jar` means Hadoop {=version}; hadoop-aws must be the same version.'
+      - type: two-tier
+        prompt: 'A notebook on this server {=scenMd} What happens?'
+        options:
+          - 'It fails before any request: `ClassNotFoundException: Class org.apache.hadoop.fs.s3a.S3AFileSystem not found`'
+          - 'It fails before any request: `UnsupportedFileSystemException: No FileSystem for scheme "s3"`'
+          - 'The request reaches S3, which refuses it with 403 Access Denied'
+          - 'The read works'
+        answer: '@errIdx'
+        reasonPrompt: What decides it?
+        reasons:
+          - 'The S3A connector class is not on the classpath'
+          - 'Hadoop has no connector for that scheme outside EMR'
+          - 'The anonymous provider answered, and the bucket is private'
+          - 'A provider with valid credentials signed the request'
+        reasonAnswer: '@errIdx'
+        reasonFeedback:
+          '0': 'A missing class only happens when the session was built without the hadoop-aws package.'
+          '1': 'Hadoop lacks a connector only for the `s3://` scheme here; `s3a://` has one once the package is loaded.'
+          '2': 'Anonymous answers only when the profile provider finds no matching section.'
+          '3': 'A signed request needs a credentials file section that the profile provider can use.'
+        shuffle: false
+        explanation: 'No package → the S3A class is missing; `s3://` has no connector outside EMR; with no credentials file the anonymous provider answers and a private bucket refuses; with a valid profile the read works.'
+    hints: ['Version from the client jar. For the read: is the connector there, which scheme, and who signs?']
+    explanation: 'Package `org.apache.hadoop:hadoop-aws:{=version}`; the read outcome follows from connector, scheme and credentials, in that order.'
+
+  - id: exam-hours
+    type: case
+    skills: [epoch-hour]
+    difficulty: 3
+    tags: [application]
+    generator: examQ
+    lessonRef: { tab: math-code, id: epoch-hour }
+    calculator: true
+    prompt: |
+      The session time zone is **{=tzName}**. The crawl's fetches (milliseconds since 1970-01-01 UTC):
+
+      {=rowsMd}
+
+      The job runs `F.hour(F.from_unixtime(F.col("fetch_ms") / 1000))`, then `groupBy("hour").count()`.
+    parts:
+      - type: numeric
+        prompt: What hour does row {=k} get?
+        answer: { var: rowHour, tol: 0 }
+        hints: ['⌊ms/1000⌋, then ⌊·/3600⌋, add the zone''s offset, then mod 24.']
+        explanation: '$\lfloor {=rowSec}/3600 \rfloor = {=rowHours}$; plus {=offset}, mod 24 = {=rowHour}.'
+      - type: numeric
+        prompt: Which hour has the most fetches?
+        answer: { var: busiest, tol: 0 }
+        hints: ['Work out every row''s hour first.']
+        explanation: 'Hours in {=tzName}: {=hoursList}.'
+      - type: numeric
+        prompt: How many fetches does that hour have?
+        answer: { var: busiestCount, tol: 0 }
+    hints: ['Hours depend on the session time zone; Manila is UTC+8.']
+    explanation: 'Hours in {=tzName}: {=hoursList}. Hour {=busiest} has {=busiestCount} fetches.'
+
+  - id: exam-emr
+    type: case
+    skills: [hdfs-emr]
+    difficulty: 3
+    tags: [application]
+    generator: examQ
+    lessonRef: { tab: math-code, id: hdfs-permission }
+    prompt: |
+      The job moves to EMR and runs from an EMR Studio notebook. The HDFS admin group is `hdfsadmingroup`. The Linux user
+      `livy` is in the groups {=hdfsGroupsMd}. The job writes into `{=hdfsPath}`: owner `{=hdfsOwner}`, group
+      `{=hdfsGroup}`, mode `{=hdfsMode}`.
+    parts:
+      - type: two-tier
+        prompt: Can the job write there?
+        options: ['Yes', 'No']
+        answer: '@hdfsAllowedIdx'
+        reasonPrompt: Which rule decides it for livy?
+        reasons:
+          - 'livy is in the HDFS admin group, so no bits are checked'
+          - 'livy owns the folder, so the owner triple applies'
+          - 'livy is in the folder''s group, so the group triple applies'
+          - 'Neither, so the other triple applies'
+        reasonAnswer: '@hdfsViaIdx'
+        reasonFeedback:
+          '0': 'Only members of `hdfsadmingroup` skip the bits; check livy''s groups.'
+          '1': 'The owner triple applies only when livy is the folder''s owner.'
+          '2': 'The group triple applies only when livy is not the owner but is in the folder''s group.'
+          '3': 'The other triple applies only when the owner and group rules do not fit.'
+        shuffle: false
+        explanation: '{=hdfsWhy}'
+      - type: mcq
+        prompt: 'To run `sudo usermod -a -G hdfsadmingroup livy`, the lecture opens a shell on the primary node without any SSH key. With what?'
+        options:
+          - 'Session Manager (Connect to the Primary node using SSM)'
+          - 'The AWS CLI `aws configure` command'
+          - 'Apache Livy''s web interface'
+          - 'An EMR Studio notebook cell'
+        answer: 0
+        optionFeedback:
+          '1': '`aws configure` only stores keys on your own machine.'
+          '2': 'Livy runs Spark code; it does not give you a shell.'
+          '3': 'Notebook code runs as livy through Livy, not as an administrator with sudo.'
+    hints: ['Admin group, then owner, then group, then other: the first that fits decides.']
+    explanation: '{=hdfsWhy} The lecture reaches the primary node through Session Manager (SSM).'
+
+  - id: exam-id
+    type: mcq
+    skills: [iam-identities]
+    difficulty: 2
+    tags: [term]
+    generator: examQ
+    lessonRef: { tab: intuition, id: who-gets-in }
+    prompt: 'Identification: the analysts of the team''s bucket `{=bucket}` share one set of permissions that also applies to everyone who joins later. Which IAM piece holds the analysts?'
+    options:
+      - 'An IAM user group'
+      - 'An IAM role'
+      - 'A managed policy'
+      - 'An access key'
+    answer: 0
+    optionFeedback:
+      '1': 'A role is taken on for short-lived credentials; it does not hold people.'
+      '2': 'The policy is *what* they may do; it is attached to the thing that holds them.'
+      '3': 'An access key is one user''s credential.'
+    variants:
+      - prompt: 'Identification: the nightly Spark job on an EC2 machine reads `{=bucket}` with credentials that expire on their own, and no key is stored anywhere. What provides them?'
+        options:
+          - 'An access key in `~/.aws/credentials`'
+          - 'An IAM role attached to the machine'
+          - 'The anonymous provider'
+          - 'An IAM user group'
+        answer: 1
+        optionFeedback:
+          '0': 'That is a stored, long-term key.'
+          '2': 'Anonymous requests carry no identity at all.'
+          '3': 'A group holds users; machines use roles.'
+      - prompt: 'Identification: the AWS-maintained document "Allow `s3:*` and `s3-object-lambda:*` on `*`" that the lecture attaches to the class group is…'
+        options:
+          - 'AmazonS3FullAccess, an AWS managed policy'
+          - 'An inline policy'
+          - 'An IAM role'
+          - 'An S3 bucket policy written by the class'
+        answer: 0
+        optionFeedback:
+          '1': 'Inline policies belong to one identity; this one is shared and maintained by AWS.'
+          '2': 'A role is an identity, not a permission document.'
+          '3': 'It is attached to an IAM group, not written into the bucket.'
+    hints: ['Who (user, role), a bundle of users (group), or a rule (policy)?']
+    explanation: 'Groups hold users and share policies; roles give machines short-lived credentials; `AmazonS3FullAccess` is an AWS managed policy.'
