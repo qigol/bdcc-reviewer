@@ -329,6 +329,8 @@ export const ExamFile = z
     title: z.string(),
     /** the story; {=…} uses the vars of the `story` generator */
     intro: Markdown,
+    /** "How this exam works", replacing the default text (written for the pandas midterm); no {=…} */
+    guide: Markdown.optional(),
     /** generator whose vars the intro and specs interpolate; every scored item's generator draws the same data */
     story: z.string(),
     timeLimitMin: z.number().int().positive().optional(),
