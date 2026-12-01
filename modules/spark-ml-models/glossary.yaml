@@ -1,0 +1,302 @@
+terms:
+  # ---------------------------------------------------------------- the basics (scene ask-a-model)
+  - id: model
+    term: model
+    short: A recipe with adjustable numbers that turns the facts we know about a case into a guess about what we want to know.
+    long: |
+      In Spark a model is the object `fit` returns, such as a `LogisticRegressionModel`. It reads each row's
+      [[feature|features]] and writes a [[prediction]] column when you call `transform`.
+    related: [estimator, feature, prediction]
+  - id: feature
+    term: feature
+    aka: [features, input feature, featuresCol]
+    short: One measured fact about a case that the model reads, such as a trip's distance, passengers or pickup hour.
+    long: |
+      Spark models read all features from one vector column, named by `featuresCol` (default `features`). Here the
+      vector holds a trip's distance, passengers and pickup hour, glued together by `VectorAssembler`.
+    related: [target, model]
+  - id: target
+    term: target
+    aka: [label, labelCol, true value, y]
+    short: The correct answer for a training example, written y, which the prediction is compared with.
+    long: |
+      Spark calls it the **label** and finds it through `labelCol` (default `label`). If no column has that name,
+      fitting or evaluating fails. Here the label is `tip_level`, `tipped` or `total`.
+    related: [feature, prediction]
+  - id: prediction
+    term: prediction
+    aka: [output, ŷ, y-hat]
+    short: The value the model gives back for a case. We write it ŷ ("y-hat") to tell it apart from the true answer.
+    long: |
+      Spark writes it in a `prediction` column. For a [[classifier]] it is the class number as a decimal, such as
+      `1.0`; for a regression model it is the predicted amount.
+    related: [target, raw-prediction]
+  - id: estimator
+    term: Estimator
+    aka: [estimators, untrained model]
+    short: A Spark object that learns from a DataFrame. Its fit method reads the rows and returns a new, trained object.
+    long: |
+      `LogisticRegression`, `RandomForestClassifier`, `StringIndexer` and a [[ml-pipeline|Pipeline]] are
+      estimators. `fit` leaves the estimator unchanged and returns a [[model]], which is an [[ml-transformer]].
+    related: [ml-transformer, model]
+  - id: ml-transformer
+    term: Transformer (Spark ML)
+    aka: [transformer, Spark transformer]
+    short: A Spark object whose transform method takes a DataFrame and returns a new one with extra columns.
+    long: |
+      Every fitted [[model]] is a transformer: `transform` adds the [[raw-prediction]], probability and
+      [[prediction]] columns. `VectorAssembler` is a transformer from the start; it needs no fitting. Not to be
+      confused with the attention network of the same name.
+    related: [estimator, prediction]
+  # ---------------------------------------------------------------- splitting (scene hold-out)
+  - id: training-set
+    term: Training set
+    aka: [training data, training split, train]
+    short: The part of the data the model learns from.
+    long: Here it is `train`, the first DataFrame that `randomSplit` returns. Every `fit` call reads only these rows.
+    related: [test-set, random-split]
+  - id: test-set
+    term: Test set
+    aka: [test data, test split, test]
+    short: Data kept aside and never shown during learning, used at the end to check how well the model really does.
+    long: |
+      Here it is `test`, the second DataFrame of `randomSplit`. Scores on it estimate how the model does on new
+      trips. Scoring on the [[training-set]] instead looks better than it should (see [[overfitting]]).
+    related: [training-set, random-split]
+  - id: random-split
+    term: randomSplit
+    aka: [random split]
+    short: The DataFrame method that cuts the rows into parts at random, using weights such as [0.7, 0.3].
+    long: |
+      Each row gets a random number and lands in a part by its weight's share, so the sizes are only roughly the
+      weights. With a [[random-seed]] the cut repeats, as long as the rows sit in the same [[partition|partitions]].
+    formula: 'E[\text{rows in part } i] = n \cdot \frac{w_i}{\sum_j w_j}'
+    related: [random-seed, partition, training-set]
+  - id: random-seed
+    term: Random seed
+    aka: [seed]
+    short: A fixed starting number for the random number maker, so the same random choices come out every run.
+    long: |
+      `randomSplit(..., seed=143)` gives the same [[training-set]] and [[test-set]] each time on the same data.
+      Forests and boosted trees take a `seed` too.
+    related: [random-split]
+  - id: partition
+    term: Partition
+    aka: [partitions]
+    short: One chunk of a DataFrame's rows. Spark works on chunks in parallel, one task per chunk.
+    long: |
+      [[random-split|randomSplit]] draws its random numbers chunk by chunk, so the same seed on the same rows in
+      different chunks (after `repartition`) picks different test rows.
+    related: [random-split]
+  # ---------------------------------------------------------------- logistic regression (scene three-scores)
+  - id: classifier
+    term: Classifier
+    aka: [classification model]
+    short: A model that learns from past examples and then sorts each new case into one group, such as "no tip", "small tip" or "big tip".
+    long: Here every classifier sorts a trip into a tip level, 0, 1 or 2. Examples are [[logistic-regression]], [[decision-tree|decision trees]] and [[random-forest|forests]].
+    related: [logistic-regression, prediction]
+  - id: logistic-regression
+    term: Logistic regression
+    aka: [LogisticRegression, multinomial logistic regression]
+    short: A classifier that gives each class a score by adding up weighted features, then turns the scores into probabilities.
+    long: |
+      With more than two classes Spark fits the **multinomial** form: one row of weights and one intercept per
+      class (`coefficientMatrix`, `interceptVector`). Scores go into [[raw-prediction]] and [[softmax]] turns them
+      into probabilities.
+    formula: 'z_k = b_k + \sum_j \beta_{kj} x_j'
+    related: [raw-prediction, softmax, classifier]
+  - id: raw-prediction
+    term: rawPrediction
+    aka: [raw prediction, raw scores]
+    short: The column of raw class scores a Spark classifier writes before turning them into probabilities.
+    long: |
+      For [[logistic-regression]] it holds the scores $z_k$ (like a network's [[logit|logits]]); for a
+      [[decision-tree]] it holds the class counts in the leaf; for a [[random-forest]] the summed votes.
+      `BinaryClassificationEvaluator` ranks rows by it.
+    related: [predicted-probability, softmax, logit]
+  - id: logit
+    term: logit
+    aka: [raw score, logits]
+    short: A raw score for one class, of any size and sign, before it is turned into a probability.
+    long: In Spark's logistic regression the [[raw-prediction]] scores play this role.
+    related: [raw-prediction]
+  - id: softmax
+    term: Softmax
+    aka: [softmax function]
+    short: The rule that turns a list of scores into probabilities that add up to 1, giving bigger scores bigger shares.
+    long: |
+      Raise e to each score, then divide each result by their sum. The biggest score gets the biggest
+      [[predicted-probability]]; the [[prediction]] is that class.
+    formula: 'p_k = \frac{e^{z_k}}{\sum_m e^{z_m}}'
+    related: [raw-prediction, predicted-probability]
+  - id: predicted-probability
+    term: Predicted probability
+    aka: [probability, probability column]
+    short: The model's answer as a chance from 0 to 1 for each class; 0.48 for "small tip" means 48% likely.
+    long: Spark writes one probability per class in the `probability` column; they add up to 1.
+    related: [softmax, raw-prediction]
+  # ---------------------------------------------------------------- trees (scene trees-vote)
+  - id: decision-tree
+    term: Decision tree
+    aka: [tree, trees, DecisionTreeClassifier]
+    short: A model that works like a flowchart of yes/no questions about the features, ending in an answer at the bottom.
+    long: |
+      Spark prints the questions with `toDebugString` as `If (feature 0 <= 3.35)`, where feature 0 is the first
+      entry of the features vector. The [[raw-prediction]] is the count of each class among the training rows in
+      the leaf.
+    related: [random-forest, gradient-boosted-trees]
+  - id: random-forest
+    term: Random forest
+    aka: [forest, RandomForestClassifier, RandomForestRegressor]
+    short: Many decision trees, each trained a little differently, whose answers are averaged into one prediction.
+    long: |
+      In Spark each tree gives class shares; [[raw-prediction]] adds them up over `numTrees` trees and
+      probability divides by `numTrees`.
+    formula: 'p_k = \frac{\text{raw}_k}{\text{numTrees}}'
+    related: [decision-tree, raw-prediction]
+  - id: gradient-boosted-trees
+    term: Gradient-boosted trees
+    aka: [GBT, GBTClassifier, boosting]
+    short: Many small trees built one after another, each fixing the mistakes of the ones before.
+    long: |
+      Spark's `GBTClassifier` only takes labels 0 and 1; a label of 2 stops `fit` with an error. Unlike a
+      [[random-forest]], its trees are not independent, so they are built in order.
+    related: [decision-tree, random-forest]
+  # ---------------------------------------------------------------- scoring (scene score-card)
+  - id: evaluator
+    term: Evaluator
+    aka: [evaluators, MulticlassClassificationEvaluator, BinaryClassificationEvaluator, RegressionEvaluator]
+    short: A Spark object whose evaluate method reads a predictions DataFrame and returns one score.
+    long: |
+      Each has a default `metricName`: `f1` ([[weighted-f1]]) for multiclass, `areaUnderROC` ([[roc-auc]]) for
+      binary, `rmse` ([[rmse]]) for regression. Set `labelCol` to your label's column.
+    related: [weighted-f1, roc-auc, rmse, accuracy]
+  - id: confusion-matrix
+    term: Confusion matrix
+    short: A small scoreboard that counts each guess by its real answer (rows) and the model's guess (columns), one box per pair of classes.
+    long: |
+      With three tip levels it has nine boxes. The diagonal holds the right guesses; [[accuracy]] and
+      [[weighted-f1]] are both computed from it.
+    related: [accuracy, weighted-f1]
+  - id: accuracy
+    term: Accuracy
+    short: The share of all guesses that were right. With rare cases it mostly measures how well the common group is handled.
+    formula: '\frac{\text{correct}}{n}'
+    long: Spark's `MulticlassClassificationEvaluator(metricName='accuracy')`. Compare it with the [[proportional-chance-criterion]].
+    related: [confusion-matrix, proportional-chance-criterion]
+  - id: f1
+    term: F1 score
+    aka: [F1]
+    short: One number per class that is high only if guesses of that class are usually right and most cases of it are caught.
+    formula: '\frac{2PR}{P + R}'
+    long: Spark computes one F1 per class and then the [[weighted-f1]] over the classes.
+    related: [weighted-f1]
+  - id: weighted-f1
+    term: Weighted F1
+    aka: [f1 metric, weightedFMeasure]
+    short: The average of the per-class F1 scores, each weighted by how many evaluated rows truly belong to that class.
+    formula: '\sum_k \frac{n_k}{n} F1_k'
+    long: |
+      The default metric of `MulticlassClassificationEvaluator`. A class the model never predicts has F1 0, which
+      pulls it below [[accuracy]].
+    related: [f1, evaluator, accuracy]
+  - id: roc-auc
+    term: ROC-AUC
+    aka: [AUC, areaUnderROC]
+    short: A score from 0.5 (random) to 1 (perfect) for how well a yes/no model ranks tipped trips above untipped ones.
+    formula: '\frac{\text{wins} + \tfrac12 \text{ties}}{n_{+}\, n_{-}}'
+    long: |
+      `BinaryClassificationEvaluator` computes it from [[raw-prediction]]: the share of (tipped, not tipped) pairs
+      in which the tipped trip scores higher, ties counting one half.
+    related: [evaluator, raw-prediction]
+  - id: overfitting
+    term: Overfitting
+    aka: [overfit, memorize]
+    short: When a model memorizes the exact examples it learned from instead of the general pattern, so it does worse on new cases.
+    long: Here logistic regression scores 0.84 on its own [[training-set]] but 0.53 on the [[test-set]].
+    related: [training-set, test-set]
+  # ---------------------------------------------------------------- chance (scene beat-chance)
+  - id: majority-class
+    term: Majority class
+    aka: [majority]
+    short: The biggest group in the data, like the trips with no tip; always guessing it is right as often as it is common.
+    long: Always guessing it scores its share as [[accuracy]]. Here that is "no tip", 18 of 40 trips.
+    related: [proportional-chance-criterion]
+  - id: proportional-chance-criterion
+    term: Proportional chance criterion (PCC)
+    aka: [PCC, proportional chance]
+    short: The accuracy of guessing at random in the same proportions as the classes; the sum of the squared class shares.
+    formula: '\text{PCC} = \sum_k p_k^2'
+    long: |
+      A model is worth keeping only if its test [[accuracy]] reaches at least $1.25 \times \text{PCC}$. PCC is
+      below the [[majority-class]] share, so the rule is a minimum, not proof of a good model.
+    related: [accuracy, majority-class]
+  # ---------------------------------------------------------------- regression (scene how-far-off)
+  - id: linear-regression
+    term: Linear regression
+    aka: [regression, LinearRegression]
+    short: A model that predicts a number by adding up each input column times a learned weight.
+    long: Spark's `LinearRegression` stores the weights in `coefficients` and the constant in `intercept`.
+    related: [rmse, r-squared]
+  - id: rmse
+    term: RMSE
+    aka: [root mean squared error]
+    short: Square each miss, average, then take the square root. Big misses count more than in MAE.
+    formula: '\sqrt{\tfrac1n \sum (y - \hat y)^2}'
+    long: The default metric of `RegressionEvaluator`, in the label's units (dollars here). Compare with [[mae]].
+    related: [mae, r-squared, evaluator]
+  - id: mae
+    term: MAE
+    aka: [mean absolute error]
+    short: The average size of the misses, ignoring whether they are too high or too low, in the target's own units.
+    formula: '\tfrac1n \sum |y - \hat y|'
+    related: [rmse]
+  - id: r-squared
+    term: R-squared
+    aka: [R², R2, coefficient of determination]
+    short: The share of the ups and downs in the answer that the model explains; 1 is perfect, 0 is no better than guessing the average.
+    formula: '1 - \frac{\text{SSE}}{\text{SST}}'
+    long: |
+      SSE adds the model's squared misses; SST adds the misses of always guessing the mean. On test rows it can even
+      drop below 0, when the model does worse than the mean. Spark's metric name is `r2`.
+    related: [rmse, linear-regression]
+  # ---------------------------------------------------------------- pipelines and saving (scene pipeline-to-disk)
+  - id: ml-pipeline
+    term: Pipeline
+    aka: [pipeline, Pipeline stages]
+    short: A list of Spark steps, called stages, that are fitted and applied in order as one estimator.
+    long: |
+      `Pipeline(stages=[indexer, assembler, lr])` is an [[estimator]]. Its `fit` runs each stage on the
+      [[training-set]] in turn and returns a [[pipeline-model]].
+    related: [pipeline-model, estimator, fit-leakage]
+  - id: pipeline-model
+    term: PipelineModel
+    aka: [fitted pipeline]
+    short: What Pipeline.fit returns, a list of fitted stages that transform new rows in the same order.
+    long: Its `stages` list holds each fitted stage; `stages[-1]` is the trained model. Load it back with `PipelineModel.load`.
+    related: [ml-pipeline, model-persistence]
+  - id: fit-leakage
+    term: Leakage from fitting on test rows
+    aka: [fit on all rows, preprocessing leakage]
+    short: When any fitted step, not only the model, learns from test rows, so the test score no longer measures new data.
+    long: |
+      Fit the whole [[ml-pipeline]] on the [[training-set]] only. Every learned list, average or weight then comes
+      from training rows, and the [[test-set]] stays unseen.
+    related: [ml-pipeline, test-set]
+  - id: unseen-category
+    term: Unseen category
+    aka: [unseen label, handleInvalid]
+    short: A text value in new rows that a fitted StringIndexer never saw during fit, which makes transform fail by default.
+    long: |
+      `StringIndexer(handleInvalid='keep')` gives such values one extra index instead of failing. It is the price
+      of fitting the [[ml-pipeline]] on training rows only.
+    related: [ml-pipeline, fit-leakage]
+  - id: model-persistence
+    term: Saving and loading a model
+    aka: [save, load, write().overwrite()]
+    short: Writing a fitted model to a folder with save, then rebuilding it later with the matching class's load.
+    long: |
+      The folder holds `metadata` (a JSON line naming the class and settings) and, for stages that learned
+      something, `data` (Parquet files with the learned numbers). Load a [[pipeline-model]] with
+      `PipelineModel.load`.
+    related: [pipeline-model]

@@ -1,0 +1,746 @@
+sections:
+  # =================================================================== randomSplit sizes
+  - id: split-sizes
+    title: 'How many rows randomSplit gives each part'
+    skills: [split-data]
+    summary: |
+      [[random-split|randomSplit]] divides each weight by their sum, then gives every row a random number and
+      drops it in the part whose share it falls in. So part $i$ only **expects** $n\,p_i$ rows; the real count
+      wanders by about $\sqrt{n\,p_i(1-p_i)}$.
+    keyFormula: 'E[\text{rows}_i] = n\,\frac{w_i}{\sum_j w_j}, \quad \text{spread} \approx \sqrt{n\,p_i\,(1 - p_i)}'
+    state: { n: 40 }
+    derive:
+      - { fn: splitExpect, in: { n: '@n', weights: [0.7, 0.3] }, out: se }
+      - { fn: realCell, in: { key: split.seed }, out: rs }
+    live:
+      - id: weights
+        widget: Matrix
+        props: { rows: '@se.table.rows', cols: '@se.table.cols', values: '@se.table.values', format: 2, title: 'randomSplit([0.7, 0.3]) on n rows' }
+      - id: real-split
+        widget: Text
+        props:
+          body: |
+            The real run on the 40 lesson trips:
+            ```python
+            {=rs.code}
+            ```
+            {=rs.out}
+    steps:
+      - tex: |
+          \anchor{total}{W = \sum_j w_j}, \qquad \anchor{share}{p_i = \frac{w_i}{W}}
+        say: |
+          $w_i$ is the weight of part $i$; $W$ is their sum. Dividing gives the share $p_i$, so `[7, 3]` and
+          `[0.7, 0.3]` mean the same thing.
+      - tex: |
+          \anchor{expect}{E[\text{rows}_i] = n\,p_i}, \qquad \anchor{spread}{\text{spread}_i = \sqrt{n\,p_i\,(1-p_i)}}
+        say: |
+          Each of the $n$ rows lands in part $i$ with chance $p_i$. $E[\cdot]$ means "expected". The spread is the
+          usual distance between the expected and the real count.
+      - tex: |
+          \anchor{expect}{40 \times 0.3 = {=se.expectedTest|2}}, \qquad \anchor{spread}{\sqrt{40 \cdot 0.3 \cdot 0.7} = {=se.sdTest|2}}
+        say: 'With n = 40 the test part expects 12 rows, give or take 2.9. The real run gave 15.'
+    code:
+      lang: python
+      title: Expected part sizes, from scratch
+      source: |
+        import math
+
+        def split_sizes(n, weights):
+            """Expected rows per part of df.randomSplit(weights).
+
+            Args:
+                n: the number of rows in the DataFrame.
+                weights: the list passed to randomSplit, e.g. [0.7, 0.3].
+            Returns:
+                One (expected rows, spread) pair per part.
+            Lecture: split_sizes(40, [0.7, 0.3])[1] gives (12.0, 2.898...).
+            """
+            total = sum(weights)                      # @a:total
+            sizes = []
+            for w in weights:
+                p = w / total                         # @a:share
+                expected = n * p                      # @a:expect
+                spread = math.sqrt(n * p * (1 - p))   # @a:spread
+                sizes.append((expected, spread))
+            return sizes
+    extraCode:
+      - lang: python
+        title: The PySpark cells (real runs)
+        source: |
+          train, test = rides.randomSplit([0.7, 0.3], seed=143)
+          print(train.count(), test.count())          # near 70% / 30%, not exactly
+
+          train_c, test_c = rides.repartition(3).randomSplit([0.7, 0.3], seed=143)
+          print(train_c.count(), test_c.count())      # same seed, other partitions: other rows
+    links:
+      - { anchor: total, label: 'sum of weights', say: 'Weights need not add up to 1.' }
+      - { anchor: share, label: 'share of part i' }
+      - { anchor: expect, label: 'expected rows', say: 'An average over many runs, not a promise.' }
+      - { anchor: spread, label: 'typical miss', say: 'About two thirds of runs land within one spread.' }
+    trace: { fn: splitExpect, in: { n: '@n', weights: [0.7, 0.3] } }
+    examples: [split-expect-40, split-expect-weights, check-test-size]
+    pitfalls:
+      - 'Expecting exactly 30% of the rows in `test`: on 40 rows the real split gave 15, not 12.'
+      - 'Assuming one seed fixes the split everywhere: the rows also have to sit in the same partitions.'
+    examTip: 'For a reproducible split, set a seed and save the two DataFrames, as the notebook advises.'
+    tryIt: [split-expect-numeric, split-fill]
+
+  # =================================================================== logistic regression columns
+  - id: softmax-columns
+    title: 'rawPrediction, probability and prediction of logistic regression'
+    skills: [prob-columns, fit-transform]
+    summary: |
+      The fitted [[logistic-regression]] keeps one row of weights and one intercept per class. For a trip it adds
+      them up into three scores (the [[raw-prediction]]), turns them into probabilities with [[softmax]], and
+      predicts the class with the biggest score.
+    keyFormula: 'z_k = b_k + \sum_j \beta_{kj} x_j, \quad p_k = \frac{e^{z_k}}{\sum_m e^{z_m}}, \quad \hat y = \arg\max_k z_k'
+    derive:
+      - { fn: coefView, in: {}, out: cv }
+      - { fn: lrScores, in: { tripId: 1 }, out: lr }
+      - { fn: realCell, in: { key: lr.show }, out: rc }
+    live:
+      - id: coef
+        widget: Matrix
+        props: { rows: '@cv.rows', cols: '@cv.cols', values: '@cv.values', format: 4, title: 'The fitted coefficientMatrix and interceptVector (real run)' }
+      - id: x
+        widget: Matrix
+        props: { rows: '@lr.xView.rows', cols: '@lr.xView.cols', values: '@lr.xView.values', rowHeader: trip, title: 'Test trip 1: its features vector' }
+      - id: real-cols
+        widget: Text
+        props:
+          body: |
+            The real `show()` of the three new columns (first five test trips):
+            {=rc.out}
+    steps:
+      - tex: |
+          \anchor{x}{x = (\text{distance}, \text{passengers}, \text{hour})}
+        say: '$x$ is the trip''s features vector, $x_j$ its $j$-th entry.'
+      - tex: |
+          \anchor{z}{z_k} = \anchor{start}{b_k} + \sum_j \anchor{acc}{\beta_{kj}\, x_j}
+        say: |
+          For class $k$, start from its intercept $b_k$ and add each weight $\beta_{kj}$ ("beta k j") times feature
+          $j$. The three $z_k$ form `rawPrediction`.
+      - tex: |
+          \anchor{prob}{p_k} = \frac{\anchor{exp}{e^{z_k}}}{\sum_m e^{z_m}}, \qquad \anchor{pred}{\hat y = \arg\max_k z_k}
+        say: |
+          Softmax: raise $e \approx 2.718$ to each score and divide by the sum, so the $p_k$ add up to 1.
+          $\arg\max$ picks the class with the biggest score.
+      - tex: |
+          \anchor{z}{z = ({=lr.z.0|4},\ {=lr.z.1|4},\ {=lr.z.2|4})} \Rightarrow \anchor{prob}{p = ({=lr.p.0|4},\ {=lr.p.1|4},\ {=lr.p.2|4})},\ \anchor{pred}{\hat y = {=lr.pred}.0}
+        say: 'Trip 1 really had no tip (level 0), but class 1 scores highest. The numbers match Spark''s columns.'
+    code:
+      lang: python
+      title: The three columns, from scratch
+      source: |
+        import math
+
+        def lr_columns(x, coef, intercept):
+            """rawPrediction, probability and prediction of one row.
+
+            Args:
+                x: the row's features, [distance, passengers, hour].
+                coef: lr_model.coefficientMatrix as rows of numbers, one row per class.
+                intercept: lr_model.interceptVector, one number per class.
+            Returns:
+                (z, prob, prediction) as Spark's three columns.
+            Lecture: trip 1 gives prob [0.3928, 0.4795, 0.1277] and prediction 1.0.
+            """
+            z = []
+            for k in range(len(coef)):
+                s = intercept[k]                      # @a:start
+                for j in range(len(x)):               # @a:x
+                    s += coef[k][j] * x[j]            # @a:acc
+                z.append(s)                           # @a:z
+            exps = [math.exp(v) for v in z]           # @a:exp
+            total = sum(exps)
+            prob = [e / total for e in exps]          # @a:prob
+            prediction = float(z.index(max(z)))       # @a:pred
+            return z, prob, prediction
+    extraCode:
+      - lang: python
+        title: The PySpark cells (real runs)
+        source: |
+          lr = LogisticRegression(featuresCol='features', labelCol='tip_level')
+          lr_model = lr.fit(train_v)          # a new LogisticRegressionModel
+          print(lr_model.coefficientMatrix)   # 3 x 3: one row per class
+          print(lr_model.interceptVector)
+          pred = lr_model.transform(test_v)   # adds rawPrediction, probability, prediction
+    links:
+      - { anchor: x, label: features vector }
+      - { anchor: start, label: 'intercept b_k' }
+      - { anchor: acc, label: 'weight × feature', say: 'One multiply-add per feature, per class.' }
+      - { anchor: z, label: 'rawPrediction z_k' }
+      - { anchor: exp, label: 'e to the score' }
+      - { anchor: prob, label: probability }
+      - { anchor: pred, label: prediction }
+    trace: { fn: lrScores, in: { tripId: 1 } }
+    examples: [softmax-trip1, check-softmax]
+    pitfalls:
+      - 'Calling `lr_model.coefficients` on a 3-class model: Spark raises "Multinomial models contain a matrix of coefficients, use coefficientMatrix instead."'
+      - 'Dividing the raw scores by their sum: scores can be negative; softmax divides exponentials.'
+    examTip: 'The prediction is the biggest score, which is also the biggest probability.'
+    tryIt: [softmax-numeric, softmax-handcalc]
+
+  # =================================================================== trees
+  - id: tree-walk
+    title: 'Following a trip down the fitted tree; a forest''s votes'
+    skills: [tree-models]
+    summary: |
+      A fitted [[decision-tree]] is a set of yes/no questions on single features. Spark prints them with
+      `toDebugString`. A trip starts at the top and follows the answers to a leaf. A [[random-forest]] adds the
+      class shares of its trees into `rawPrediction` and divides by the number of trees.
+    keyFormula: '\hat y = \text{leaf}(x), \qquad p_k^{\text{forest}} = \frac{\text{raw}_k}{\text{numTrees}}'
+    state: { tripId: 1 }
+    derive:
+      - { fn: treeView, in: {}, out: tv }
+      - { fn: treeTrip, in: { tripId: '@tripId' }, out: tt }
+      - { fn: ridesView, in: { cols: [distance, passengers, hour, tip_level] }, out: rv }
+      - { fn: realCell, in: { key: dt.fit }, out: dbg }
+    live:
+      - id: tree
+        widget: Tree
+        props: { root: '@tv.root', orientation: down }
+      - id: pick
+        widget: Slider
+        props: { label: trip, min: 1, max: 40, step: 1 }
+        bind: { value: tripId }
+      - id: debug
+        widget: Text
+        props:
+          body: |
+            The real debug string (feature 0 = distance, 1 = passengers, 2 = hour):
+            {=dbg.out}
+    steps:
+      - tex: |
+          \anchor{root}{\text{start at the top node}}
+        say: 'Every prediction starts at the same top question.'
+      - tex: |
+          \anchor{test}{x_f \le t\ ?\ \ \text{yes} \to \text{left},\ \text{no} \to \text{right}}
+        say: '$x_f$ is the trip''s value of feature $f$ and $t$ the threshold printed in the debug string.'
+      - tex: |
+          \anchor{leaf}{\hat y = \text{the leaf's class}}
+        say: 'A leaf holds a class. The class counts of the training rows that ended there become `rawPrediction`.'
+      - tex: |
+          \anchor{leaf}{\text{trip } {=tripId}:\ \hat y = {=tt.pred}.0} \qquad p_k^{\text{forest}} = \frac{\text{raw}_k}{20}
+        say: 'Pick a trip with the slider and step through its path. The parsed tree reproduces all 15 of Spark''s test predictions.'
+    code:
+      lang: python
+      title: One trip through a fitted tree, from scratch
+      source: |
+        def tree_predict(node, x):
+            """Follow one row down a fitted decision tree.
+
+            Args:
+                node: the top node; inner nodes hold 'feature', 'threshold', 'left', 'right',
+                    leaves hold 'predict' (as printed by dt_model.toDebugString).
+                x: the row's features, [distance, passengers, hour].
+            Returns:
+                The leaf's class, e.g. 0.0.
+            Lecture: trip 1 (3.2 miles, hour 8) goes left twice and gets 0.0.
+            """
+            while 'predict' not in node:                       # @a:root
+                if x[node['feature']] <= node['threshold']:    # @a:test
+                    node = node['left']
+                else:
+                    node = node['right']
+            return node['predict']                             # @a:leaf
+    extraCode:
+      - lang: python
+        title: The PySpark cells (real runs)
+        source: |
+          dt = DecisionTreeClassifier(featuresCol='features', labelCol='tip_level', maxDepth=3)
+          dt_model = dt.fit(train_v)
+          print(dt_model.toDebugString)
+
+          rf = RandomForestClassifier(featuresCol='features', labelCol='tip_level', numTrees=20, seed=143)
+          rf_pred = rf.fit(train_v).transform(test_v)   # rawPrediction rows add up to 20
+    links:
+      - { anchor: root, label: top node }
+      - { anchor: test, label: 'yes/no question', say: 'Only one feature is compared at each node.' }
+      - { anchor: leaf, label: 'leaf class' }
+    trace: { fn: treeTrip, in: { tripId: '@tripId' } }
+    examples: [tree-agree, tree-trip1, rf-trip1]
+    pitfalls:
+      - 'Reading `feature 0` as the first column of the DataFrame: it is the first entry of the features vector.'
+      - 'Fitting `GBTClassifier` on a 3-class label: Spark stops with "Labels MUST be in {0, 1}".'
+    examTip: 'A forest''s probability is its rawPrediction divided by numTrees.'
+    tryIt: [rf-prob-numeric, tree-read-mcq]
+
+  # =================================================================== confusion, accuracy, weighted F1
+  - id: confusion-f1
+    title: 'Accuracy and weighted F1 from the confusion matrix'
+    skills: [class-metrics]
+    summary: |
+      Drop each test row into the box (true class, predicted class). [[accuracy]] is the diagonal over all rows.
+      The multiclass [[evaluator]]'s default, [[weighted-f1]], computes an [[f1]] per class and weights it by the
+      class's true count.
+    keyFormula: '\text{acc} = \frac{\sum_k C_{kk}}{n}, \quad F1_w = \sum_k \frac{n_k}{n}\,\frac{2 P_k R_k}{P_k + R_k}'
+    derive:
+      - { fn: confusion, in: { model: lr }, out: cf }
+      - { fn: realCells, in: { keys: [eval.acc, eval.f1] }, out: ev }
+    live:
+      - id: rows
+        widget: Matrix
+        props: { rows: '@cf.pairsView.rows', cols: '@cf.pairsView.cols', values: '@cf.pairsView.values', rowHeader: trip, title: 'The 15 test trips: true level and prediction' }
+      - id: cm
+        widget: Matrix
+        props: { rows: '@cf.blank.rows', cols: '@cf.blank.cols', values: '@cf.blank.values', format: int, title: 'Confusion matrix' }
+      - id: real-eval
+        widget: Text
+        props: { body: '@ev.md' }
+    steps:
+      - tex: |
+          \anchor{init}{C_{ab} = 0}, \qquad \anchor{tally}{C_{y,\hat y} \mathrel{+}= 1 \text{ for each row}}
+        say: '$C_{ab}$ counts rows whose true class is $a$ and prediction is $b$.'
+      - tex: |
+          \anchor{acc}{\text{acc} = \frac{\sum_k C_{kk}}{n}}
+        say: 'The diagonal holds the right guesses.'
+      - tex: |
+          P_k = \frac{C_{kk}}{\sum_a C_{ak}},\ R_k = \frac{C_{kk}}{\sum_b C_{kb}},\ \anchor{f1}{F1_k = \frac{2P_kR_k}{P_k+R_k}}, \qquad \anchor{wf1}{F1_w = \sum_k \frac{n_k}{n} F1_k}
+        say: |
+          Precision $P_k$: of the rows predicted $k$, the share that are $k$ (its column). Recall $R_k$: of the rows
+          that are $k$, the share caught (its row). $n_k$ is the row total.
+      - tex: |
+          \anchor{acc}{\text{acc} = {=cf.correct}/{=cf.n} = {=cf.acc|4}}, \qquad \anchor{wf1}{F1_w = {=cf.weightedF1|4}}
+        say: 'Both match the real evaluator. Level 1 is never predicted right, so its F1 of 0 pulls weighted F1 down.'
+    code:
+      lang: python
+      title: Accuracy and weighted F1, from scratch
+      source: |
+        def scores(pairs, labels=(0, 1, 2)):
+            """Accuracy and weighted F1 of (true label, prediction) pairs.
+
+            Args:
+                pairs: one (label, prediction) pair per test row.
+                labels: the classes.
+            Returns:
+                (accuracy, weighted F1) as MulticlassClassificationEvaluator gives them.
+            Lecture: the 15 lesson test trips give (0.5333, 0.4183).
+            """
+            cm = {(a, b): 0 for a in labels for b in labels}       # @a:init
+            for y, p in pairs:
+                cm[(y, p)] += 1                                      # @a:tally
+            n = len(pairs)
+            acc = sum(cm[(k, k)] for k in labels) / n                # @a:acc
+            wf1 = 0.0
+            for k in labels:
+                tp = cm[(k, k)]
+                col = sum(cm[(a, k)] for a in labels)
+                row = sum(cm[(k, b)] for b in labels)
+                prec = tp / col if col else 0.0
+                rec = tp / row if row else 0.0
+                f1 = 2 * prec * rec / (prec + rec) if tp else 0.0    # @a:f1
+                wf1 += row / n * f1                                  # @a:wf1
+            return acc, wf1
+    extraCode:
+      - lang: python
+        title: The PySpark cells (real runs)
+        source: |
+          acc_eval = MulticlassClassificationEvaluator(labelCol='tip_level', metricName='accuracy')
+          acc_eval.evaluate(pred)                                    # accuracy
+          MulticlassClassificationEvaluator(labelCol='tip_level').evaluate(pred)   # default metric: weighted f1
+          pred.groupBy('tip_level', 'prediction').count().orderBy('tip_level', 'prediction').show()
+    links:
+      - { anchor: init, label: empty table }
+      - { anchor: tally, label: 'one row, one box' }
+      - { anchor: acc, label: accuracy }
+      - { anchor: f1, label: 'F1 of class k' }
+      - { anchor: wf1, label: 'weighted F1', say: 'Weights are the true counts n_k / n.' }
+    trace: { fn: confusion, in: { model: lr } }
+    examples: [confusion-lr, check-acc-lr, check-f1-lr, confusion-walk-steps]
+    pitfalls:
+      - 'Reading the evaluator''s default score as accuracy: without `metricName` it is weighted F1.'
+      - 'Leaving out `labelCol`: the evaluator looks for a column named `label` and fails with FIELD_NOT_FOUND.'
+    examTip: 'Name the metric every time: `metricName=''accuracy''`.'
+    tryIt: [accuracy-numeric, f1-handcalc, evaluator-fill]
+
+  # =================================================================== AUC
+  - id: auc-pairs
+    title: 'areaUnderROC: ranking tipped trips above untipped ones'
+    skills: [class-metrics]
+    summary: |
+      For a yes/no label, `BinaryClassificationEvaluator` returns [[roc-auc]] by default. Pair every tipped trip with
+      every untipped one and count how often the tipped trip has the higher `rawPrediction` score; a tie counts
+      one half.
+    keyFormula: '\text{AUC} = \frac{\text{wins} + \tfrac12\,\text{ties}}{n_{+}\, n_{-}}'
+    derive:
+      - { fn: aucPairs, in: { model: lr }, out: au }
+      - { fn: realCell, in: { key: auc.lr }, out: rc }
+    live:
+      - id: scores
+        widget: Matrix
+        props: { rows: '@au.view.rows', cols: '@au.view.cols', values: '@au.view.values', rowHeader: trip, title: 'Test trips sorted by score (rawPrediction[1])' }
+      - id: real-auc
+        widget: Text
+        props:
+          body: |
+            ```python
+            {=rc.code}
+            ```
+            {=rc.out}
+    steps:
+      - tex: |
+          \anchor{pairs}{n_{+} \cdot n_{-} \text{ pairs}}
+        say: '$n_{+}$ trips were tipped (positive), $n_{-}$ were not.'
+      - tex: |
+          \anchor{count}{\text{win if } s_{+} > s_{-},\ \text{half if } s_{+} = s_{-}}
+        say: '$s$ is the score in `rawPrediction`, index 1 (the "yes" class).'
+      - tex: |
+          \anchor{auc}{\text{AUC} = \frac{{=au.wins} + {=au.ties}/2}{{=au.nPos} \times {=au.nNeg}} = {=au.auc|4}}
+        say: 'Logistic regression ranks 45 of 56 pairs the right way round.'
+    code:
+      lang: python
+      title: AUC by counting pairs, from scratch
+      source: |
+        def auc(rows):
+            """Area under the ROC curve from (label, score) pairs.
+
+            Args:
+                rows: one (label, score) pair per row; label 1 = yes, score = rawPrediction[1].
+            Returns:
+                The share of (yes, no) pairs ranked the right way, ties counting one half.
+            Lecture: the lesson's binary model gives 45 / 56 = 0.8036.
+            """
+            pos = [s for y, s in rows if y == 1]
+            neg = [s for y, s in rows if y == 0]
+            pairs = len(pos) * len(neg)            # @a:pairs
+            wins = 0.0
+            for p in pos:
+                for q in neg:
+                    if p > q:
+                        wins += 1                  # @a:count
+                    elif p == q:
+                        wins += 0.5
+            return wins / pairs                    # @a:auc
+    links:
+      - { anchor: pairs, label: 'all (yes, no) pairs' }
+      - { anchor: count, label: 'right-way pairs' }
+      - { anchor: auc, label: AUC }
+    trace: { fn: aucPairs, in: { model: lr } }
+    examples: [auc-lr, check-auc-lr, check-auc-gbt]
+    pitfalls:
+      - 'Expecting AUC from the multiclass evaluator: it has no areaUnderROC; use the binary one on a 0/1 label.'
+      - 'Counting a tie as a win: the GBT model gives only two distinct scores, so ties matter (0.6964).'
+    examTip: 'AUC ignores the 0.5 cut-off: it only asks whether yes-rows score above no-rows.'
+    tryIt: [auc-numeric, auc-tie-numeric]
+
+  # =================================================================== PCC
+  - id: pcc-bar
+    title: 'The proportional chance criterion and the 1.25 bar'
+    skills: [chance-baseline]
+    summary: |
+      Guessing at random in the classes' own proportions is right with chance $\sum_k p_k^2$, the
+      [[proportional-chance-criterion]]. The course's rule: keep a model only if its test [[accuracy]] reaches
+      $1.25 \times \text{PCC}$.
+    keyFormula: '\text{PCC} = \sum_k p_k^2, \qquad \text{acc}_{\text{test}} \ge 1.25 \times \text{PCC}'
+    derive:
+      - { fn: lessonPcc, in: { model: lr }, out: pc }
+      - { fn: realCells, in: { keys: [pcc.shares, pcc.value] }, out: rp }
+    live:
+      - id: shares
+        widget: Matrix
+        props: { rows: '@pc.table.rows', cols: '@pc.table.cols', values: '@pc.table.values', format: 4, rowHeader: tip_level, title: 'tip_level over all 40 labelled trips' }
+      - id: real-pcc
+        widget: Text
+        props: { body: '@rp.md' }
+    steps:
+      - tex: |
+          \anchor{n}{n = \sum_k c_k}, \qquad \anchor{sq}{p_k^2 = (c_k / n)^2}
+        say: '$c_k$ is how many labelled rows have class $k$; $p_k$ is its share.'
+      - tex: |
+          \anchor{pcc}{\text{PCC} = \sum_k p_k^2}
+        say: 'A random guesser picks class $k$ with chance $p_k$ and is right with chance $p_k$: $p_k^2$ for each class.'
+      - tex: |
+          \anchor{bar}{\text{bar} = 1.25 \times \text{PCC}}, \qquad \anchor{check}{\text{acc}_{\text{test}} \ge \text{bar}\ ?}
+        say: 'The model must beat chance by a quarter.'
+      - tex: |
+          \anchor{pcc}{0.45^2 + 0.325^2 + 0.225^2 = {=pc.pcc|5}}, \quad \anchor{bar}{1.25 \times {=pc.pcc|5} = {=pc.bar|4}}, \quad \anchor{check}{{=pc.acc|4} \ge {=pc.bar|4}}
+        say: 'Logistic regression clears it. So does the weak model (0.4667), by one trip.'
+    code:
+      lang: python
+      title: PCC and the bar, from scratch
+      source: |
+        def pcc_check(counts, accuracy):
+            """Proportional chance criterion and the 1.25 x PCC rule.
+
+            Args:
+                counts: rows per class in the labelled data, e.g. [18, 13, 9].
+                accuracy: the model's test accuracy.
+            Returns:
+                (pcc, bar, True if the accuracy reaches the bar).
+            Lecture: pcc_check([18, 13, 9], 0.5333) gives (0.35875, 0.4484, True).
+            """
+            n = sum(counts)                       # @a:n
+            squares = []
+            for c in counts:
+                squares.append((c / n) ** 2)      # @a:sq
+            pcc = sum(squares)                    # @a:pcc
+            bar = 1.25 * pcc                      # @a:bar
+            beats = accuracy >= bar               # @a:check
+            return pcc, bar, beats
+    extraCode:
+      - lang: python
+        title: The same in PySpark (real run)
+        source: |
+          n = rides.count()
+          shares = rides.groupBy('tip_level').count().withColumn('share', F.col('count') / n)
+          pcc = sum(r.share ** 2 for r in shares.collect())
+          print(pcc, 1.25 * pcc)     # PCC and the bar
+    links:
+      - { anchor: n, label: labelled rows }
+      - { anchor: sq, label: squared share }
+      - { anchor: pcc, label: PCC }
+      - { anchor: bar, label: '1.25 × PCC' }
+      - { anchor: check, label: verdict }
+    trace: { fn: lessonPcc, in: { model: lr } }
+    examples: [pcc-lesson, check-pcc, check-acc-weak]
+    pitfalls:
+      - 'Comparing the accuracy with PCC itself instead of 1.25 × PCC.'
+      - 'Using the largest share instead of the sum of squares: that is the majority-class baseline, a higher bar.'
+    examTip: 'State PCC, the bar and the test accuracy as three numbers, then the verdict.'
+    tryIt: [pcc-numeric, pcc-handcalc, pcc-find-error]
+
+  # =================================================================== regression
+  - id: rmse-r2
+    title: 'RMSE, MAE and R² of a regression model'
+    skills: [regression-metrics]
+    summary: |
+      A regression model predicts an amount, here the fare `total`. `RegressionEvaluator` measures its misses:
+      [[rmse]] (its default), [[mae]], and [[r-squared]], which compares the squared misses with those of always
+      guessing the average.
+    keyFormula: '\text{RMSE} = \sqrt{\tfrac1n \sum (y-\hat y)^2},\quad \text{MAE} = \tfrac1n \sum |y-\hat y|,\quad R^2 = 1 - \frac{\text{SSE}}{\text{SST}}'
+    state: { regModel: lin }
+    derive:
+      - { fn: regMetrics, in: { model: '@regModel' }, out: rm }
+      - { fn: realCells, in: { keys: [reg.eval, reg.rf] }, out: re }
+    live:
+      - id: which
+        widget: Choice
+        props: { label: model, options: [{ value: lin, label: LinearRegression }, { value: rf, label: RandomForestRegressor }], style: segmented }
+        bind: { value: regModel }
+      - id: errs
+        widget: Matrix
+        props: { rows: '@rm.view.rows', cols: '@rm.view.cols', values: '@rm.view.values', format: 2, rowHeader: trip, title: 'Test trips: actual total, prediction, miss' }
+      - id: real-reg
+        widget: Text
+        props: { body: '@re.md' }
+    steps:
+      - tex: |
+          \anchor{mean}{\bar y = \tfrac1n \sum y}, \qquad \anchor{err}{e = y - \hat y}
+        say: '$y$ is the actual total, $\hat y$ ("y-hat") the prediction, $\bar y$ ("y-bar") their mean.'
+      - tex: |
+          \anchor{rmse}{\text{RMSE} = \sqrt{\tfrac1n \sum e^2}}, \qquad \anchor{mae}{\text{MAE} = \tfrac1n \sum |e|}
+        say: 'Both are in dollars. Squaring makes big misses count more in RMSE.'
+      - tex: |
+          \anchor{r2}{R^2 = 1 - \frac{\sum e^2}{\sum (y - \bar y)^2}}
+        say: 'SSE over SST: the model''s squared misses against those of always guessing $\bar y$.'
+      - tex: |
+          \anchor{rmse}{{=rm.rmse|4}}, \quad \anchor{mae}{{=rm.mae|4}}, \quad \anchor{r2}{{=rm.r2|4}}
+        say: 'Linear regression on the 15 test trips. Switch the model to the forest and step through again.'
+    code:
+      lang: python
+      title: The three regression scores, from scratch
+      source: |
+        import math
+
+        def reg_scores(rows):
+            """RMSE, MAE and R2 of (actual, predicted) pairs.
+
+            Args:
+                rows: one (y, y_hat) pair per test row.
+            Returns:
+                (rmse, mae, r2) as RegressionEvaluator gives them.
+            Lecture: the linear model's 15 test trips give (1.5178, 1.1827, 0.9710).
+            """
+            n = len(rows)
+            mean = sum(y for y, _ in rows) / n          # @a:mean
+            sse = sae = sst = 0.0
+            for y, y_hat in rows:
+                e = y - y_hat                           # @a:err
+                sse += e * e
+                sae += abs(e)
+                sst += (y - mean) ** 2
+            rmse = math.sqrt(sse / n)                   # @a:rmse
+            mae = sae / n                               # @a:mae
+            r2 = 1 - sse / sst                          # @a:r2
+            return rmse, mae, r2
+    extraCode:
+      - lang: python
+        title: The PySpark cells (real runs)
+        source: |
+          linr_model = LinearRegression(featuresCol='features', labelCol='total').fit(train_v)
+          reg_pred = linr_model.transform(test_v)
+          RegressionEvaluator(labelCol='total').evaluate(reg_pred)                    # rmse
+          RegressionEvaluator(labelCol='total', metricName='r2').evaluate(reg_pred)
+    links:
+      - { anchor: mean, label: mean of actuals }
+      - { anchor: err, label: miss }
+      - { anchor: rmse, label: RMSE }
+      - { anchor: mae, label: MAE }
+      - { anchor: r2, label: 'R²' }
+    trace: { fn: regMetrics, in: { model: '@regModel' } }
+    examples: [reg-lin, reg-rf, check-rmse-lin, check-r2-lin, check-mae-lin, check-rmse-rf, check-r2-rf]
+    pitfalls:
+      - 'Forgetting the square root: that is the mean squared error.'
+      - 'Reading R² as the share of rows predicted right: it is about squared misses, not hits.'
+    examTip: 'Lower RMSE and MAE are better; higher R² is better.'
+    tryIt: [rmse-numeric, r2-numeric]
+
+  # =================================================================== Pipeline.fit
+  - id: pipeline-fit
+    title: 'What Pipeline.fit does, stage by stage'
+    skills: [pipelines, fit-transform]
+    summary: |
+      An [[ml-pipeline]] is an [[estimator]] made of stages. `fit` walks them in order: it fits each estimator on
+      the current rows and keeps each transformer, then transforms the rows for the next stage. It returns a
+      [[pipeline-model]] whose stages are all fitted.
+    keyFormula: '\text{PipelineModel} = (m_1, \dots, m_k), \quad m_i = \text{stage}_i.\text{fit}(D_{i-1}),\ D_i = m_i.\text{transform}(D_{i-1})'
+    derive:
+      - { fn: pipelineFit, in: {}, out: pf }
+      - { fn: realCells, in: { keys: [pipe.build, pipe.stages] }, out: rp }
+    live:
+      - id: stages
+        widget: Matrix
+        props: { rows: '@pf.table.rows', cols: '@pf.table.cols', values: '@pf.table.values', rowHeader: stage, title: 'The lesson pipeline' }
+      - id: real-pipe
+        widget: Text
+        props: { body: '@rp.md' }
+    steps:
+      - tex: |
+          \anchor{df}{D_0 = \text{train}}
+        say: '$D_0$ is the training DataFrame; $D_i$ is the rows after stage $i$.'
+      - tex: |
+          \anchor{fit}{m_i = \text{stage}_i.\text{fit}(D_{i-1})} \ \text{if an estimator, else}\ \anchor{keep}{m_i = \text{stage}_i}
+        say: 'Estimators (StringIndexer, LogisticRegression) learn; a transformer (VectorAssembler) is used as it is.'
+      - tex: |
+          \anchor{transform}{D_i = m_i.\text{transform}(D_{i-1})}, \qquad \anchor{ret}{\text{return } (m_1, \dots, m_k)}
+        say: 'The last stage is fitted but not transformed: nothing comes after it.'
+      - tex: |
+          \anchor{ret}{{=pf.fits} \text{ fits},\ {=pf.transforms} \text{ transforms},\ {=pf.nStages} \text{ fitted stages}}
+        say: 'For the lesson pipeline. All fitting happens on training rows only.'
+    code:
+      lang: python
+      title: Pipeline.fit, written out
+      source: |
+        from pyspark.ml import Estimator, PipelineModel
+
+        def fit_pipeline(stages, df):  # @a:df
+            """What Pipeline(stages=stages).fit(df) does.
+
+            Args:
+                stages: estimators and transformers, in order.
+                df: the training DataFrame.
+            Returns:
+                A PipelineModel of fitted stages.
+            Lecture: [StringIndexer, VectorAssembler, LogisticRegression] gives 2 fits and 2 transforms.
+            """
+            fitted = []
+            for i, stage in enumerate(stages):
+                if isinstance(stage, Estimator):
+                    stage = stage.fit(df)              # @a:fit
+                fitted.append(stage)                   # @a:keep
+                if i < len(stages) - 1:
+                    df = stage.transform(df)           # @a:transform
+            return PipelineModel(fitted)               # @a:ret
+    extraCode:
+      - lang: python
+        title: The notebook's way (real run)
+        source: |
+          pipe = Pipeline(stages=[
+              StringIndexer(inputCol='pickup', outputCol='pickup_idx'),
+              VectorAssembler(inputCols=['distance', 'passengers', 'hour', 'pickup_idx'], outputCol='features'),
+              LogisticRegression(labelCol='tip_level'),
+          ])
+          pipe_model = pipe.fit(train)          # fit on training rows only
+          pipe_pred = pipe_model.transform(test)  # raw test rows in, predictions out
+    links:
+      - { anchor: df, label: training rows }
+      - { anchor: fit, label: 'fit an estimator' }
+      - { anchor: keep, label: 'keep the fitted stage' }
+      - { anchor: transform, label: 'pass rows on' }
+      - { anchor: ret, label: PipelineModel }
+    trace: { fn: pipelineFit, in: {} }
+    examples: [pipeline-fit, check-acc-pipe]
+    pitfalls:
+      - 'Calling `pipe.fit(rides)`: every stage, the indexer too, learns from test rows.'
+      - 'Passing `test_v` (which already has `features`) to the pipeline: "Output column features already exists".'
+    examTip: '`pipe_model.stages[-1]` is the fitted model; read its coefficients or featureImportances there.'
+    tryIt: [pipeline-fill, pipeline-parsons]
+
+  # =================================================================== saved layout
+  - id: saved-layout
+    title: 'What save writes, and how load reads it back'
+    skills: [save-load]
+    summary: |
+      `pipe_model.save('tip-model')` writes a folder: `metadata` (one JSON line: class, Spark version, stage uids)
+      and one folder per stage, numbered in order. A stage that learned something also gets `data` (Parquet).
+      `PipelineModel.load` reads it back ([[model-persistence]]).
+    keyFormula: '\text{folders} = 3 + \sum_{i} (2 + [\text{stage } i \text{ learned}])'
+    derive:
+      - { fn: savedLayout, in: { fitted: true }, out: sl }
+      - { fn: realCell, in: { key: save.metadata }, out: md }
+    live:
+      - id: listing
+        widget: Code
+        props: { source: '@sl.listing', lang: text, title: 'Real listing of tip-model (sorted os.walk)' }
+      - id: meta
+        widget: Text
+        props:
+          body: |
+            The top `metadata` file (real run):
+            {=md.out}
+    steps:
+      - tex: |
+          \anchor{root}{\text{tip-model}/\{\text{metadata},\ \text{stages}\}}
+        say: 'The top metadata names the class, `org.apache.spark.ml.PipelineModel`, and lists the stage uids.'
+      - tex: |
+          \anchor{stage}{\text{stages}/i\_\text{uid}}, \qquad \anchor{meta}{\ldots/\text{metadata}} \ \text{always}
+        say: 'One folder per stage, numbered in pipeline order. The uid is random per run.'
+      - tex: |
+          \anchor{data}{\ldots/\text{data}} \ \text{only if the stage learned something}
+        say: 'The indexer saved its borough list and the model its weights; the assembler only metadata.'
+      - tex: |
+          \anchor{data}{{=sl.dataFolders} \text{ data folders}},\ {=sl.nFolders} \text{ folders in all}
+        say: 'The untrained Pipeline saves 9 folders and no data at all.'
+    code:
+      lang: python
+      title: The folders save writes, from scratch
+      source: |
+        def saved_folders(path, stages):
+            """Folders that pipeline_model.save(path) writes.
+
+            Args:
+                path: the folder name given to save.
+                stages: (uid, learned) per stage; learned is True for fitted estimators.
+            Returns:
+                The folder paths, in sorted os.walk order.
+            Lecture: the lesson PipelineModel gives 11 folders, 2 of them data.
+            """
+            folders = [path, path + '/metadata', path + '/stages']   # @a:root
+            for i, (uid, learned) in enumerate(stages):
+                base = f'{path}/stages/{i}_{uid}'                     # @a:stage
+                folders.append(base)
+                if learned:
+                    folders.append(base + '/data')                    # @a:data
+                folders.append(base + '/metadata')                    # @a:meta
+            return folders
+    extraCode:
+      - lang: python
+        title: The PySpark cells (real runs)
+        source: |
+          pipe_model.save('tip-model')                        # fails if the folder exists
+          pipe_model.write().overwrite().save('tip-model')    # replaces it
+          loaded = PipelineModel.load('tip-model')            # same class as what was saved
+          Pipeline.load('tip-pipeline')                       # the untrained pipeline
+    links:
+      - { anchor: root, label: 'top folder' }
+      - { anchor: stage, label: 'one folder per stage' }
+      - { anchor: meta, label: 'metadata JSON' }
+      - { anchor: data, label: 'learned numbers (Parquet)' }
+    trace: { fn: savedLayout, in: { fitted: true } }
+    examples: [layout-model, layout-pipe, saved-data-folders]
+    pitfalls:
+      - 'Saving twice to the same path: "Path tip-model already exists".'
+      - '`Pipeline.load` on a saved PipelineModel: "Expected class name org.apache.spark.ml.Pipeline but found ... PipelineModel".'
+    examTip: 'Load with the class that was saved; the metadata file names it.'
+    tryIt: [save-overwrite-fill, load-class-mcq, saved-folders-multi]

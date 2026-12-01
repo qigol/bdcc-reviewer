@@ -1,0 +1,207 @@
+examples:
+  # ---------------------------------------------------------------- randomSplit
+  - id: split-expect-40
+    source: 'Notebook cell 45 (randomSplit([0.7, 0.3])); real run split.seed on rides40'
+    fn: splitExpect
+    in: { n: 40, weights: [0.7, 0.3] }
+    expect: { expectedTest: 12, sdTest: 2.898 }
+    tol: 0.001
+    note: Expected 28 / 12, give or take 2.9. The real seed-143 split gave 25 / 15.
+  - id: split-expect-weights
+    source: 'Real run split.weights: [7.0, 3.0] gives the same split as [0.7, 0.3]'
+    fn: splitExpect
+    in: { n: 40, weights: [7, 3] }
+    expect: { expectedTest: 12, total: 10 }
+  - id: check-test-size
+    source: 'Real run split.seed (25 15)'
+    fn: checkReal
+    in: { check: test-size }
+    expect: { engine: 15, diff: 0 }
+  - id: split-grid-real
+    source: 'Real runs split.test_ids and split.repart'
+    fn: splitGrid
+    in: { which: repart }
+    expect: { nTest: 14, nTrain: 26 }
+  # ---------------------------------------------------------------- logistic regression columns
+  - id: softmax-trip1
+    source: 'Real run lr.show, trip 1'
+    fn: lrScores
+    in: { tripId: 1 }
+    expect: { z.0: 0.3079, z.1: 0.5074, z.2: -0.8153, p.0: 0.3928, p.1: 0.4795, p.2: 0.1277, pred: 1 }
+    tol: 0.0001
+  - id: check-softmax
+    source: 'Real run data.lr: rawPrediction and probability of all 15 test trips'
+    fn: checkReal
+    in: { check: softmax-max-err }
+    expect: { diff: 0 }
+    tol: 0.000000001
+  - id: lr-walk-steps
+    source: 'Walk over trip 1 (three scores, then three probabilities)'
+    fn: lrWalk
+    in: { tripId: 1 }
+    expect: { steps: 7 }
+  # ---------------------------------------------------------------- trees
+  - id: tree-agree
+    source: 'Real runs dt.fit (debug string) and data.trees (15 test predictions)'
+    fn: treeAgree
+    in: {}
+    expect: { agree: 15, n: 15 }
+  - id: tree-trip1
+    source: 'Real run dt.fit, trip 1 (distance 3.2, hour 8)'
+    fn: treeTrip
+    in: { tripId: 1 }
+    expect: { pred: 0, depth: 2 }
+  - id: rf-trip1
+    source: 'Real run rf.raw, trip 1'
+    fn: rfVotes
+    in: { tripId: 1 }
+    expect: { trees: 20, p.0: 0.4583, p.1: 0.5417, pred: 1, sparkPred: 1 }
+    tol: 0.0001
+  # ---------------------------------------------------------------- classification metrics
+  - id: confusion-lr
+    source: 'Real runs eval.confusion, eval.acc, eval.f1'
+    fn: confusion
+    in: { model: lr }
+    expect: { correct: 8, acc: 0.5333, weightedF1: 0.4183, matrix.values.1.0: 4, matrix.values.0.0: 6 }
+    tol: 0.0001
+  - id: confusion-walk-steps
+    source: 'Count-along walk over the 15 test trips'
+    fn: confusionWalk
+    in: { model: lr }
+    expect: { steps: 16 }
+  - id: check-acc-lr
+    source: 'Real run eval.acc'
+    fn: checkReal
+    in: { check: acc-lr }
+    expect: { diff: 0 }
+    tol: 0.000000001
+  - id: check-f1-lr
+    source: 'Real run eval.f1'
+    fn: checkReal
+    in: { check: f1-lr }
+    expect: { diff: 0 }
+    tol: 0.000000001
+  - id: check-acc-dt
+    source: 'Real run dt.eval'
+    fn: checkReal
+    in: { check: acc-dt }
+    expect: { diff: 0 }
+    tol: 0.000000001
+  - id: check-acc-rf
+    source: 'Real run rf.fit'
+    fn: checkReal
+    in: { check: acc-rf }
+    expect: { diff: 0 }
+    tol: 0.000000001
+  - id: check-acc-pipe
+    source: 'Real run pipe.predict'
+    fn: checkReal
+    in: { check: acc-pipe }
+    expect: { diff: 0 }
+    tol: 0.000000001
+  - id: check-acc-weak
+    source: 'Real run pcc.weak'
+    fn: checkReal
+    in: { check: acc-weak }
+    expect: { engine: 0.4667, diff: 0 }
+    tol: 0.0001
+  - id: auc-lr
+    source: 'Real run auc.lr'
+    fn: aucPairs
+    in: { model: lr }
+    expect: { auc: 0.8036, wins: 45, ties: 0, total: 56 }
+    tol: 0.0001
+  - id: check-auc-lr
+    source: 'Real run auc.lr'
+    fn: checkReal
+    in: { check: auc-lr }
+    expect: { diff: 0 }
+    tol: 0.000000001
+  - id: check-auc-gbt
+    source: 'Real run auc.gbt (ties counted one half)'
+    fn: checkReal
+    in: { check: auc-gbt }
+    expect: { diff: 0 }
+    tol: 0.000000001
+  # ---------------------------------------------------------------- PCC
+  - id: pcc-lesson
+    source: 'Real runs pcc.shares and pcc.value'
+    fn: pcc
+    in: { counts: [18, 13, 9] }
+    expect: { pcc: 0.35875, bar: 0.4484, majority: 0.45 }
+    tol: 0.0001
+  - id: check-pcc
+    source: 'Real run pcc.value'
+    fn: checkReal
+    in: { check: pcc }
+    expect: { diff: 0 }
+    tol: 0.000000001
+  - id: check-test-levels
+    source: 'Real run pcc.test_levels (7 of 15 test trips have no tip)'
+    fn: checkReal
+    in: { check: test-levels }
+    expect: { engine: 7, diff: 0 }
+  # ---------------------------------------------------------------- regression
+  - id: reg-lin
+    source: 'Real run reg.eval'
+    fn: regMetrics
+    in: { model: lin }
+    expect: { rmse: 1.5178, mae: 1.1827, r2: 0.9710 }
+    tol: 0.0001
+  - id: reg-rf
+    source: 'Real run reg.rf'
+    fn: regMetrics
+    in: { model: rf }
+    expect: { rmse: 4.8152, r2: 0.7079 }
+    tol: 0.0001
+  - id: check-rmse-lin
+    source: 'Real run reg.eval'
+    fn: checkReal
+    in: { check: rmse-lin }
+    expect: { diff: 0 }
+    tol: 0.000000001
+  - id: check-r2-lin
+    source: 'Real run reg.eval'
+    fn: checkReal
+    in: { check: r2-lin }
+    expect: { diff: 0 }
+    tol: 0.000000001
+  - id: check-mae-lin
+    source: 'Real run reg.eval'
+    fn: checkReal
+    in: { check: mae-lin }
+    expect: { diff: 0 }
+    tol: 0.000000001
+  - id: check-rmse-rf
+    source: 'Real run reg.rf'
+    fn: checkReal
+    in: { check: rmse-rf }
+    expect: { diff: 0 }
+    tol: 0.000000001
+  - id: check-r2-rf
+    source: 'Real run reg.rf'
+    fn: checkReal
+    in: { check: r2-rf }
+    expect: { diff: 0 }
+    tol: 0.000000001
+  # ---------------------------------------------------------------- pipelines and saving
+  - id: pipeline-fit
+    source: 'Notebook cell 51; real run pipe.build and pipe.stages'
+    fn: pipelineFit
+    in: {}
+    expect: { fits: 2, transforms: 2, nStages: 3 }
+  - id: layout-model
+    source: 'Real run save.listing (a saved PipelineModel)'
+    fn: layoutMatch
+    in: { fitted: true }
+    expect: { same: true, real: 11 }
+  - id: layout-pipe
+    source: 'Real run save.pipe_listing (a saved, unfitted Pipeline)'
+    fn: layoutMatch
+    in: { fitted: false }
+    expect: { same: true, real: 9 }
+  - id: saved-data-folders
+    source: 'Real run save.listing'
+    fn: savedLayout
+    in: { fitted: true }
+    expect: { dataFolders: 2, nFolders: 11 }
