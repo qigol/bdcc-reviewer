@@ -1,0 +1,552 @@
+sections:
+  # =================================================================== 1. baskets
+  - id: baskets-collect-set
+    title: 'From invoice lines to baskets: groupBy and collect_set'
+    skills: [fim-input]
+    summary: |
+      FPGrowth needs one row per [[transaction]] with an [[array]] of unique items. Grouping the lines by invoice and
+      aggregating with [[collect-set]] builds exactly that: each new item is added to its invoice's set, and a
+      repeat changes nothing.
+    keyFormula: 'B_g = \{\, \text{item}_i : \text{InvoiceNo}_i = g \,\}'
+    data: [invoices]
+    derive:
+      - { fn: linesSheet, in: { lines: '@invoices' }, out: ls }
+      - { fn: collectSheet, in: { lines: '@invoices', upTo: 0, mode: set }, out: cs0 }
+      - { fn: collectSheet, in: { lines: '@invoices', upTo: 29, mode: set }, out: cs }
+      - { fn: realCell, in: { key: fim.set }, out: rs }
+    live:
+      - id: lines
+        widget: Matrix
+        props: { rows: '@ls.rows', cols: '@ls.cols', values: '@ls.values', rowHeader: line, title: 'The 29 invoice lines' }
+      - id: baskets
+        widget: Matrix
+        props: { rows: '@cs0.rows', cols: '@cs0.cols', values: '@cs0.values', rowHeader: InvoiceNo, title: 'The basket of each invoice' }
+      - id: real
+        widget: Text
+        props:
+          body: |
+            Real output of `df_trans.orderBy('InvoiceNo').show(truncate=False)`:
+            {=rs.out}
+    steps:
+      - tex: |
+          \anchor{init}{B_g = \varnothing} \quad \text{for every invoice } g
+        say: $B_g$ is the basket of invoice $g$. It starts empty.
+      - tex: |
+          \text{for each line } (g, \text{item}): \quad \anchor{add}{B_g \leftarrow B_g \cup \{\text{item}\}}
+        say: '$\cup$ ("union") joins two sets. Adding an item that is already there leaves the set unchanged.'
+      - tex: |
+          \anchor{out}{\text{number of baskets}} = {=cs.nBaskets}, \quad \text{repeats removed} = {=cs.skipped}
+        say: 'Step through: 29 lines become 10 baskets, and invoice 1005''s second coffee is skipped.'
+    code:
+      lang: python
+      title: What groupby + collect_set computes, as a plain loop
+      source: |
+        def collect_set(lines):
+            """Group invoice lines into one basket per invoice, each item once.
+
+            Args:
+                lines: (InvoiceNo, item) pairs, one per invoice line.
+            Returns:
+                A dict InvoiceNo -> set of items (Spark: an array column).
+            Lecture: the 29 lines give 10 baskets; 1005 keeps one coffee.
+            """
+            baskets = {invoice: set() for invoice, _ in lines}  # @a:init
+            for invoice, item in lines:
+                baskets[invoice].add(item)  # @a:add
+            return baskets  # @a:out
+    extraCode:
+      - lang: python
+        title: The same in PySpark (real run)
+        source: |
+          from pyspark.sql.functions import collect_set
+          df_trans = (df_lines.groupby('InvoiceNo')
+                              .agg(collect_set('item').alias('items'))
+                              .cache())
+    links:
+      - { anchor: init, label: 'one empty set per invoice', say: 'Spark makes one group per InvoiceNo.' }
+      - { anchor: add, label: 'add the line''s item', say: 'A set keeps one copy, so a repeated line is ignored.' }
+      - { anchor: out, label: 'the baskets', say: 'One row per invoice, items in an array column.' }
+    trace: { fn: collectTrace, in: { lines: '@invoices' } }
+    examples: [collect-set-baskets, collect-list-keeps-repeats, collect-walk]
+    pitfalls:
+      - '`collect_list` keeps repeats; FPGrowth then fails with "Items in a transaction must be unique".'
+      - 'The order inside a `collect_set` array is not guaranteed; never rely on it.'
+    examTip: 'Baskets for FPGrowth: `groupby(<basket id>).agg(collect_set(<item>).alias(''items''))`.'
+    tryIt: [fim-code-fill, dup-items-mcq]
+
+  # =================================================================== 2. minimum count
+  - id: min-count-freq
+    title: 'The bar: minCount = ceil(minSupport × n)'
+    skills: [fpgrowth-params, freq-itemsets]
+    summary: |
+      `minSupport` is a fraction. Spark multiplies it by the number of baskets and rounds up to get the
+      [[min-count]]. An [[itemset]] is a [[frequent-itemset]] when its `freq`, the number of baskets holding every
+      one of its items, reaches that count.
+    keyFormula: '\text{freq}(I) \ge \lceil \text{minSupport} \times n \rceil'
+    data: [baskets]
+    state: { ms: 0.3, I: [coffee, sugar] }
+    derive:
+      - { fn: countItemset, in: { transactions: '@baskets', itemset: '@I' }, out: ci }
+      - { fn: minCount, in: { minSupport: '@ms', n: 10 }, out: mc }
+      - { fn: realCell, in: { key: fim.freq }, out: rf }
+    live:
+      - id: table
+        widget: TransactionTable
+        props: { transactions: '@baskets', highlight: '@I', showContainCount: true }
+      - id: ms-slider
+        widget: Slider
+        props: { label: minSupport, min: 0.05, max: 0.8, step: 0.05 }
+        bind: { value: ms }
+      - id: real
+        widget: Text
+        props:
+          body: |
+            Real output of `freqItemsets.orderBy('freq', ascending=False).show(truncate=False)` at minSupport 0.3:
+            {=rf.out}
+    steps:
+      - tex: |
+          \anchor{freq}{\text{freq}(I)} = \text{number of baskets } t \text{ with } I \subseteq t
+        say: '$I$ is the itemset; $I \subseteq t$ ("$I$ is inside $t$") means basket $t$ holds every item of $I$.'
+      - tex: |
+          \anchor{mincount}{\text{minCount}} = \lceil \text{minSupport} \times n \rceil
+        say: '$n$ is the number of baskets; $\lceil x \rceil$ rounds $x$ up to a whole number.'
+      - tex: |
+          \anchor{keep}{\text{freq}(I) \ge \text{minCount}} \;\Rightarrow\; I \in \texttt{freqItemsets}
+        say: An itemset is listed, with its freq, only if it reaches the bar.
+      - tex: |
+          \anchor{freq}{ {=ci.freq} } \;\text{vs}\; \anchor{mincount}{\lceil {=ms} \times 10 \rceil = {=mc.count}}
+        say: 'The live example: {=I|set} at your minSupport. Step through the count.'
+    code:
+      lang: python
+      title: Counting freq and testing it against the bar
+      source: |
+        import math
+
+        def freq(itemset, baskets):
+            """Count the baskets that hold every item of itemset.
+
+            Args:
+                itemset: a set of items, e.g. {'coffee', 'sugar'}.
+                baskets: a list of sets, one per invoice.
+            Returns:
+                The number of baskets containing the whole itemset.
+            Lecture: freq({'coffee', 'sugar'}, baskets) == 5
+            """
+            # @a freq
+            count = 0
+            for t in baskets:
+                if itemset <= t:
+                    count += 1
+            # @end
+            return count
+
+        def is_frequent(itemset, baskets, min_support):
+            """Spark's test: freq reaches ceil(min_support * n).
+
+            Args:
+                min_support: FPGrowth's minSupport, a fraction.
+            Returns:
+                (freq, True if the itemset goes into freqItemsets).
+            """
+            f = freq(itemset, baskets)
+            min_count = math.ceil(min_support * len(baskets))  # @a:mincount
+            return f, f >= min_count  # @a:keep
+    extraCode:
+      - lang: python
+        title: The same in PySpark (real run)
+        source: |
+          from pyspark.ml.fpm import FPGrowth
+          fpgrowth = FPGrowth(itemsCol='items', minSupport=0.3, minConfidence=0.65)
+          fpgrowth_trained = fpgrowth.fit(df_trans)
+          fpgrowth_trained.freqItemsets.orderBy('freq', ascending=False).show(truncate=False)
+    links:
+      - { anchor: freq, label: 'freq(I)', say: 'Baskets, not units: two coffees in one basket count once.' }
+      - { anchor: mincount, label: 'the minimum count', say: 'Rounded up: 0.25 × 10 = 2.5 becomes 3.' }
+      - { anchor: keep, label: 'the test', say: 'Equal to the bar is enough.' }
+    trace: { fn: supportTrace, in: { transactions: '@baskets', itemset: '@I', minSupport: '@ms' } }
+    examples: [min-count-03, min-count-025, freq-at-03, freq-coffee-sugar, support-trace-coffee-sugar, fim-matches-real-run]
+    pitfalls:
+      - 'Writing minSupport as a count (`minSupport=3`): Spark rejects any value outside 0 to 1.'
+      - 'Rounding down: at 0.25 on 10 baskets the bar is 3, not 2.'
+    examTip: 'Smallest `freq` in `freqItemsets` = ⌈minSupport × number of baskets⌉.'
+    tryIt: [mincount-numeric, freq-count-numeric, freq-handcalc]
+
+  # =================================================================== 3. rule metrics
+  - id: rule-metrics
+    title: 'One row of associationRules: confidence, lift, support'
+    skills: [assoc-rules]
+    summary: |
+      For a rule A → B (B is one item), Spark prints [[confidence]] = freq(A ∪ B) / freq(A), [[lift]] = confidence
+      divided by B's share of all baskets, and support = freq(A ∪ B) / n. Rules below [[minconf]] are left out.
+    keyFormula: '\text{lift} = \frac{\text{freq}(A \cup B)/\text{freq}(A)}{\text{freq}(B)/n}'
+    data: [baskets]
+    state: { A: [coffee], B: [sugar] }
+    derive:
+      - { fn: ruleStats, in: { transactions: '@baskets', A: '@A', B: '@B' }, out: rs }
+      - { fn: realCell, in: { key: fim.rules }, out: rr }
+    live:
+      - id: table
+        widget: TransactionTable
+        props: { transactions: '@baskets' }
+      - id: real
+        widget: Text
+        props:
+          body: |
+            Real output of `associationRules.orderBy('confidence', ascending=False).show(truncate=False)`:
+            {=rr.out}
+    steps:
+      - tex: |
+          \text{confidence} = \frac{\anchor{fab}{\text{freq}(A \cup B)}}{\anchor{fa}{\text{freq}(A)}}
+        say: 'Among the baskets with A, the share that also hold B. $A \cup B$ means "all items of A and B".'
+      - tex: |
+          \anchor{conf}{\text{conf}} = \frac{ {=rs.freqAB} }{ {=rs.freqA} } = {=rs.confidence|4}
+        say: 'Live: {=A|set} → {=B|set}.'
+      - tex: |
+          \anchor{lift}{\text{lift}} = \frac{\text{conf}}{\anchor{fb}{\text{freq}(B)} / n} = \frac{ {=rs.confidence|4} }{ {=rs.freqB} / {=rs.n} } = {=rs.lift|4}
+        say: Divide by how common B is anyway. Above 1, A makes B more likely.
+      - tex: |
+          \anchor{sup}{\text{support}} = \frac{\text{freq}(A \cup B)}{n} = \frac{ {=rs.freqAB} }{ {=rs.n} } = {=rs.support|2}
+        say: The rule's support is the relative support of A and B together.
+    code:
+      lang: python
+      title: One associationRules row
+      source: |
+        def rule_row(A, B, baskets):
+            """Confidence, lift and support of the rule A -> B, as Spark prints them.
+
+            Args:
+                A: the antecedent, a set of items.
+                B: the consequent, a set holding ONE item in Spark.
+                baskets: list of sets. Uses freq() from the previous section.
+            Returns:
+                (confidence, lift, support).
+            Lecture: rule_row({'coffee'}, {'sugar'}, baskets) == (0.833.., 1.666.., 0.5)
+            """
+            n = len(baskets)
+            freq_ab = freq(A | B, baskets)  # @a:fab
+            freq_a = freq(A, baskets)  # @a:fa
+            confidence = freq_ab / freq_a  # @a:conf
+            freq_b = freq(B, baskets)  # @a:fb
+            lift = confidence / (freq_b / n)  # @a:lift
+            support = freq_ab / n  # @a:sup
+            return confidence, lift, support
+    links:
+      - { anchor: fab, label: 'freq(A ∪ B)', say: 'Baskets holding every item of A and B.' }
+      - { anchor: fa, label: 'freq(A)', say: 'Baskets holding the antecedent.' }
+      - { anchor: conf, label: 'confidence' }
+      - { anchor: fb, label: 'freq(B)', say: 'How common the consequent is in all baskets.' }
+      - { anchor: lift, label: 'lift' }
+      - { anchor: sup, label: 'support' }
+    trace: { fn: ruleTrace, in: { transactions: '@baskets', A: '@A', B: '@B' } }
+    examples: [rule-coffee-sugar, rule-coffee-pandesal, rule-trace-coffee-sugar, rules-at-065, rule-walk]
+    pitfalls:
+      - 'Dividing by freq(B) instead of freq(A) gives the confidence of the reverse rule.'
+      - 'Reading confidence alone: {coffee} → {pandesal} has 0.67 but lift 0.95.'
+    examTip: 'Spark rules always have one consequent item; a frequent k-itemset gives k rules.'
+    tryIt: [rule-conf-numeric, rule-lift-numeric, rule-code-fill]
+
+  # =================================================================== 4. transform
+  - id: transform-predict
+    title: 'transform: which consequents a basket gets'
+    skills: [fim-transform]
+    summary: |
+      For each basket, `transform` looks at every kept rule. If the rule's [[antecedent]] is inside the basket, its
+      [[consequent]] joins the [[fpgrowth-prediction]], unless the basket already has it.
+    keyFormula: '\text{pred}(t) = \{\, b : (A \rightarrow b) \text{ kept},\ A \subseteq t,\ b \notin t \,\}'
+    data: [baskets]
+    state: { basket: [coffee] }
+    derive:
+      - { fn: rulesView, in: { transactions: '@baskets', minSupport: 0.3, minConfidence: 0.65 }, out: rv }
+      - { fn: fpTransform, in: { transactions: '@baskets', minSupport: 0.3, minConfidence: 0.65, basket: '@basket' }, out: tp }
+      - { fn: realCell, in: { key: fim.new }, out: rn }
+    live:
+      - id: rules
+        widget: Matrix
+        props: { rows: '@rv.rows', cols: '@rv.cols', values: '@rv.values', rowHeader: rule, title: 'The 7 kept rules' }
+      - id: real
+        widget: Text
+        props:
+          body: |
+            Real output of `fpgrowth_trained.transform(df_new).orderBy('basket').show(truncate=False)`:
+            {=rn.out}
+    steps:
+      - tex: |
+          \anchor{init}{\text{pred}(t) = \varnothing}
+        say: $t$ is the basket. Start with nothing predicted.
+      - tex: |
+          \text{for each kept rule } A \rightarrow b: \quad \anchor{test}{A \subseteq t} \;\Rightarrow\; \anchor{add}{\text{pred}(t) \leftarrow \text{pred}(t) \cup (\{b\} \setminus t)}
+        say: '$\setminus t$ ("minus $t$") drops $b$ if the basket already holds it.'
+      - tex: |
+          \anchor{out}{\text{pred}({=basket|set})} = {=tp.text}
+        say: Step through the live basket; change it with the item toggles.
+    code:
+      lang: python
+      title: The prediction for one basket
+      source: |
+        def predict(basket, rules):
+            """The consequents FPGrowthModel.transform puts in 'prediction'.
+
+            Args:
+                basket: a set of items.
+                rules: (antecedent set, consequent item) pairs, the kept rules.
+            Returns:
+                A sorted list of predicted items (Spark: an array, order not guaranteed).
+            Lecture: predict({'coffee'}, rules) == ['pandesal', 'sugar']
+            """
+            prediction = []  # @a:init
+            for antecedent, consequent in rules:
+                if antecedent <= basket:  # @a:test
+                    # @a add
+                    if consequent not in basket and consequent not in prediction:
+                        prediction.append(consequent)
+                    # @end
+            return sorted(prediction)  # @a:out
+    extraCode:
+      - lang: python
+        title: The same in PySpark (real run)
+        source: |
+          df_new = spark.createDataFrame(
+              [(1, ['sugar']), (2, ['coffee']), (3, ['milk', 'eggs']),
+               (4, ['pandesal', 'sugar']), (5, ['noodles'])],
+              'basket INT, items ARRAY<STRING>')
+          fpgrowth_trained.transform(df_new).orderBy('basket').show(truncate=False)
+    links:
+      - { anchor: init, label: 'empty prediction' }
+      - { anchor: test, label: 'the rule fires', say: 'Every antecedent item must be in the basket.' }
+      - { anchor: add, label: 'add the consequent', say: 'Unless the basket or the prediction already has it.' }
+      - { anchor: out, label: 'the prediction array' }
+    trace: { fn: transformTrace, in: { transactions: '@baskets', minSupport: 0.3, minConfidence: 0.65, basket: '@basket' } }
+    examples: [transform-coffee, transform-noodles, transform-trace-coffee, predict-walk, set-min-confidence-transform]
+    pitfalls:
+      - 'Expecting items already in the basket: they are always left out.'
+      - '`transform` reads the column named by `itemsCol` (here `items`); another name fails with FIELD_NOT_FOUND.'
+    examTip: 'A basket that matches no kept rule gets `[]`, not NULL.'
+    tryIt: [transform-multi, fim-api-match]
+
+  # =================================================================== 5. ALS prediction
+  - id: als-predict
+    title: 'An ALS prediction is a dot product of two factor arrays'
+    skills: [als-setup, als-factors]
+    summary: |
+      `ALS(rank=2, ...).fit(df_training)` learns an array of 2 [[latent-factor|latent factors]] per user
+      ([[user-factors]]) and per movie ([[item-factors]]). `transform` predicts each pair's rating as the
+      [[dot-product]] of the two arrays.
+    keyFormula: '\hat r_{ui} = \sum_{s=1}^{d} u_{us}\, v_{is}'
+    data: [ratings]
+    state: { user: 1, item: 105 }
+    derive:
+      - { fn: factorView, in: {}, out: fv }
+      - { fn: alsDot, in: { user: '@user', item: '@item' }, out: ad }
+      - { fn: realCells, in: { keys: [als.user_factors, als.item_factors] }, out: rf }
+    live:
+      - id: ufac
+        widget: Matrix
+        props: { rows: '@fv.U.rows', cols: '@fv.U.cols', values: '@fv.U.values', rowHeader: userId, format: 3, title: 'userFactors (3 decimals)' }
+      - id: vfac
+        widget: Matrix
+        props: { rows: '@fv.items.rows', cols: '@fv.items.cols', values: '@fv.items.values', rowHeader: movieId, format: 3, title: 'itemFactors (3 decimals)' }
+      - id: real
+        widget: Text
+        props:
+          body: |
+            Real outputs:
+            {=rf.md}
+    steps:
+      - tex: |
+          \hat r_{ui} = \anchor{init}{0} + \anchor{acc}{u_{u1} v_{i1} + u_{u2} v_{i2} + \dots + u_{ud} v_{id}}
+        say: '$\hat r_{ui}$ ("r-hat") is the prediction for user $u$ and item $i$; $u_{us}$ is factor $s$ of the user, $v_{is}$ of the item; $d$ is the rank.'
+      - tex: |
+          \anchor{out}{\hat r_{ {=user}, {=item} }} = {=ad.uR.0} \times {=ad.vR.0} + {=ad.uR.1} \times {=ad.vR.1} \approx {=ad.pred|4}
+        say: 'Live: the factors shown to 2 decimals. Spark stores the result as a 32-bit float.'
+    code:
+      lang: python
+      title: The prediction for one user and one movie
+      source: |
+        def predict_rating(user_features, item_features):
+            """What ALSModel.transform puts in 'prediction' for one pair.
+
+            Args:
+                user_features: the user's array from userFactors.
+                item_features: the movie's array from itemFactors.
+            Returns:
+                The dot product (Spark keeps it as a float).
+            Lecture: user 1, movie 105 -> 1.3425139
+            """
+            acc = 0.0  # @a:init
+            for u_s, v_s in zip(user_features, item_features):
+                acc += u_s * v_s  # @a:acc
+            return acc  # @a:out
+    extraCode:
+      - lang: python
+        title: The same in PySpark (real run)
+        source: |
+          from pyspark.ml.recommendation import ALS
+          als = ALS(rank=2, maxIter=10, regParam=0.1, userCol='userId', itemCol='movieId',
+                    ratingCol='rating', seed=42)
+          als_trained = als.fit(df_training)
+          u = {r['id']: r['features'] for r in als_trained.userFactors.collect()}
+          v = {r['id']: r['features'] for r in als_trained.itemFactors.collect()}
+          print(sum(a * b for a, b in zip(u[1], v[105])))
+    links:
+      - { anchor: init, label: 'start at 0' }
+      - { anchor: acc, label: 'add one product per factor', say: 'There are rank products to add.' }
+      - { anchor: out, label: 'the prediction' }
+    trace: { fn: dotTrace, in: { user: '@user', item: '@item' } }
+    examples: [als-dot-user1-movie105, dot-trace, als-matches-real-run]
+    pitfalls:
+      - 'Adding the numbers without multiplying pairs first.'
+      - 'Reading meaning into a factor''s sign: flipping one factor for everyone changes no prediction.'
+    examTip: '`rank` = length of every `features` array; prediction = their dot product, not clipped to 0.5–5.'
+    tryIt: [als-dot-numeric, als-code-fill]
+
+  # =================================================================== 6. RMSE and cold start
+  - id: rmse-cold-start
+    title: 'RMSE with a new user: nan versus drop'
+    skills: [cold-start]
+    summary: |
+      A [[cold-start]] user has no factors, so its prediction is [[nan]], and [[rmse]] over rows that include it is
+      NaN. With [[cold-start-strategy|coldStartStrategy]] `'drop'`, those rows are removed first and the
+      [[regression-evaluator]] averages the rest.
+    keyFormula: '\text{RMSE} = \sqrt{\tfrac{1}{n} \textstyle\sum_{i \,:\, \hat r_i \ne \text{NaN}} (\hat r_i - r_i)^2}'
+    data: [ratings]
+    derive:
+      - { fn: rmseSheet, in: { strategy: drop, upTo: 0 }, out: rs0 }
+      - { fn: realCells, in: { keys: [als.rmse_nan, als.drop, als.rmse_drop] }, out: rd }
+    live:
+      - id: sheet
+        widget: Matrix
+        props: { rows: '@rs0.rows', cols: '@rs0.cols', values: '@rs0.values', rowHeader: 'user-movie', title: 'df_test after transform' }
+      - id: real
+        widget: Text
+        props:
+          body: |
+            Real outputs:
+            {=rd.md}
+    steps:
+      - tex: |
+          \anchor{init}{\text{total} = 0,\ n = 0}
+        say: We add up squared errors and count the rows that take part.
+      - tex: |
+          \anchor{drop}{\hat r_i = \text{NaN} \Rightarrow \text{skip row } i} \qquad \anchor{acc}{\text{total} \mathrel{+}= (\hat r_i - r_i)^2,\ n \mathrel{+}= 1}
+        say: 'With drop, a NaN row is skipped. Without it, NaN enters the total and the total becomes NaN.'
+      - tex: |
+          \anchor{out}{\text{RMSE}} = \sqrt{\text{total} / n}
+        say: Average the squares, then take the square root. Step through the four test rows.
+    code:
+      lang: python
+      title: RMSE after coldStartStrategy='drop'
+      source: |
+        import math
+
+        def rmse_drop(rows):
+            """RMSE as RegressionEvaluator computes it after the drop strategy.
+
+            Args:
+                rows: (rating, prediction) pairs; prediction may be NaN.
+            Returns:
+                The root mean squared error over rows with a prediction.
+            Lecture: the 4 test rows give 0.17223147230685304
+            """
+            total, n = 0.0, 0  # @a:init
+            for rating, prediction in rows:
+                if math.isnan(prediction):  # @a:drop
+                    continue
+                # @a acc
+                total += (prediction - rating) ** 2
+                n += 1
+                # @end
+            return math.sqrt(total / n)  # @a:out
+    extraCode:
+      - lang: python
+        title: The same in PySpark (real run)
+        source: |
+          from pyspark.ml.evaluation import RegressionEvaluator
+          evaluator = RegressionEvaluator(metricName='rmse', labelCol='rating',
+                                          predictionCol='prediction')
+          als_trained.setColdStartStrategy('drop')
+          evaluator.evaluate(als_trained.transform(df_test))
+    links:
+      - { anchor: init, label: 'start the total' }
+      - { anchor: drop, label: 'skip NaN rows', say: 'This is what drop does before the evaluator sees the rows.' }
+      - { anchor: acc, label: 'add a squared error' }
+      - { anchor: out, label: 'RMSE' }
+    trace: { fn: rmseTrace, in: { strategy: drop } }
+    examples: [rmse-drop, rmse-nan, rmse-trace-drop]
+    pitfalls:
+      - 'Evaluating with the default `nan` strategy: one new user makes the RMSE `nan`.'
+      - 'Dividing by every test row: dropped rows do not count in $n$.'
+    examTip: '`coldStartStrategy=''drop''` hides the rows it cannot predict; it does not predict them.'
+    tryIt: [rmse-drop-numeric, coldstart-code-fill, rmse-handcalc]
+
+  # =================================================================== 7. top-k
+  - id: top-k
+    title: 'recommendForAllUsers: score every movie, keep the top k'
+    skills: [als-recommend]
+    summary: |
+      For each user, Spark scores every movie with the [[predicted-rating]], sorts high to low and keeps k: a
+      [[top-k-recommendation]]. Movies the user already rated are scored too and are not removed.
+    keyFormula: '\text{top}_k(u) = \operatorname{argsort}_{i}\, (-\hat r_{ui})\big[1..k\big]'
+    data: [ratings]
+    state: { user: 1 }
+    derive:
+      - { fn: topKSheet, in: { ratings: '@ratings', user: '@user', upTo: 0 }, out: ts0 }
+      - { fn: topK, in: { ratings: '@ratings', user: '@user', k: 3 }, out: tk }
+      - { fn: realCell, in: { key: als.recs_all }, out: rr }
+    live:
+      - id: sheet
+        widget: Matrix
+        props: { rows: '@ts0.rows', cols: '@ts0.cols', values: '@ts0.values', rowHeader: movieId, title: 'Scores for the chosen user' }
+      - id: real
+        widget: Text
+        props:
+          body: |
+            Real output of `als_trained.recommendForAllUsers(3).orderBy('userId').show(truncate=False)`:
+            {=rr.out}
+    steps:
+      - tex: |
+          \anchor{init}{\text{scores} = [\,]}, \quad \anchor{score}{\text{score}_i = \hat r_{ui} \text{ for every movie } i}
+        say: Every movie gets a score, whether or not the user rated it.
+      - tex: |
+          \anchor{sort}{\text{sort scores from high to low}}, \quad \anchor{out}{\text{keep the first } k}
+        say: 'For user {=user}: {=tk.text}.'
+    code:
+      lang: python
+      title: Top k for one user
+      source: |
+        def recommend_for_user(u, item_factors, k):
+            """The array recommendForAllUsers(k) gives one user.
+
+            Args:
+                u: the user's factor array.
+                item_factors: dict movieId -> factor array.
+                k: how many movies to keep.
+            Returns:
+                The k movie ids with the highest predicted rating, best first.
+                Uses predict_rating() from the previous section.
+            Lecture: user 1, k = 3 -> [102, 101, 104]
+            """
+            scores = []  # @a:init
+            for movie, v in item_factors.items():
+                scores.append((predict_rating(u, v), movie))  # @a:score
+            scores.sort(reverse=True)  # @a:sort
+            return [movie for _, movie in scores[:k]]  # @a:out
+    extraCode:
+      - lang: python
+        title: The same in PySpark (real run)
+        source: |
+          als_trained.recommendForAllUsers(3).orderBy('userId').show(truncate=False)
+          users = df_ratings.select(als.getUserCol()).distinct().orderBy('userId').limit(2)
+          als_trained.recommendForUserSubset(users, 3).show(truncate=False)
+          als_trained.recommendForAllItems(2).orderBy('movieId').show(truncate=False)
+    links:
+      - { anchor: init, label: 'empty score list' }
+      - { anchor: score, label: 'score every movie' }
+      - { anchor: sort, label: 'sort high to low' }
+      - { anchor: out, label: 'keep k' }
+    trace: { fn: topKTrace, in: { ratings: '@ratings', user: '@user', k: 3 } }
+    examples: [topk-user1, topk-new-user, topk-trace, topk-walk]
+    pitfalls:
+      - 'Assuming Spark removes movies the user already rated: it does not.'
+      - 'Expecting a list for a brand-new user: the user simply has no row.'
+    examTip: 'Each row of `recommendForAllUsers` holds an array of structs `{movieId, rating}`, best first.'
+    tryIt: [topk-mcq, recommend-code-fill]

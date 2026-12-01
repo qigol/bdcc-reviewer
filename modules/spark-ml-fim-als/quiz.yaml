@@ -1,0 +1,1292 @@
+templates:
+  # =================================================================== baskets (fim-input)
+  - id: fim-code-fill
+    type: code-fill
+    skills: [fim-input]
+    difficulty: 1
+    tags: [code]
+    lessonRef: { tab: math-code, id: baskets-collect-set }
+    prompt: |
+      `df_lines` has one row per invoice line (`InvoiceNo`, `item`). Complete the code so that FPGrowth gets one
+      basket per invoice and `fit` succeeds even when an invoice repeats an item.
+    code: |
+      df_trans = (df_lines.groupby('__BLANK_1__')
+                          .agg(__BLANK_2__('item').alias('items')))
+      fpgrowth = FPGrowth(itemsCol='__BLANK_3__', minSupport=0.3, minConfidence=0.65)
+      model = fpgrowth.__BLANK_4__(df_trans)
+    blanks:
+      '1': { accept: [InvoiceNo], hint: 'The column that identifies one basket.' }
+      '2': { accept: [collect_set, F.collect_set], hint: 'c…_set' }
+      '3': { accept: [items], hint: 'The alias of the array column.' }
+      '4': { accept: [fit], hint: 'The estimator method that learns from a DataFrame.' }
+    hints:
+      - One basket per invoice means grouping by the invoice number.
+      - '[[collect-list]] keeps repeats; FPGrowth refuses them.'
+    explanation: |
+      Group the lines by `InvoiceNo`, gather each group's items with [[collect-set]] (one copy of each), point
+      `itemsCol` at the alias `items`, then call `fit`, which returns the [[fitted-model]].
+
+  - id: dup-items-mcq
+    type: mcq
+    skills: [fim-input]
+    difficulty: 1
+    tags: [code]
+    lessonRef: { tab: intuition, id: invoices-to-baskets }
+    prompt: |
+      Invoice 1005 rang up coffee on two lines. The baskets were built with `collect_list('item')`. What happens
+      at `FPGrowth(itemsCol='items', minSupport=0.3).fit(df_list)`?
+    options:
+      - 'The job fails: items in a transaction must be unique'
+      - 'Coffee counts twice toward invoice 1005, raising its freq'
+      - 'Spark silently removes the second coffee and goes on'
+      - 'The fit works, but invoice 1005 is skipped'
+    answer: 0
+    optionFeedback:
+      '1': 'freq counts baskets, never units; and here the fit does not even get that far.'
+      '2': 'Spark does not clean the array for you; it checks it and stops.'
+      '3': 'No basket is skipped. The whole job aborts on the bad basket.'
+    variants:
+      - prompt: |
+          A pharmacy groups receipt lines with `collect_list('product')`. One receipt lists `mask` twice. What does
+          `FPGrowth(itemsCol='products').fit(df)` do?
+        options:
+          - 'It fails with "Items in a transaction must be unique"'
+          - 'It counts that receipt twice for mask'
+          - 'It keeps one mask and continues'
+          - 'It drops the receipt and continues'
+        answer: 0
+        optionFeedback:
+          '1': 'Support counts baskets, and the job stops before counting anyway.'
+          '2': 'FPGrowth does no cleaning of its own.'
+          '3': 'One bad basket aborts the whole job.'
+      - prompt: |
+          The baskets were built with `collect_set('item')` instead. Invoice 1005 still has two coffee lines in the
+          raw data. What does `fit` do now?
+        options:
+          - 'It fails with "Items in a transaction must be unique"'
+          - 'It counts invoice 1005 twice for coffee'
+          - 'It succeeds: the set holds coffee once'
+          - 'It skips invoice 1005 and continues'
+        answer: 2
+        optionFeedback:
+          '0': '`collect_set` already removed the repeat, so the check passes.'
+          '1': 'A set holds each value once; freq counts baskets anyway.'
+          '3': 'Nothing is skipped; the basket is valid now.'
+    explanation: |
+      FPGrowth checks every basket and stops the job when an [[item]] repeats: `Items in a transaction must be
+      unique`. Build the baskets with [[collect-set]], which keeps one copy of each item.
+
+  # =================================================================== minSupport (fpgrowth-params)
+  - id: mincount-numeric
+    type: numeric
+    skills: [fpgrowth-params]
+    difficulty: 1
+    tags: [math]
+    generator: minCountQ
+    lessonRef: { tab: math-code, id: min-count-freq }
+    prompt: |
+      A DataFrame holds {=n} baskets. You fit `FPGrowth(itemsCol='items', minSupport={=minSupport})`. In at least
+      how many baskets must an itemset appear to be kept in `freqItemsets`?
+    answer: { var: count, tol: 0 }
+    hints:
+      - Multiply minSupport by the number of baskets.
+      - A number of baskets is a whole number. Which way does Spark round?
+    explanation: |
+      $\text{minCount} = \lceil {=minSupport} \times {=n} \rceil = \lceil {=rawR} \rceil = {=count}$. Spark rounds
+      **up**, so an itemset needs `freq` ≥ {=count}.
+
+  - id: mincount-big-numeric
+    type: numeric
+    skills: [fpgrowth-params]
+    difficulty: 2
+    tags: [math]
+    generator: minCountQ
+    lessonRef: { tab: math-code, id: min-count-freq }
+    prompt: |
+      A shop's invoices give {=n} baskets. With `minSupport={=minSupport}` ({=pct}% of the baskets), what is the
+      smallest `freq` an itemset can have in `freqItemsets`?
+    answer: { var: count, tol: 0 }
+    hints:
+      - The smallest freq shown equals the [[min-count]].
+      - '$\lceil x \rceil$ means "round up to a whole number".'
+    explanation: |
+      $\lceil {=minSupport} \times {=n} \rceil = \lceil {=rawR} \rceil = {=count}$: no itemset with fewer than {=count}
+      baskets can pass.
+
+  - id: minsup-fraction-mcq
+    type: mcq
+    skills: [fpgrowth-params]
+    difficulty: 1
+    tags: [code]
+    lessonRef: { tab: intuition, id: min-support }
+    prompt: |
+      You want itemsets that appear in at least 3 of your 10 baskets, so you write
+      `FPGrowth(itemsCol='items', minSupport=3)`. What happens?
+    options:
+      - '`fit` fails: minSupport must be between 0 and 1'
+      - 'Every itemset in at least 3 baskets is kept'
+      - 'Nothing is frequent, because no itemset is in 300% of baskets'
+      - 'Spark divides 3 by the number of baskets for you'
+    answer: 0
+    optionFeedback:
+      '1': 'Spark never reads minSupport as a count. Write 0.3 for 3 of 10.'
+      '2': 'Spark does not get that far: it rejects the value before mining.'
+      '3': 'There is no automatic conversion; it is an invalid value.'
+    variants:
+      - prompt: 'Which `minSupport` keeps itemsets that appear in at least 4 of 20 baskets, and no others?'
+        options: ['`minSupport=0.2`', '`minSupport=4`', '`minSupport=0.4`', '`minSupport=20`']
+        answer: 0
+        optionFeedback:
+          '1': 'A count is rejected: minSupport must be a fraction between 0 and 1.'
+          '2': '0.4 × 20 = 8 baskets, twice the bar you want.'
+          '3': 'A count is rejected, and 20 is the number of baskets anyway.'
+      - prompt: 'On 10 baskets, `minSupport=0.25` and `minSupport=0.3` give the same `freqItemsets`. Why?'
+        options:
+          - 'Both round up to a bar of 3 baskets'
+          - 'Spark rounds every minSupport to one decimal'
+          - 'Both round down to a bar of 2 baskets'
+          - 'minSupport only affects associationRules'
+        answer: 0
+        optionFeedback:
+          '1': 'Spark keeps minSupport as given; the rounding is on the count.'
+          '2': '⌈2.5⌉ is 3, not 2: Spark rounds up.'
+          '3': 'minSupport decides which itemsets are frequent.'
+    explanation: |
+      `minSupport` is the [[minsup]] as a **fraction** of baskets. Spark multiplies it by the number of baskets and
+      rounds up to get the [[min-count]]. A value above 1 is rejected (`parameter minSupport given invalid value`).
+
+  # =================================================================== freqItemsets
+  - id: pair-freq-numeric
+    type: numeric
+    skills: [freq-itemsets]
+    difficulty: 1
+    tags: [math]
+    generator: freqQ
+    lessonRef: { tab: intuition, id: min-support }
+    prompt: |
+      In these baskets, what `freq` would `freqItemsets` show for the itemset {=pairText} (if it is frequent)?
+    show:
+      - { id: t, widget: TransactionTable, props: { transactions: '@transactions', highlight: '@pair' } }
+    answer: { var: pairFreq, tol: 0 }
+    hints:
+      - freq counts baskets, not items.
+      - A basket counts only if it holds **every** item of the itemset.
+    explanation: |
+      Count the baskets that hold both items of {=pairText}: freq $= {=pairFreq}$.
+
+  - id: freq-count-numeric
+    type: numeric
+    skills: [freq-itemsets, fpgrowth-params]
+    difficulty: 2
+    tags: [math]
+    generator: freqQ
+    lessonRef: { tab: math-code, id: min-count-freq }
+    prompt: |
+      You fit `FPGrowth(itemsCol='items', minSupport={=ms})` on the {=n} baskets below. How many rows does
+      `freqItemsets` have?
+    show:
+      - { id: t, widget: TransactionTable, props: { transactions: '@transactions' } }
+    answer: { var: count, tol: 0 }
+    hints:
+      - First find the [[min-count]], $\lceil \text{minSupport} \times n \rceil$.
+      - Count the single items that reach it, then the pairs and triples made of them.
+    explanation: |
+      Bar: $\lceil {=ms} \times {=n} \rceil = {=mc}$. The frequent itemsets are:
+
+      {=freqMd}
+
+      That is {=count} rows.
+
+  - id: freq-handcalc
+    type: hand-calc
+    skills: [fpgrowth-params, freq-itemsets]
+    difficulty: 2
+    tags: [math]
+    generator: freqQ
+    lessonRef: { tab: math-code, id: min-count-freq }
+    prompt: |
+      Work out by hand what `FPGrowth(itemsCol='items', minSupport={=ms})` keeps on these {=n} baskets.
+    show:
+      - { id: t, widget: TransactionTable, props: { transactions: '@transactions' } }
+    steps:
+      - prompt: 'minSupport × number of baskets (to 2 decimal places):'
+        answer: { var: raw, tol: 0.006 }
+        hint: '{=ms} × {=n}'
+      - prompt: 'The minimum count (how many baskets an itemset needs):'
+        answer: { var: mc, tol: 0 }
+        hint: Round the previous answer **up**.
+      - prompt: 'freq of {=pairText}:'
+        answer: { var: pairFreq, tol: 0 }
+        misconceptions:
+          - { var: pairFirstFreq, feedback: 'That counts the first item alone; the pair needs both in the same basket.' }
+        hint: Count baskets holding both items.
+      - prompt: 'How many single items are frequent?'
+        answer: { var: nItems, tol: 0 }
+        hint: Count each item's baskets and compare with the minimum count.
+    hints:
+      - Start with the bar, then compare every count with it.
+    explanation: |
+      Bar $\lceil {=rawR} \rceil = {=mc}$. {=pairText} is in {=pairFreq} baskets. {=nItems} single items reach the bar.
+
+  - id: explain-fpgrowth
+    type: explain
+    skills: [freq-itemsets]
+    difficulty: 2
+    tags: [intuition]
+    lessonRef: { tab: intuition, id: min-support }
+    prompt: |
+      Spark mines frequent itemsets with FP-growth, not Apriori. In your own words, what work does FP-growth avoid,
+      and why does that matter on millions of baskets?
+    model: |
+      Apriori works level by level: it builds every candidate pair, triple and so on from the frequent smaller
+      itemsets, then scans all the baskets to count each candidate. FP-growth compresses the baskets into a tree
+      once and grows frequent itemsets from it, so it never lists candidates. With millions of baskets and many
+      items, the candidate lists and repeated scans are what make Apriori slow.
+    checklist:
+      - Apriori generates candidate itemsets level by level
+      - Apriori scans the data to count each candidate
+      - FP-growth builds a compressed tree once and grows itemsets from it, with no candidate lists
+    explanation: |
+      [[apriori]] pays for candidate lists and a scan of all baskets per level; [[fp-growth]] avoids both, which is
+      why Spark's `FPGrowth` scales to large basket tables.
+
+  # =================================================================== rules (assoc-rules)
+  - id: rule-conf-numeric
+    type: numeric
+    skills: [assoc-rules]
+    difficulty: 1
+    tags: [math]
+    generator: ruleQ
+    lessonRef: { tab: math-code, id: rule-metrics }
+    prompt: |
+      Compute the confidence of the rule {=ruleText} on these baskets, the way Spark fills the `confidence` column of `associationRules`. Give it to 2 decimal places.
+    show:
+      - { id: t, widget: TransactionTable, props: { transactions: '@transactions' } }
+    answer: { var: confidence, tol: 0.006 }
+    hints:
+      - Look only at the baskets that hold the [[antecedent]].
+      - '$\text{conf} = \text{freq}(A \cup B) / \text{freq}(A)$'
+    explanation: |
+      $\text{conf} = \dfrac{\text{freq}(A \cup B)}{\text{freq}(A)} = \dfrac{ {=freqAB} }{ {=freqA} } = {=confR}$
+
+  - id: rule-lift-numeric
+    type: numeric
+    skills: [assoc-rules]
+    difficulty: 2
+    tags: [math]
+    generator: ruleQ
+    lessonRef: { tab: math-code, id: rule-metrics }
+    prompt: |
+      Compute the lift of {=ruleText} on these {=n} baskets, the way Spark fills the `lift` column of `associationRules`. Give it to 2 decimal places.
+    show:
+      - { id: t, widget: TransactionTable, props: { transactions: '@transactions' } }
+    answer: { var: lift, tol: 0.006 }
+    hints:
+      - Compute the confidence first.
+      - Divide it by the share of **all** baskets that hold the [[consequent]].
+    explanation: |
+      $\text{conf} = {=freqAB}/{=freqA} = {=confR}$; B's share $= {=freqB}/{=n} = {=shareBR}$;
+      $\text{lift} = {=confR} / {=shareBR} = {=liftR}$.
+
+  - id: rule-support-numeric
+    type: numeric
+    skills: [assoc-rules]
+    difficulty: 1
+    tags: [math]
+    generator: ruleQ
+    lessonRef: { tab: math-code, id: rule-metrics }
+    prompt: |
+      Compute the support of the rule {=ruleText}, the way Spark fills the `support` column of `associationRules`. Give it to 2 decimal places.
+    show:
+      - { id: t, widget: TransactionTable, props: { transactions: '@transactions' } }
+    answer: { var: support, tol: 0.006 }
+    hints:
+      - It is a [[relative-support]], a share of all baskets.
+      - Count the baskets holding A and B together.
+    explanation: |
+      $\text{support} = \text{freq}(A \cup B) / n = {=freqAB}/{=n} = {=supR}$.
+
+  - id: rule-handcalc
+    type: hand-calc
+    skills: [assoc-rules]
+    difficulty: 2
+    tags: [math]
+    generator: ruleQ
+    lessonRef: { tab: math-code, id: rule-metrics }
+    prompt: |
+      Fill in the `associationRules` row for {=ruleText}, step by step.
+    show:
+      - { id: t, widget: TransactionTable, props: { transactions: '@transactions' } }
+    steps:
+      - prompt: 'freq(A ∪ B), the baskets holding every item of A and B:'
+        answer: { var: freqAB, tol: 0 }
+        hint: Tick every basket with all the items.
+      - prompt: 'freq(A):'
+        answer: { var: freqA, tol: 0 }
+        hint: Baskets holding the antecedent.
+      - prompt: 'confidence (2 decimal places):'
+        answer: { var: confidence, tol: 0.006 }
+        misconceptions:
+          - { var: wrongRev, feedback: 'You divided by freq(B). Divide by freq(A).' }
+        hint: freq(A ∪ B) / freq(A)
+      - prompt: 'freq(B):'
+        answer: { var: freqB, tol: 0 }
+        hint: Baskets holding the consequent.
+      - prompt: 'lift (2 decimal places):'
+        answer: { var: lift, tol: 0.006 }
+        misconceptions:
+          - { var: liftWrongA, feedback: 'Divide by B''s share of the baskets, not A''s.' }
+        hint: confidence / (freq(B) / n)
+    hints:
+      - Count first, divide last.
+    explanation: |
+      freq(A ∪ B) $= {=freqAB}$, freq(A) $= {=freqA}$, conf $= {=confR}$, freq(B) $= {=freqB}$,
+      lift $= {=confR} / ({=freqB}/{=n}) = {=liftR}$.
+
+  - id: rule-find-error
+    type: find-error
+    skills: [assoc-rules]
+    difficulty: 3
+    tags: [math]
+    generator: ruleQ
+    lessonRef: { tab: math-code, id: rule-metrics }
+    prompt: |
+      A classmate worked out the `associationRules` row for {=ruleText} on the baskets below. Which step is the
+      first one that is wrong?
+    show:
+      - { id: t, widget: TransactionTable, props: { transactions: '@transactions' } }
+    steps: '@steps'
+    wrong: '@wrongAt'
+    fix: { var: fixVal, tol: 0.006 }
+    fixPrompt: 'What should that step''s result be (2 decimal places)?'
+    hints:
+      - Check each formula against the definitions before checking the arithmetic.
+      - Confidence divides by the antecedent; lift divides by the consequent's share.
+    explanation: |
+      The right values: confidence $= {=freqAB}/{=freqA} = {=confR}$ and lift $= {=confR} / ({=freqB}/{=n}) = {=liftR}$.
+
+  - id: rule-code-fill
+    type: code-fill
+    skills: [assoc-rules]
+    difficulty: 2
+    tags: [code]
+    lessonRef: { tab: math-code, id: rule-metrics }
+    prompt: Complete the function that computes one row of `associationRules`.
+    code: |
+      def rule_row(A, B, baskets):
+          n = len(baskets)
+          freq_ab = sum(1 for t in baskets if (A | B) <= t)
+          freq_a = sum(1 for t in baskets if A <= t)
+          freq_b = sum(1 for t in baskets if B <= t)
+          confidence = freq_ab / __BLANK_1__
+          lift = confidence / (__BLANK_2__ / n)
+          support = freq_ab / __BLANK_3__
+          return confidence, lift, support
+    blanks:
+      '1': { accept: [freq_a], hint: 'The antecedent''s count.' }
+      '2': { accept: [freq_b], hint: 'The consequent''s count.' }
+      '3': { accept: [n, len(baskets)], hint: 'All baskets.' }
+    hints:
+      - Confidence is conditional on A.
+    explanation: |
+      [[confidence]] divides by freq(A); [[lift]] divides it by B's share $\text{freq}(B)/n$; support divides
+      freq(A ∪ B) by every basket.
+
+  - id: lift-trap-mcq
+    type: mcq
+    skills: [assoc-rules]
+    difficulty: 2
+    tags: [intuition]
+    lessonRef: { tab: intuition, id: rules }
+    prompt: |
+      `associationRules` shows {coffee} → {pandesal} with confidence 0.67 and lift 0.95. The owner wants to put
+      pandesal next to the coffee. What does the row say?
+    options:
+      - 'Coffee buyers take pandesal slightly less often than shoppers in general'
+      - '67% of coffee buyers take pandesal, so it is a strong pairing'
+      - 'The rule must be wrong, because lift cannot be below 1'
+      - 'Pandesal buyers take coffee 95% of the time'
+    answer: 0
+    optionFeedback:
+      '1': 'Pandesal is in 70% of all baskets, more than the 67% among coffee buyers.'
+      '2': 'Lift is confidence over the base share; below 1 is allowed and means a slight negative link.'
+      '3': 'Lift is not a confidence, and this rule goes from coffee to pandesal.'
+    explanation: |
+      [[lift]] $= 0.67 / 0.70 = 0.95 < 1$. Pandesal is so common that coffee buyers take it a little *less* often
+      than everyone else. High [[confidence]] alone is not a reason to act.
+
+  - id: consequent-twotier
+    type: two-tier
+    skills: [assoc-rules]
+    difficulty: 2
+    tags: [intuition]
+    lessonRef: { tab: intuition, id: rules }
+    prompt: |
+      `freqItemsets` contains {coffee, pandesal, sugar} with freq 3. Can `associationRules` contain the rule
+      {coffee} → {pandesal, sugar}?
+    options: ['No', 'Yes, if its confidence reaches minConfidence', 'Yes, always']
+    answer: 0
+    reasonPrompt: Why?
+    reasons:
+      - 'Spark only makes rules with exactly one item in the consequent'
+      - 'The rule''s support would be below minSupport'
+      - 'Rules can only have one item in the antecedent'
+    reasonAnswer: 0
+    optionFeedback:
+      '1': 'Confidence is never computed for it: Spark does not generate such a rule.'
+      '2': 'Not even sometimes: the consequent is always a single item.'
+    reasonFeedback:
+      '1': 'Its support would be 3/10, the same as the frequent triple, so it would pass.'
+      '2': 'Spark printed {coffee, pandesal} → {sugar}: two items on the left is fine.'
+    explanation: |
+      Spark's [[association-rule|rules]] always have one item on the right. From the triple it makes three rules,
+      {coffee, pandesal} → {sugar}, {coffee, sugar} → {pandesal} and {pandesal, sugar} → {coffee}.
+
+  - id: pharmacy-lift
+    type: numeric
+    skills: [assoc-rules]
+    difficulty: 2
+    tags: [application]
+    generator: rulePharmacyQ
+    lessonRef: { tab: math-code, id: rule-metrics }
+    prompt: |
+      A pharmacy chain mines its receipts with FPGrowth. On the {=n} receipts below, compute the lift of
+      {=ruleText} as Spark defines it. Give it to 2 decimal places.
+    show:
+      - { id: t, widget: TransactionTable, props: { transactions: '@transactions' } }
+    answer: { var: lift, tol: 0.006 }
+    hints:
+      - confidence first, then divide by the consequent's share of all receipts.
+    explanation: |
+      conf $= {=freqAB}/{=freqA} = {=confR}$; lift $= {=confR} / ({=freqB}/{=n}) = {=liftR}$.
+
+  - id: store-case
+    type: case
+    skills: [fpgrowth-params, assoc-rules]
+    difficulty: 3
+    tags: [application]
+    generator: ruleQ
+    lessonRef: { tab: application, id: kanto-mart }
+    prompt: |
+      A store fits `FPGrowth(itemsCol='items', minSupport={=ms}, minConfidence={=mconf})` on these {=n} baskets
+      and asks about the rule {=ruleText}.
+    show:
+      - { id: t, widget: TransactionTable, props: { transactions: '@transactions' } }
+    parts:
+      - prompt: 'The minimum count (baskets an itemset needs):'
+        type: numeric
+        answer: { var: mc, tol: 0 }
+        hints: ['Round minSupport × n up.']
+      - prompt: 'freq(A ∪ B):'
+        type: numeric
+        answer: { var: freqAB, tol: 0 }
+      - prompt: 'Confidence (2 decimal places):'
+        type: numeric
+        answer: { var: confidence, tol: 0.006 }
+      - prompt: 'Lift (2 decimal places):'
+        type: numeric
+        answer: { var: lift, tol: 0.006 }
+      - prompt: 'Is the rule in `associationRules`?'
+        type: two-tier
+        options: ['Yes', 'No']
+        answer: '@keptIdx'
+        reasonPrompt: Why?
+        reasons:
+          - 'freq(A ∪ B) reaches the minimum count and the confidence reaches minConfidence'
+          - 'freq(A ∪ B) is below the minimum count, or the confidence is below minConfidence'
+        reasonAnswer: '@keptIdx'
+        shuffle: false
+        optionFeedback:
+          '0': 'Check both bars: freq(A ∪ B) against the minimum count, and the confidence against minConfidence.'
+          '1': 'Both bars are met here, so Spark lists the rule.'
+        reasonFeedback:
+          '0': 'One of the two tests fails for this rule; recheck the count and the confidence.'
+          '1': 'Both tests pass for this rule.'
+    hints:
+      - A rule appears only if A ∪ B is frequent **and** its confidence reaches minConfidence.
+    explanation: |
+      Bar $\lceil {=ms} \times {=n} \rceil = {=mc}$; freq(A ∪ B) $= {=freqAB}$; conf $= {=confR}$ (needs
+      {=mconf}); lift $= {=liftR}$.
+
+  # =================================================================== transform (fim-transform)
+  - id: transform-multi
+    type: multi
+    skills: [fim-transform]
+    difficulty: 2
+    tags: [math]
+    generator: transformQ
+    lessonRef: { tab: math-code, id: transform-predict }
+    prompt: |
+      A fitted FPGrowth model kept these rules:
+
+      {=rulesMd}
+
+      Which items does `model.transform` put in the `prediction` array of the basket {=basketText}? Pick all.
+    hints:
+      - A rule fires when every item of its antecedent is in the basket.
+      - Items already in the basket are never predicted.
+    explanation: |
+      Collect the consequent of every rule whose antecedent is inside {=basketText}, then drop items already there:
+      prediction = {=predText}.
+
+  - id: hardware-transform
+    type: multi
+    skills: [fim-transform]
+    difficulty: 3
+    tags: [application]
+    generator: transformHardwareQ
+    lessonRef: { tab: math-code, id: transform-predict }
+    prompt: |
+      A hardware store's checkout calls `model.transform` to suggest add-ons. Its fitted model kept these rules:
+
+      {=rulesMd}
+
+      A customer's cart is {=basketText}. Which items appear in the `prediction` array? Pick all.
+    hints:
+      - Check each rule's antecedent against the cart.
+      - Leave out anything already in the cart.
+    explanation: |
+      Fired rules contribute their consequents; items in the cart are dropped: prediction = {=predText}.
+
+  - id: fim-chain-order
+    type: order
+    skills: [fim-input, fim-transform]
+    difficulty: 2
+    tags: [code]
+    lessonRef: { tab: application, id: kanto-mart }
+    prompt: Build the FPGrowth pipeline from invoice lines to predicted add-ons. Leave out the line that does not belong.
+    code: true
+    items:
+      - "df_trans = df_lines.groupby('InvoiceNo').agg(collect_set('item').alias('items'))"
+      - "fpgrowth = FPGrowth(itemsCol='items', minSupport=0.3, minConfidence=0.65)"
+      - 'model = fpgrowth.fit(df_trans)'
+      - "model.associationRules.orderBy('confidence', ascending=False).show()"
+      - 'model.transform(df_new).show()'
+    distractors:
+      - "df_trans = df_lines.groupby('InvoiceNo').agg(collect_list('item').alias('items'))"
+    hints:
+      - Baskets first, then the estimator, then fit, then read the model.
+    explanation: |
+      Baskets with [[collect-set]] (the `collect_list` line would make `fit` fail on invoice 1005), then the
+      [[estimator]], `fit`, and the [[fitted-model]]'s rules and `transform`.
+
+  # =================================================================== ALS setup
+  - id: als-code-fill
+    type: code-fill
+    skills: [als-setup]
+    difficulty: 1
+    tags: [code]
+    lessonRef: { tab: math-code, id: als-predict }
+    prompt: |
+      `df_training` has the columns `userId`, `movieId` and `rating`. Complete the ALS set-up with 2 factors.
+    code: |
+      als = ALS(rank=__BLANK_1__, maxIter=10, regParam=0.1,
+                userCol='__BLANK_2__', itemCol='__BLANK_3__',
+                ratingCol='rating', seed=42)
+      als_trained = als.fit(df_training)
+    blanks:
+      '1': { accept: ['2'], hint: 'The number of latent factors.' }
+      '2': { accept: [userId], hint: 'The column naming the user.' }
+      '3': { accept: [movieId], hint: 'The column naming the item.' }
+    hints:
+      - The defaults are `user`, `item` and `rating`; this DataFrame uses different names.
+    explanation: |
+      [[rank]] is the number of factors. `userCol` and `itemCol` must name integer columns that exist; with the
+      defaults (`user`, `item`), `fit` fails with FIELD_NOT_FOUND.
+
+  - id: als-params-mcq
+    type: mcq
+    skills: [als-setup]
+    difficulty: 1
+    tags: [code]
+    lessonRef: { tab: application, id: kanto-mart }
+    prompt: |
+      Your ratings table names users with text ids such as `'u1'`, `'u2'`. What does `ALS(userCol='userId', ...).fit(df)` do?
+    options:
+      - 'Fails: Column userId must be of type numeric'
+      - 'Learns factors keyed by the text ids'
+      - 'Turns each text id into its own number automatically'
+      - 'Skips the rows whose id is not a number'
+    answer: 0
+    optionFeedback:
+      '1': 'ALS keys factors by integer ids only.'
+      '2': 'Spark does not index ids for you; map them to integers yourself (for example with StringIndexer).'
+      '3': 'No row is skipped; the check fails the whole fit.'
+    variants:
+      - prompt: 'Your ratings DataFrame has columns `userId`, `movieId`, `rating`. What happens with `ALS(seed=42).fit(df)`?'
+        options:
+          - 'Fails: there is no column named user'
+          - 'Uses the first two columns as user and item'
+          - 'Learns 10 factors per user and movie'
+          - 'Fails: seed must be set with setSeed'
+        answer: 0
+        optionFeedback:
+          '1': 'ALS reads columns by name, never by position.'
+          '2': 'It would, if the defaults user and item existed.'
+          '3': 'seed=42 in the constructor is fine.'
+      - prompt: 'Which setting makes two runs of `ALS(...).fit(df_training)` give the same factors?'
+        options: ['`seed=42`', '`maxIter=10`', '`regParam=0.1`', '`rank=2`']
+        answer: 0
+        optionFeedback:
+          '1': 'More rounds do not remove the random start.'
+          '2': 'regParam changes the penalty, not the starting point.'
+          '3': 'rank sets the number of factors; the start is still random.'
+    explanation: |
+      ALS needs integer user and item columns, named with `userCol` and `itemCol` (defaults `user`, `item`). Its
+      starting factors are random; a fixed [[random-seed]] makes runs repeatable.
+
+  - id: implicit-conf-numeric
+    type: numeric
+    skills: [als-setup]
+    difficulty: 1
+    tags: [math]
+    generator: implicitQ
+    lessonRef: { tab: intuition, id: implicit }
+    prompt: |
+      With `implicitPrefs=True, alpha={=alpha}`, a user played a song {=r} times. What [[implicit-confidence]]
+      $c = 1 + \alpha r$ does ALS give that pair?
+    answer: { var: c, tol: 0.01 }
+    hints:
+      - Multiply the count by alpha.
+      - Then add 1.
+    explanation: |
+      $c = 1 + {=alpha} \times {=r} = {=c}$.
+
+  - id: implicit-scores-mcq
+    type: mcq
+    skills: [als-setup]
+    difficulty: 1
+    tags: [intuition]
+    lessonRef: { tab: intuition, id: implicit }
+    prompt: |
+      An ALS model fitted with `implicitPrefs=True` on view counts predicts 0.97 for a user who watched a movie
+      3 times. What is 0.97?
+    options:
+      - 'A preference score: how strongly the model thinks the user engages with the movie'
+      - 'The predicted number of views, rounded'
+      - 'A predicted star rating out of 5'
+      - 'The probability, between 0 and 1, that the user watches it'
+    answer: 0
+    optionFeedback:
+      '1': 'The model never predicts counts; it predicts preference.'
+      '2': 'There are no stars in implicit data.'
+      '3': 'It is not a probability: real runs gave scores above 1, such as 1.03.'
+    explanation: |
+      With [[implicit-feedback]], ALS fits a preference of 1 for every watched pair, weighted by
+      [[implicit-confidence]]. Predictions are scores near 1 for liked items, not counts, stars or probabilities.
+
+  # =================================================================== factors (als-factors)
+  - id: als-dot-numeric
+    type: numeric
+    skills: [als-factors]
+    difficulty: 1
+    tags: [math]
+    generator: dotQ
+    lessonRef: { tab: math-code, id: als-predict }
+    prompt: |
+      An ALS model with `rank={=d}` has learned these arrays. In `userFactors`, user {=user} has `features`
+      {=uText}. In `itemFactors`, movie {=movie} has `features` {=vText}. What `prediction` does `transform` give
+      this pair? Give it to 2 decimal places.
+    answer: { var: pred, tol: 0.01 }
+    hints:
+      - Multiply the first numbers together, then the second ones.
+      - Add the products.
+    explanation: |
+      The [[predicted-rating]] is the [[dot-product]] of the two arrays: multiply entry by entry and add, which
+      gives {=pred}.
+
+  - id: als-dot3-numeric
+    type: numeric
+    skills: [als-factors]
+    difficulty: 3
+    tags: [math]
+    generator: dotQ
+    lessonRef: { tab: math-code, id: als-predict }
+    prompt: |
+      With `rank={=d}`, user {=user}'s factor array is {=uText} and movie {=movie}'s is {=vText}. Compute the
+      prediction ALS stores for the pair, to 2 decimal places. Negative factors are allowed.
+    answer: { var: pred, tol: 0.01 }
+    hints:
+      - There are {=d} products to add.
+      - A negative times a negative is positive.
+    explanation: |
+      Add the {=d} products of matching entries: {=pred}.
+
+  - id: explain-factors
+    type: explain
+    skills: [als-factors]
+    difficulty: 3
+    tags: [intuition]
+    lessonRef: { tab: intuition, id: ratings-to-factors }
+    prompt: |
+      In the lesson's run, every user and every movie got a negative first factor. A classmate says "factor 1 means
+      nobody likes anything". Explain why that reading is wrong.
+    model: |
+      A prediction is a dot product, so only products of matching factors matter. If the first factor of every
+      user and every movie flipped sign, every product, and so every prediction, would stay the same. ALS is never
+      told what a factor means, so its sign and its label are arbitrary. What carries meaning is how users and
+      movies line up on a factor: users 3, 4 and 6 and the romances share a positive second factor.
+    checklist:
+      - Predictions are dot products of user and movie factors
+      - Flipping the sign of a factor for everyone leaves every prediction unchanged
+      - Factors have no names or fixed signs; only the pattern across users and items means something
+    explanation: |
+      A [[latent-factor]] is only defined up to its sign: $(-u)(-v) = uv$, so every [[predicted-rating]] stays the
+      same if a factor flips for all users and items at once.
+
+  - id: als-api-match
+    type: match
+    skills: [als-factors, als-recommend]
+    difficulty: 1
+    tags: [code]
+    lessonRef: { tab: intuition, id: recommend }
+    prompt: Match each call on a fitted `ALSModel` with what it returns.
+    pairs:
+      - ['`model.userFactors`', 'one row per user: `id` and an array of rank numbers']
+      - ['`model.transform(df_test)`', 'the test rows plus a float `prediction` column']
+      - ['`model.recommendForAllUsers(3)`', 'one row per user with an array of three {movieId, rating} pairs']
+      - ['`model.recommendForAllItems(2)`', 'one row per movie with an array of two {userId, rating} pairs']
+      - ['`model.recommendForUserSubset(users, 3)`', 'top-3 lists only for the users in a given DataFrame']
+    explanation: |
+      [[user-factors]] holds what was learned; `transform` adds predictions; the `recommendFor…` calls rank by
+      predicted rating and return arrays of structs.
+
+  # =================================================================== cold start
+  - id: rmse-drop-numeric
+    type: numeric
+    skills: [cold-start]
+    difficulty: 2
+    tags: [math]
+    generator: rmseQ
+    lessonRef: { tab: math-code, id: rmse-cold-start }
+    prompt: |
+      An ALS model with `coldStartStrategy='drop'` is evaluated with `RegressionEvaluator(metricName='rmse')`.
+      Before dropping, `transform(df_test)` would give:
+
+      {=md}
+
+      What RMSE does `evaluate` return? Give it to 2 decimal places.
+    answer: { var: rmse, tol: 0.006 }
+    hints:
+      - '`drop` removes the NaN row first.'
+      - Square each remaining error, average them, then take the square root.
+    explanation: |
+      After dropping the NaN row, {=kept} rows remain. Their squared errors add to {=sseR}, so
+      $\text{RMSE} = \sqrt{ {=sseR} / {=kept} } = {=rmse|2}$.
+
+  - id: rmse-handcalc
+    type: hand-calc
+    skills: [cold-start]
+    difficulty: 3
+    tags: [math]
+    generator: rmseQ
+    lessonRef: { tab: math-code, id: rmse-cold-start }
+    prompt: |
+      `transform(df_test)` gave these rows (one user is new). Work out the RMSE that `evaluate` returns with
+      `coldStartStrategy='drop'`.
+
+      {=md}
+    steps:
+      - prompt: 'How many rows are left after the drop?'
+        answer: { var: kept, tol: 0 }
+        hint: Remove every NaN prediction.
+      - prompt: 'Sum of the squared errors (4 decimal places):'
+        answer: { var: sse, tol: 0.0006 }
+        hint: (prediction − rating)², added up.
+      - prompt: 'RMSE (2 decimal places):'
+        answer: { var: rmse, tol: 0.006 }
+        misconceptions:
+          - { var: mse, feedback: 'That is the mean of the squares. Take its square root.' }
+          - { var: allRows, feedback: 'Divide by the rows that are left, not all of them.' }
+        hint: Square root of (sum / rows left).
+    hints:
+      - Drop, square, average, root.
+    explanation: |
+      {=kept} rows remain; SSE $= {=sseR}$; $\text{RMSE} = \sqrt{ {=sseR}/{=kept} } = {=rmse|2}$.
+
+  - id: books-rmse
+    type: numeric
+    skills: [cold-start]
+    difficulty: 2
+    tags: [application]
+    generator: rmseQ
+    lessonRef: { tab: math-code, id: rmse-cold-start }
+    prompt: |
+      An online bookshop tests its ALS model on held-back ratings (`movieId` here holds book ids). One reader
+      signed up after training. It evaluates with `coldStartStrategy='drop'`:
+
+      {=md}
+
+      What RMSE does it report? Give it to 2 decimal places.
+    answer: { var: rmse, tol: 0.006 }
+    hints:
+      - The new reader's row has no prediction.
+      - RMSE over the rows that remain.
+    explanation: |
+      Drop the NaN row, then $\sqrt{ {=sseR}/{=kept} } = {=rmse|2}$.
+
+  - id: nan-rmse-twotier
+    type: two-tier
+    skills: [cold-start]
+    difficulty: 2
+    tags: [intuition]
+    lessonRef: { tab: intuition, id: cold-start }
+    prompt: |
+      `evaluator.evaluate(als_trained.transform(df_test))` returns `nan`. Three of the four test rows have numeric
+      predictions. What is the quickest correct fix?
+    options:
+      - '`als_trained.setColdStartStrategy(''drop'')`, then transform and evaluate again'
+      - 'Raise `maxIter` so ALS converges'
+      - 'Change `metricName` to `''mae''`'
+    answer: 0
+    reasonPrompt: Why does the RMSE come out as NaN?
+    reasons:
+      - 'One test user never appears in training, so its prediction is NaN, and NaN spreads into the mean'
+      - 'ALS failed to converge, so all predictions are NaN'
+      - 'RMSE is undefined for ratings given in half stars'
+    reasonAnswer: 0
+    optionFeedback:
+      '1': 'More rounds cannot create factors for a user who was never in training.'
+      '2': 'MAE averages the same rows, NaN included, so it is NaN too.'
+    reasonFeedback:
+      '1': 'Three rows have real predictions; only the new user has NaN.'
+      '2': 'Half stars are ordinary numbers.'
+    explanation: |
+      A [[cold-start]] user has no factors, so ALS writes [[nan]], and any mean that includes NaN is NaN.
+      [[cold-start-strategy|coldStartStrategy]] `'drop'` removes such rows before you evaluate.
+
+  - id: coldstart-code-fill
+    type: code-fill
+    skills: [cold-start]
+    difficulty: 2
+    tags: [code]
+    lessonRef: { tab: math-code, id: rmse-cold-start }
+    prompt: Complete the evaluation so that a new user in `df_test` does not turn the RMSE into NaN.
+    code: |
+      als = ALS(rank=2, maxIter=10, regParam=0.1, userCol='userId', itemCol='movieId',
+                ratingCol='rating', seed=42, coldStartStrategy='__BLANK_1__')
+      df_predict = als.fit(df_training).__BLANK_2__(df_test)
+      evaluator = RegressionEvaluator(metricName='__BLANK_3__', labelCol='rating',
+                                      predictionCol='prediction')
+      evaluator.__BLANK_4__(df_predict)
+    blanks:
+      '1': { accept: [drop], hint: 'd…' }
+      '2': { accept: [transform], hint: 'Adds the prediction column.' }
+      '3': { accept: [rmse], hint: 'Root mean squared error.' }
+      '4': { accept: [evaluate], hint: 'Returns one number.' }
+    hints:
+      - The default strategy is `'nan'`.
+    explanation: |
+      `coldStartStrategy='drop'` removes rows ALS cannot predict; `transform` adds predictions; a
+      [[regression-evaluator]] with `rmse` and `evaluate` scores them.
+
+  - id: als-chain-order
+    type: order
+    skills: [als-setup, cold-start]
+    difficulty: 2
+    tags: [code]
+    lessonRef: { tab: application, id: kanto-mart }
+    prompt: Put the ALS steps in order, from ratings to a test score.
+    code: true
+    items:
+      - 'df_training, df_test = df_ratings.randomSplit([0.8, 0.2], seed=42)'
+      - "als = ALS(rank=2, userCol='userId', itemCol='movieId', ratingCol='rating', coldStartStrategy='drop', seed=42)"
+      - 'als_trained = als.fit(df_training)'
+      - 'df_predict = als_trained.transform(df_test)'
+      - "RegressionEvaluator(metricName='rmse', labelCol='rating').evaluate(df_predict)"
+    distractors:
+      - 'als_trained = als.fit(df_test)'
+    hints:
+      - Split first, so the test rows stay unseen.
+    explanation: |
+      Split, configure the [[estimator]], fit on the [[training-set]] (never the [[test-set]]), transform the test
+      rows, evaluate.
+
+  # =================================================================== recommendations
+  - id: topk-mcq
+    type: mcq
+    skills: [als-recommend]
+    difficulty: 2
+    tags: [math]
+    generator: topkQ
+    lessonRef: { tab: math-code, id: top-k }
+    prompt: |
+      A rank-2 ALS model gives user 1 the factors {=uText}. The movies' factors are:
+
+      {=md}
+
+      Which movie is first in user 1's `recommendForAllUsers(1)` list?
+    hints:
+      - Score each movie with a dot product.
+      - The highest score comes first; a large single factor is not enough.
+    explanation: |
+      Scores: {=scores}. The highest is movie {=top}.
+
+  - id: rated-items-mcq
+    type: mcq
+    skills: [als-recommend]
+    difficulty: 2
+    tags: [intuition]
+    lessonRef: { tab: intuition, id: recommend }
+    prompt: |
+      User 1 has rated movies 101, 102, 103 and 104 in the training data. `recommendForAllUsers(3)` returns
+      `[{102, 4.33}, {101, 4.30}, {104, 1.58}]` for user 1. What should the app do before showing the list?
+    options:
+      - 'Remove the movies user 1 already rated, and ask for more than 3 so some remain'
+      - 'Nothing: Spark already removed the rated movies'
+      - 'Show it as is: those are the movies user 1 has not seen'
+      - 'Refit with a higher rank, which removes rated movies'
+    answer: 0
+    optionFeedback:
+      '1': 'Spark ranks every movie, rated or not; all three here were rated.'
+      '2': 'User 1 rated all three of them.'
+      '3': 'rank changes the factors, not what the recommend call filters.'
+    variants:
+      - prompt: 'A music app calls `recommendForAllUsers(5)` and sees songs each user has already played many times. What is going on?'
+        options:
+          - 'Spark scores every item, played or not; filter played ones yourself'
+          - 'The model is overfitting and must be refit'
+          - 'coldStartStrategy is wrong; set it to drop'
+          - 'recommendForAllUsers only works with explicit ratings'
+        answer: 0
+        optionFeedback:
+          '1': 'Liked items scoring high is what a good fit looks like.'
+          '2': 'coldStartStrategy only affects ids missing from training.'
+          '3': 'It works with implicit models too, as the lesson''s run shows.'
+      - prompt: 'What does `recommendForUserSubset(users, 3)` return for a user id that never appeared in training?'
+        options:
+          - 'No row for that user'
+          - 'The three most popular movies'
+          - 'Three movies with rating NaN'
+          - 'An error: unknown user'
+        answer: 0
+        optionFeedback:
+          '1': 'Spark has no popularity fallback; there are no factors to score with.'
+          '2': 'In the real run the output was simply empty.'
+          '3': 'No error is raised; the user is just missing from the result.'
+    explanation: |
+      [[top-k-recommendation|recommendForAllUsers]] scores every item by [[predicted-rating]] and keeps the top k,
+      including items the user already rated. A user with no factors gets no row at all.
+
+  - id: recommend-code-fill
+    type: code-fill
+    skills: [als-recommend]
+    difficulty: 1
+    tags: [code]
+    lessonRef: { tab: math-code, id: top-k }
+    prompt: Complete the calls on the fitted model `als_trained`.
+    code: |
+      # top 3 movies for every user
+      als_trained.__BLANK_1__(3).show(truncate=False)
+      # top 3 movies for two chosen users only
+      users = df_ratings.select('userId').distinct().limit(2)
+      als_trained.__BLANK_2__(users, 3).show(truncate=False)
+      # top 2 users for every movie
+      als_trained.__BLANK_3__(2).show(truncate=False)
+    blanks:
+      '1': { accept: [recommendForAllUsers], hint: 'recommendFor…Users' }
+      '2': { accept: [recommendForUserSubset], hint: 'recommendFor…Subset' }
+      '3': { accept: [recommendForAllItems], hint: 'recommendFor…Items' }
+    hints:
+      - The names say who gets the list and for whom.
+    explanation: |
+      `recommendForAllUsers(k)`, `recommendForUserSubset(df, k)` and `recommendForAllItems(k)` (plus
+      `recommendForItemSubset`) all rank by [[predicted-rating]].
+
+  - id: fim-api-match
+    type: match
+    skills: [freq-itemsets, assoc-rules, fim-transform]
+    difficulty: 1
+    tags: [code]
+    lessonRef: { tab: intuition, id: predict-baskets }
+    prompt: Match each piece of an FPGrowth workflow with what it is or returns.
+    pairs:
+      - ['`FPGrowth(itemsCol=''items'', minSupport=0.3)`', 'an estimator holding settings; nothing is computed yet']
+      - ['`fpgrowth.fit(df_trans)`', 'an FPGrowthModel']
+      - ['`model.freqItemsets`', 'a DataFrame with `items` and `freq`']
+      - ['`model.associationRules`', 'a DataFrame with antecedent, consequent, confidence, lift, support']
+      - ['`model.transform(df_new)`', 'the input rows plus a `prediction` array']
+    explanation: |
+      The [[estimator]] stores settings; `fit` mines and returns the [[fitted-model]]; its two DataFrames hold
+      itemsets and rules; `transform` adds the [[fpgrowth-prediction]].
+
+  # =================================================================== mock exam (one examQ draw per attempt)
+  - id: exam-baskets
+    type: case
+    skills: [fpgrowth-params, freq-itemsets]
+    difficulty: 3
+    tags: [application]
+    generator: examQ
+    lessonRef: { tab: math-code, id: min-count-freq }
+    prompt: |
+      `df_trans` holds {=n} baskets (one array of unique items per invoice):
+
+      {=table}
+
+      You run `fpgrowth = FPGrowth(itemsCol='items', minSupport={=ms}, minConfidence={=mconf})` and
+      `model = fpgrowth.fit(df_trans)`.
+    parts:
+      - type: numeric
+        prompt: 'In at least how many baskets must an itemset appear to be listed in `model.freqItemsets`?'
+        answer: { var: mc, tol: 0 }
+        misconceptions:
+          - { var: raw, feedback: 'That is minSupport × n before rounding; a count of baskets is whole, rounded up.' }
+        hints: ['Round minSupport × n up.']
+        explanation: '$\lceil {=ms} \times {=n} \rceil = \lceil {=rawR} \rceil = {=mc}$.'
+      - type: numeric
+        prompt: 'How many baskets hold the itemset {=pairText}?'
+        answer: { var: pairFreq, tol: 0 }
+        hints: ['Count baskets that hold both items.']
+        explanation: '{=pairText} is in {=pairFreq} baskets.'
+      - type: numeric
+        prompt: 'How many single items are frequent?'
+        answer: { var: nItems, tol: 0 }
+        hints: ['Count each item''s baskets and compare with the minimum count.']
+        explanation: '{=nItems} single items reach {=mc} baskets.'
+      - type: numeric
+        prompt: 'How many rows does `model.freqItemsets` have?'
+        answer: { var: nFreq, tol: 0 }
+        hints: ['Singles, then pairs and triples made of frequent items.']
+        explanation: |
+          The frequent itemsets are:
+
+          {=freqMd}
+    hints:
+      - 'Find the bar first: ⌈minSupport × n⌉.'
+    explanation: |
+      Bar {=mc}; {=pairText} is in {=pairFreq} baskets; {=nItems} frequent items and {=nFreq} frequent itemsets in all.
+
+  - id: exam-fim-id
+    type: code-fill
+    lang: text
+    skills: [fim-input, fpgrowth-params]
+    difficulty: 2
+    tags: [term]
+    generator: examQ
+    lessonRef: { tab: intuition, id: invoices-to-baskets }
+    prompt: 'Identify the Spark names. (Your shop has {=n} invoices.)'
+    code: |
+      To turn invoice lines into baskets with unique items, group by the invoice and aggregate with __BLANK_1__.
+      FPGrowth finds the array column through the parameter __BLANK_2__.
+      The share of baskets an itemset must reach is the parameter __BLANK_3__, written as a fraction.
+      The fitted model's DataFrame with the columns items and freq is __BLANK_4__.
+      Its DataFrame with antecedent, consequent, confidence, lift and support is __BLANK_5__.
+    blanks:
+      '1': { accept: [collect_set], hint: 'c…' }
+      '2': { accept: [itemsCol], hint: 'i…' }
+      '3': { accept: [minSupport], hint: 'm…' }
+      '4': { accept: [freqItemsets], hint: 'f…' }
+      '5': { accept: [associationRules], hint: 'a…' }
+    explanation: |
+      `collect_set` (not `collect_list`, which keeps repeats), `itemsCol`, `minSupport`, `freqItemsets`,
+      `associationRules`.
+
+  - id: exam-rules
+    type: case
+    skills: [assoc-rules, fim-transform]
+    difficulty: 3
+    tags: [application]
+    generator: examQ
+    lessonRef: { tab: math-code, id: rule-metrics }
+    prompt: |
+      The same {=n} baskets, fitted with `FPGrowth(itemsCol='items', minSupport={=ms}, minConfidence={=mconf})`:
+
+      {=table}
+    parts:
+      - type: numeric
+        prompt: 'What `confidence` does Spark compute for the rule {=ruleText}? (2 decimal places)'
+        answer: { var: conf, tol: 0.006 }
+        misconceptions:
+          - { var: wrongRev, feedback: 'You divided by freq(B); confidence divides by freq(A).' }
+        hints: ['freq(A ∪ B) / freq(A)']
+        explanation: '${=freqAB}/{=freqA} = {=confR}$.'
+      - type: numeric
+        prompt: 'What `lift` does Spark compute for {=ruleText}? (2 decimal places)'
+        answer: { var: lift, tol: 0.006 }
+        misconceptions:
+          - { var: liftNoDiv, feedback: 'That is the confidence; divide it by B''s share of all baskets.' }
+        hints: ['confidence / (freq(B) / n)']
+        explanation: '${=confR} / ({=freqB}/{=n}) = {=liftR}$.'
+      - type: numeric
+        prompt: 'How many rows does `model.associationRules` have?'
+        answer: { var: nRules, tol: 0 }
+        hints: ['Every frequent itemset with k ≥ 2 items gives k candidate rules; keep confidence ≥ minConfidence.']
+        explanation: |
+          {=nRules} of the {=nCand} candidate rules reach {=mconf}:
+
+          {=rulesMd}
+      - type: numeric
+        prompt: 'How many items are in the `prediction` array that `model.transform` gives the basket {=basketText}?'
+        answer: { var: predSize, tol: 0 }
+        hints: ['Kept rules whose whole antecedent is in the basket; drop items the basket already holds.']
+        explanation: 'prediction = {=predText}.'
+    hints:
+      - 'Rules come only from frequent itemsets, with one item on the right.'
+    explanation: |
+      conf {=confR}, lift {=liftR}; {=nRules} rules kept; {=basketText} gets {=predText}.
+
+  - id: exam-rules-mcq
+    type: mcq
+    skills: [assoc-rules]
+    difficulty: 2
+    tags: [intuition]
+    generator: examQ
+    lessonRef: { tab: intuition, id: rules }
+    prompt: |
+      A model fitted on {=n} baskets lists the frequent itemset {bread, coffee, milk}. Which row can **never** appear
+      in its `associationRules`?
+    options:
+      - '{bread} → {coffee, milk}'
+      - '{bread, coffee} → {milk}'
+      - '{coffee, milk} → {bread}'
+      - '{bread, milk} → {coffee}'
+    answer: 0
+    optionFeedback:
+      '1': 'Two items on the left and one on the right is exactly what Spark builds; it appears if its confidence passes.'
+      '2': 'One consequent item: a normal Spark rule.'
+      '3': 'One consequent item: a normal Spark rule.'
+    explanation: |
+      Spark's [[association-rule|rules]] always have exactly one item in the [[consequent]], so a two-item right-hand
+      side is never generated.
+
+  - id: exam-als
+    type: case
+    skills: [als-factors, cold-start]
+    difficulty: 3
+    tags: [application]
+    generator: examQ
+    lessonRef: { tab: math-code, id: rmse-cold-start }
+    prompt: |
+      `als_trained = ALS(rank=2, userCol='userId', itemCol='movieId', ratingCol='rating', seed=42).fit(df_training)`
+      learned these `features` arrays (`userFactors` and `itemFactors`):
+
+      {=factorsMd}
+
+      `df_test`:
+
+      {=testMd}
+
+      User 4 joined after `df_training` was built.
+    parts:
+      - type: numeric
+        prompt: 'What `prediction` would `transform` give user {=askU} and movie {=askM}? (2 decimal places)'
+        answer: { var: askPred, tol: 0.01 }
+        hints: ['Dot product: multiply the matching factors and add.']
+        explanation: '${=askU0} \times {=askV0} + {=askU1} \times {=askV1} = {=askPredR}$.'
+      - type: mcq
+        prompt: 'What prediction does user 4''s test row get with the default `coldStartStrategy`?'
+        options: ['NaN', '0.0', 'The mean training rating', 'The row is removed']
+        answer: 0
+        optionFeedback:
+          '1': 'No factors means no number at all.'
+          '2': 'ALS has no fallback value.'
+          '3': 'Only `drop` removes rows; the default is `nan`.'
+        explanation: 'User 4 has no factor array, so ALS writes NaN.'
+      - type: mcq
+        prompt: '`RegressionEvaluator(metricName=''rmse'', labelCol=''rating'').evaluate(als_trained.transform(df_test))` returns:'
+        options: ['nan', 'The RMSE of the rows with a prediction', 'An error about user 4', '0.0']
+        answer: 0
+        optionFeedback:
+          '1': 'The evaluator does not skip NaN rows by itself.'
+          '2': 'No error is raised.'
+          '3': 'NaN does not become 0.'
+        explanation: 'One NaN in the mean makes the RMSE NaN.'
+      - type: numeric
+        prompt: |
+          After `als_trained.setColdStartStrategy('drop')`, the predictions are:
+
+          {=predMd}
+
+          What RMSE does `evaluate` return now? (2 decimal places)
+        answer: { var: rmse, tol: 0.006 }
+        misconceptions:
+          - { var: mse, feedback: 'That is the mean of the squares; take its square root.' }
+          - { var: rmseAll, feedback: 'Divide by the rows left after the drop, not by every test row.' }
+        hints: ['Drop the NaN row, square the errors, average, take the root.']
+        explanation: '{=nKept} rows remain; SSE $= {=sseR}$; $\sqrt{ {=sseR}/{=nKept} } = {=rmse|2}$.'
+    hints:
+      - 'A prediction is a dot product of the two arrays.'
+    explanation: |
+      Prediction {=askPredR}; user 4 is a cold start (NaN), so RMSE is nan until `drop`, then {=rmse|2}.
+
+  - id: exam-coldstart-mcq
+    type: mcq
+    skills: [cold-start]
+    difficulty: 2
+    tags: [code]
+    generator: examQ
+    lessonRef: { tab: intuition, id: cold-start }
+    prompt: |
+      Your test set has {=nTest} rows and one user who never appears in training. Which change gives a numeric RMSE
+      without refitting?
+    options:
+      - "`als_trained.setColdStartStrategy('drop')` before `transform`"
+      - '`ALS(..., maxIter=50)` and fit again'
+      - "`RegressionEvaluator(metricName='mae')`"
+      - '`als_trained.recommendForAllUsers(3)`'
+    answer: 0
+    optionFeedback:
+      '1': 'That refits, and more rounds cannot create factors for an unseen user.'
+      '2': 'MAE averages the NaN row too, so it is NaN.'
+      '3': 'Recommendations do not change what evaluate sees.'
+    explanation: |
+      [[cold-start-strategy|coldStartStrategy]] `'drop'` can be set on the fitted model; `transform` then leaves out
+      rows it cannot predict.
+
+  - id: exam-recs
+    type: case
+    skills: [als-recommend, als-factors]
+    difficulty: 3
+    tags: [application]
+    generator: examQ
+    lessonRef: { tab: math-code, id: top-k }
+    prompt: |
+      The fitted model's `features` arrays:
+
+      {=factorsMd}
+
+      Movies each user rated in training: {=ratedMd}.
+    parts:
+      - type: numeric
+        prompt: 'Which movieId is first in user {=recU}''s `recommendForAllUsers(2)` array?'
+        answer: { var: recTop, tol: 0 }
+        hints: ['Score all four movies with dot products; the highest comes first.']
+        explanation: 'Scores: {=scoresTxt}.'
+      - type: numeric
+        prompt: 'What `rating` does that first struct carry? (2 decimal places)'
+        answer: { var: recTopScore, tol: 0.01 }
+        hints: ['It is the predicted rating of the top movie.']
+        explanation: 'Movie {=recTop} scores {=recTopScoreR}.'
+      - type: numeric
+        prompt: 'How many of user {=recU}''s two recommended movies has the user already rated?'
+        answer: { var: ratedInTop2, tol: 0 }
+        hints: ['Spark does not remove rated movies.']
+        explanation: 'The top two are {=recTop} and {=recSecond}; {=ratedInTop2} of them were rated in training.'
+    hints:
+      - 'Rank every movie by predicted rating, rated or not.'
+    explanation: |
+      Scores for user {=recU}: {=scoresTxt}. Spark keeps rated movies in the list.
+
+  - id: exam-als-id
+    type: code-fill
+    lang: text
+    skills: [als-setup, als-recommend]
+    difficulty: 2
+    tags: [term]
+    generator: examQ
+    lessonRef: { tab: intuition, id: recommend }
+    prompt: 'Identify the Spark names. (Your test set has {=nTest} rows.)'
+    code: |
+      ALS finds the user ids through the parameter __BLANK_1__ (its default is user).
+      The number of latent factors per user and item is the parameter __BLANK_2__.
+      The fitted model's DataFrame of per-user arrays is __BLANK_3__.
+      The call that gives every user their top-k movies is __BLANK_4__.
+      Rows ALS cannot predict are removed by setting __BLANK_5__ to 'drop'.
+    blanks:
+      '1': { accept: [userCol], hint: 'u…' }
+      '2': { accept: [rank], hint: 'r…' }
+      '3': { accept: [userFactors], hint: 'u…' }
+      '4': { accept: [recommendForAllUsers], hint: 'r…' }
+      '5': { accept: [coldStartStrategy], hint: 'c…' }
+    explanation: |
+      `userCol`, `rank`, `userFactors`, `recommendForAllUsers`, `coldStartStrategy`.

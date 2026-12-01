@@ -1,0 +1,326 @@
+intro: |
+  Spark MLlib runs the same two ideas on millions of rows: FPGrowth finds what sells together, ALS guesses what each
+  person will like. Every call returns a DataFrame you can read, filter and pass on, and every mistake below is a
+  real error message you will meet. Make the calls an analyst makes, in order, and read what Spark gives back.
+case:
+  id: kanto-mart
+  title: Kanto Mart's bundles and movie picks
+  story: |
+    Kanto Mart runs a sari-sari store and a small movie app for its loyalty members. Jo, its only analyst, has
+    the store's invoice lines (`df_lines`) and the app's star ratings, already split into `df_training` and
+    `df_test`. The owner wants two things by Friday: shelf bundles that really sell together, and three movie
+    picks per member. Jo works in a Spark notebook.
+  data: [invoices, baskets, newbaskets, ratings]
+  derive:
+    - { fn: realCells, in: { keys: [fim.list, fim.list_fit] }, out: c1list }
+    - { fn: realCells, in: { keys: [fim.set] }, out: c1set }
+    - { fn: realCells, in: { keys: [fim.minsup_int] }, out: c2int }
+    - { fn: realCells, in: { keys: [fim.fit, fim.freq_count] }, out: c2ok }
+    - { fn: realCell, in: { key: fim.rules }, out: c3rules }
+    - { fn: realCells, in: { keys: [fim.new_wrongcol] }, out: c4wrong }
+    - { fn: realCells, in: { keys: [fim.wrong_itemscol] }, out: c4refit }
+    - { fn: rulesView, in: { transactions: '@baskets', minSupport: 0.3, minConfidence: 0.65 }, out: c5rules }
+    - { fn: realCell, in: { key: fim.new }, out: c5new }
+    - { fn: realCells, in: { keys: [als.default_cols] }, out: c6dflt }
+    - { fn: realCells, in: { keys: [als.string_ids] }, out: c6str }
+    - { fn: realCells, in: { keys: [als.fit, als.user_factors] }, out: c6ok }
+    - { fn: realCells, in: { keys: [als.predict, als.rmse_nan] }, out: c7nan }
+    - { fn: realCells, in: { keys: [als.drop, als.rmse_drop] }, out: c7drop }
+    - { fn: realCells, in: { keys: [als.regparam_sweep] }, out: c8sweep }
+    - { fn: realCell, in: { key: als.recs_all }, out: c9recs }
+  cells:
+    - id: build-baskets
+      title: 1. One basket per invoice
+      say: |
+        `df_lines` has one row per invoice line, and invoice 1005 rang up coffee on two lines. FPGrowth needs
+        one row per basket with an [[array]] of items. Which line should Jo run?
+      decision:
+        type: mcq
+        prompt: Which line builds `df_trans` for FPGrowth?
+        options:
+          - "`df_lines.groupby('InvoiceNo').agg(collect_list('item').alias('items'))`"
+          - "`df_lines.groupby('InvoiceNo').agg(collect_set('item').alias('items'))`"
+          - "`df_lines.select('InvoiceNo', 'item')`"
+        answer: 1
+        optionFeedback:
+          '2': 'This keeps one row per line. FPGrowth needs one row per invoice with an array column.'
+        outcomes:
+          '0':
+            say: 'The list keeps both coffees, and `fit` aborts the job. (Real run.)'
+            stage:
+              - { id: out-1-list, widget: Text, props: { body: '@c1list.md' } }
+          '1':
+            say: 'Ten baskets, each item once. (Real run.)'
+            stage:
+              - { id: out-1-set, widget: Text, props: { body: '@c1set.md' } }
+        model: |
+          [[collect-set]] gives one basket per invoice with unique items. [[collect-list]] keeps the repeated coffee,
+          and FPGrowth stops with "Items in a transaction must be unique". A plain `select` does not group at all.
+    - id: set-bar
+      title: 2. The bar
+      say: |
+        The owner says a bundle is worth a shelf only if it shows up in at least 3 of the 10 baskets. Jo also
+        wants rules with confidence 0.65 or more.
+      decision:
+        type: mcq
+        prompt: Which estimator matches the owner's bar?
+        options:
+          - "`FPGrowth(itemsCol='items', minSupport=3, minConfidence=0.65)`"
+          - "`FPGrowth(itemsCol='items', minSupport=0.3, minConfidence=0.65)`"
+          - "`FPGrowth(itemsCol='items', minSupport=0.03, minConfidence=0.65)`"
+        answer: 1
+        optionFeedback:
+          '2': '$\lceil 0.03 \times 10 \rceil = 1$: every itemset in a single basket would count as frequent.'
+        outcomes:
+          '0':
+            say: 'minSupport must be a fraction; Spark rejects 3.0 at once. (Real run.)'
+            stage:
+              - { id: out-2-int, widget: Text, props: { body: '@c2int.md' } }
+          '1':
+            say: 'The bar is $\lceil 0.3 \times 10 \rceil = 3$ baskets. (Real run.)'
+            stage:
+              - { id: out-2-ok, widget: Text, props: { body: '@c2ok.md' } }
+        model: |
+          `minSupport` is the share of baskets: 3 of 10 is 0.3, and Spark's [[min-count]] is
+          $\lceil 0.3 \times 10 \rceil = 3$. A count such as 3 is rejected; 0.03 lowers the bar to one basket.
+    - id: pick-rule
+      title: 3. Which rule earns a shelf?
+      say: |
+        Here are the real `associationRules`. The owner can move one pair of products next to each other and wants
+        the rule where the first product most raises the chance of the second.
+      stage:
+        - { id: rules-3, widget: Text, props: { body: '@c3rules.out' } }
+      decision:
+        type: mcq
+        prompt: Which rule should Jo recommend?
+        options:
+          - '{coffee} → {pandesal}: confidence 0.67, support 0.4'
+          - '{sugar} → {coffee}: confidence 1.0, support 0.5'
+          - '{eggs} → {pandesal}: confidence 0.75, support 0.3'
+          - '{coffee, pandesal} → {sugar}: confidence 0.75, support 0.3'
+        answer: 1
+        optionFeedback:
+          '0': 'Its lift is 0.95: coffee buyers take pandesal slightly *less* often than shoppers in general.'
+          '2': 'Lift 1.07 is barely above 1; pandesal is in most baskets anyway.'
+          '3': 'Lift 1.5 is good, but it needs two products together and covers fewer baskets.'
+        model: |
+          {sugar} → {coffee} has the highest [[lift]] (1.67) and the highest support (half the baskets). Confidence
+          alone misleads: {coffee} → {pandesal} looks fine at 0.67, but its lift below 1 means no real link.
+    - id: wrong-column
+      title: 4. Suggestions at the till
+      say: |
+        The till sends the carts to Spark as a DataFrame `df_carts` with columns `basket` (a number) and `trans` (the array of items). Jo's
+        fitted model `fpgrowth_trained` was trained with `itemsCol='items'`.
+      decision:
+        type: mcq
+        prompt: Which call gets predictions for the carts?
+        options:
+          - '`fpgrowth_trained.transform(df_carts)`'
+          - "`fpgrowth_trained.transform(df_carts.withColumnRenamed('trans', 'items'))`"
+          - "`FPGrowth(itemsCol='trans', minSupport=0.3).fit(df_trans)`, then transform"
+        answer: 1
+        outcomes:
+          '0':
+            say: 'The model looks for `items` and finds only `basket` and `trans`. (Real run.)'
+            stage:
+              - { id: out-4-wrong, widget: Text, props: { body: '@c4wrong.md' } }
+          '2':
+            say: 'Now the fit itself fails: the training baskets have no `trans` column. (Real run.)'
+            stage:
+              - { id: out-4-refit, widget: Text, props: { body: '@c4refit.md' } }
+        model: |
+          `transform` reads the column named by `itemsCol`, here `items`. Renaming the carts' column is enough;
+          refitting with `itemsCol='trans'` breaks the fit, because the training data has `items`.
+    - id: predict-cart
+      title: 5. What does the till suggest?
+      say: |
+        A customer's cart holds milk and eggs. Use the kept rules to work out what `transform` puts in the
+        prediction column.
+      stage:
+        - { id: rules-5, widget: Matrix, props: { rows: '@c5rules.rows', cols: '@c5rules.cols', values: '@c5rules.values', rowHeader: rule, title: 'The 7 kept rules' } }
+        - { id: new-5, widget: Text, hidden: true, props: { body: '@c5new.out' } }
+      decision:
+        type: mcq
+        prompt: 'What is the prediction for the cart [milk, eggs]?'
+        options: ['[pandesal]', '[]', '[pandesal, coffee]', '[eggs, milk, pandesal]']
+        answer: 0
+        optionFeedback:
+          '1': '{milk} → {pandesal} fires: milk is in the cart.'
+          '2': 'No kept rule starts from milk or eggs and ends in coffee.'
+          '3': 'The prediction never repeats items already in the cart.'
+        model: |
+          {milk} → {pandesal} and {eggs} → {pandesal} both fire, and both point at pandesal, which is not in the
+          cart. The real run (basket 3) prints `[pandesal]`.
+    - id: als-setup
+      title: 6. Setting up ALS
+      say: |
+        On to movies. `df_training` has `userId`, `movieId` and `rating`. A teammate suggests a quick start, and
+        another wants member codes like `u1` as ids.
+      decision:
+        type: mcq
+        prompt: Which fit works?
+        options:
+          - '`ALS(seed=42).fit(df_training)`'
+          - "`ALS(rank=2, maxIter=10, regParam=0.1, userCol='userId', itemCol='movieId', ratingCol='rating', seed=42).fit(df_str)`, where `df_str` has text ids 'u1', 'u2', …"
+          - "`ALS(rank=2, maxIter=10, regParam=0.1, userCol='userId', itemCol='movieId', ratingCol='rating', seed=42).fit(df_training)`"
+        answer: 2
+        outcomes:
+          '0':
+            say: 'The defaults look for a column named `user`. (Real run.)'
+            stage:
+              - { id: out-6-dflt, widget: Text, props: { body: '@c6dflt.md' } }
+          '1':
+            say: 'ALS ids must be numbers. (Real run.)'
+            stage:
+              - { id: out-6-str, widget: Text, props: { body: '@c6str.md' } }
+          '2':
+            say: 'It fits; here are the learned user factors. (Real run.)'
+            stage:
+              - { id: out-6-ok, widget: Text, props: { body: '@c6ok.md' } }
+        model: |
+          [[als]] needs `userCol` and `itemCol` that name integer columns. The defaults (`user`, `item`) do not exist
+          here, and text ids fail the type check; map them to integers first.
+    - id: score-model
+      title: 7. A score of nan
+      say: |
+        Jo predicts the test rows and evaluates them. One member, user 7, joined after the training data was cut.
+      stage:
+        - { id: nan-7, widget: Text, props: { body: '@c7nan.md' } }
+      decision:
+        type: mcq
+        prompt: How should Jo get a usable RMSE?
+        options:
+          - "`als_trained.setColdStartStrategy('drop')`, then transform and evaluate again"
+          - 'Refit with `maxIter=50`'
+          - "Switch the evaluator to `metricName='mae'`"
+        answer: 0
+        optionFeedback:
+          '1': 'More rounds cannot invent factors for a user who was not in training.'
+          '2': 'MAE also averages the NaN row, so it is NaN too.'
+        outcomes:
+          '0':
+            say: 'User 7''s row is gone and the score is a number. (Real run.)'
+            stage:
+              - { id: out-7-drop, widget: Text, props: { body: '@c7drop.md' } }
+        model: |
+          The [[cold-start]] row has a [[nan]] prediction, and NaN spreads into the mean. `'drop'` removes rows that
+          cannot be predicted, so the [[rmse]] covers the 3 known users. It does not help user 7 get picks.
+    - id: choose-regparam
+      title: 8. How much regularization?
+      say: |
+        Jo refits with three values of `regParam` (all with `drop`) and prints each one's RMSE on the training
+        rows, then on the test rows.
+      stage:
+        - { id: sweep-8, widget: Text, props: { body: '@c8sweep.md' } }
+      decision:
+        type: mcq
+        prompt: Which regParam should Jo keep?
+        options: ['0.01', '0.1', '1.0']
+        answer: 1
+        shuffle: false
+        optionFeedback:
+          '0': 'It fits the training rows well (0.3458) but does worse on the test rows (0.2513): overfitting.'
+          '2': 'Too much penalty: the factors shrink and both errors jump near 1.'
+        model: |
+          Judge on rows the model did not train on. 0.1 has the lowest test RMSE (0.1722). In a real project, pick it
+          on a separate validation split and keep the test set for the final check.
+    - id: picks-to-show
+      title: 9. Three picks per member
+      say: |
+        Jo runs `recommendForAllUsers(3)`. User 1 already rated movies 101, 102, 103 and 104 in training.
+      stage:
+        - { id: recs-9, widget: Text, props: { body: '@c9recs.out' } }
+      decision:
+        type: mcq
+        prompt: What should the app show user 1?
+        options:
+          - 'Ask Spark for more picks, remove movies user 1 already rated, then show the top 3 left'
+          - 'Show 102, 101 and 104 as they are'
+          - 'Show nothing: user 1 has seen everything'
+          - 'Refit with coldStartStrategy drop, which removes rated movies'
+        answer: 0
+        optionFeedback:
+          '1': 'User 1 rated all three already.'
+          '2': 'Movie 105 is unrated; with a bigger k it would appear.'
+          '3': 'drop only affects ids missing from training.'
+        model: |
+          Spark's [[top-k-recommendation]] does not remove rated movies; here all three picks were already rated.
+          Ask for a larger k, filter out what the member rated, and keep the best of what remains.
+atScale:
+  title: The same calls on the course's real data
+  body: |
+    The course notebook runs these same calls on real datasets. For FPGrowth it uses the Online Retail file: invoice
+    lines grouped by `InvoiceNo` with `collect_set('StockCode')`, mined at `minSupport=0.03, minConfidence=0.1`. A low
+    bar is needed because thousands of products share the baskets. For ALS it uses MovieLens 20M, cut to 10,000
+    ratings, split with `randomSplit([0.8, 0.2])`. It then calls `recommendForUserSubset` and `recommendForItemSubset`
+    for 3 users and 3 movies.
+
+    - **FPGrowth** builds its tree in parallel, one share of the work per partition; `numPartitions` sets how many.
+      In the real run, `numPartitions=2` gave the same 11 itemsets. Lowering `minSupport` makes the number of
+      itemsets explode (24 at 0.1 on our 10 baskets), so raise it before raising the cluster.
+    - **ALS** spreads users and items over blocks (`numUserBlocks`, `numItemBlocks`) and solves each block's least
+      squares on a different machine. Each of the `maxIter` rounds moves factors between machines.
+    - **Repeatability:** the notebook's `randomSplit` and `ALS` have no seed, so its numbers change from run to run.
+      Pass `seed=` to both when you need the same result twice.
+    - **Ids:** MovieLens ids are already integers. Text ids (product codes, user names) must be mapped to integers
+      before ALS.
+  code:
+    - lang: python
+      title: The course notebook's FPGrowth cell
+      source: |
+        from pyspark.sql.functions import collect_set
+        from pyspark.ml.fpm import FPGrowth
+
+        df_retail = spark.read.csv('/mnt/data/public/retaildata/Online Retail.csv', header=True)
+        df_trans = (df_retail.groupby('InvoiceNo')
+                             .agg(collect_set('StockCode').alias('trans'))
+                             .cache())
+        fpgrowth = FPGrowth(itemsCol="trans", minSupport=0.03, minConfidence=0.1)
+        fpgrowth_trained = fpgrowth.fit(df_trans)
+        fpgrowth_trained.freqItemsets.orderBy('freq', ascending=False).show()
+        fpgrowth_trained.associationRules.orderBy('support', ascending=False).show()
+        fpgrowth_trained.transform(df_trans).show()
+    - lang: python
+      title: The course notebook's ALS cell
+      source: |
+        from pyspark.ml.recommendation import ALS
+
+        df_ratings = (spark.read.csv('/mnt/data/public/movielens/20m/ml-20m/ratings.csv', header=True,
+                                     schema='userId INT, movieId INT, rating FLOAT, timestamp INT')
+                           .limit(10000)
+                           .cache())
+        df_training, df_test = df_ratings.randomSplit([0.8, 0.2])
+        als = ALS(maxIter=5, regParam=0.01, userCol="userId", itemCol="movieId", ratingCol="rating")
+        als_trained = als.fit(df_training)
+        df_predict = als_trained.transform(df_test)
+        users = df_ratings.select(als.getUserCol()).distinct().limit(3)
+        als_trained.recommendForUserSubset(users, 10).show()
+        movies = df_ratings.select(als.getItemCol()).distinct().limit(3)
+        als_trained.recommendForItemSubset(movies, 10).show()
+tradeoffs:
+  title: Choices you make with these two estimators
+  columns: [Choice, One way, The other way]
+  rows:
+    - ['Building baskets', '`collect_list`: keeps repeats, so FPGrowth fails', '`collect_set`: one copy per item, what FPGrowth needs']
+    - ['minSupport', 'High: few, sturdy itemsets; fast', 'Low: many itemsets, slow, many chance patterns']
+    - ['Judging a rule', 'Confidence: easy to read, fooled by common items', 'Lift: compares with the base rate, the real check']
+    - ['coldStartStrategy', '`nan` (default): every row kept; RMSE becomes nan', '`drop`: unknown rows removed; RMSE on known users only']
+    - ['Feedback', 'Explicit (`implicitPrefs=False`): predicts stars', 'Implicit (`implicitPrefs=True`): predicts preference scores from counts']
+    - ['regParam', 'Small: fits training rows closely, may overfit', 'Large: small factors, predictions pulled toward 0']
+connections:
+  - module: fim
+    note: The theory under FPGrowth (support, Apriori, FP-growth by hand, confidence and lift) is worked out there.
+  - module: lf-cf
+    note: How ALS solves for the factors (least squares, alternating, regularization) is derived there.
+  - module: spark-df-basics
+    note: DataFrames, columns and actions, the ground every Spark ML call stands on.
+explainBack:
+  prompt: |
+    Explain to a classmate how a list of invoice lines becomes suggested add-ons at the till with Spark, and how a
+    ratings table becomes three movie picks, naming each call and what it returns.
+  rubric:
+    - 'groupby + collect_set makes one basket per invoice with unique items; collect_list makes fit fail'
+    - 'FPGrowth(itemsCol, minSupport as a fraction, minConfidence).fit returns a model; the bar is ⌈minSupport × n⌉'
+    - 'freqItemsets (items, freq), associationRules (one-item consequent, confidence, lift, support), transform (prediction array)'
+    - 'ALS(userCol, itemCol, ratingCol, rank, regParam, seed).fit returns userFactors and itemFactors; prediction = dot product'
+    - 'a new user gives NaN; coldStartStrategy drop before RegressionEvaluator rmse; recommendForAllUsers keeps rated items'

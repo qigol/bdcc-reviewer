@@ -1,0 +1,204 @@
+examples:
+  # ------------------------------------------------------------------ baskets
+  - id: collect-set-baskets
+    source: 'Real run fim.set (collect_set on the 29 invoice lines)'
+    fn: collectSheet
+    in: { lines: '@invoices', upTo: 29, mode: set }
+    expect: { nBaskets: 10, nDup: 1, skipped: 1, dupInvoices: ['1005'] }
+  - id: collect-list-keeps-repeats
+    source: 'Real run fim.list (collect_list keeps the second coffee of invoice 1005)'
+    fn: collectSheet
+    in: { lines: '@invoices', upTo: 29, mode: list }
+    expect: { nBaskets: 10, skipped: 0 }
+  - id: collect-walk
+    source: 'Count-along: one step per invoice line'
+    fn: collectWalk
+    in: { lines: '@invoices', mode: set }
+    expect: { steps: 29 }
+  # ------------------------------------------------------------------ frequent itemsets and rules vs the real run
+  - id: fim-matches-real-run
+    source: 'Real runs fim.freq, fim.rules, fim.transform, fim.new, fim.minsup_sweep (data.fim dump)'
+    fn: checkFim
+    in: { transactions: '@baskets' }
+    expect:
+      freqCount: 11
+      ruleCount: 7
+      freqMismatch: 0
+      ruleMismatch: 0
+      maxRuleErr: 0
+      transformMismatch: 0
+      newMismatch: 0
+      sweepMismatch: 0
+      sweepRows: 9
+    tol: 0.000000000001
+    note: Engine supports, rule metrics, transform sets and the minSupport sweep all equal the real Spark run.
+  - id: set-min-confidence-transform
+    source: 'Real run fim.setconf_transform (setMinConfidence(0.9) on the fitted model)'
+    fn: checkFim
+    in: { transactions: '@baskets' }
+    expect: { new90: ['[coffee]', '[]', '[pandesal]', '[coffee]', '[]'] }
+  - id: min-count-03
+    source: 'Real run fim.minsup_sweep (0.3 on 10 baskets: smallest freq 3)'
+    fn: minCount
+    in: { minSupport: 0.3, n: 10 }
+    expect: { count: 3 }
+  - id: min-count-025
+    source: 'Real run fim.minsup_sweep (0.25 on 10 baskets: smallest freq 3, so Spark rounds up)'
+    fn: minCount
+    in: { minSupport: 0.25, n: 10 }
+    expect: { count: 3, floor: 2, raw: 2.5 }
+  - id: freq-at-03
+    source: 'Real runs fim.freq and fim.freq_count'
+    fn: fpFreq
+    in: { transactions: '@baskets', minSupport: 0.3 }
+    expect: { count: 11, nItems: 5, minCount: 3, byLevel: [5, 5, 1, 0] }
+  - id: freq-coffee-sugar
+    source: 'Real run fim.freq ([sugar, coffee] freq 5)'
+    fn: countItemset
+    in: { transactions: '@baskets', itemset: [coffee, sugar] }
+    expect: { freq: 5 }
+  - id: support-trace-coffee-sugar
+    source: 'Math & Code count of {coffee, sugar}'
+    fn: supportTrace
+    in: { transactions: '@baskets', itemset: [coffee, sugar], minSupport: 0.3 }
+    expect: { freq: 5, minCount: 3, frequent: true }
+  - id: tick-walk-singles
+    source: 'Count-along: 6 items x 10 baskets'
+    fn: tickWalk
+    in: { transactions: '@baskets', itemsets: [[coffee], [eggs], [milk], [noodles], [pandesal], [sugar]], minSupport: 0.3 }
+    expect: { steps: 60 }
+  - id: tick-walk-pairs
+    source: 'Count-along: the 10 pairs of frequent items and the one triple x 10 baskets'
+    fn: tickWalk
+    in:
+      transactions: '@baskets'
+      itemsets: [[coffee, eggs], [coffee, milk], [coffee, pandesal], [coffee, sugar], [eggs, milk], [eggs, pandesal], [eggs, sugar], [milk, pandesal], [milk, sugar], [pandesal, sugar], [coffee, pandesal, sugar]]
+      minSupport: 0.3
+    expect: { steps: 110 }
+  - id: rules-at-065
+    source: 'Real runs fim.rules and fim.rules_count'
+    fn: fpRules
+    in: { transactions: '@baskets', minSupport: 0.3, minConfidence: 0.65 }
+    expect: { count: 7, nCandidates: 13, liftBelowOne: 1 }
+  - id: rule-coffee-sugar
+    source: 'Real run fim.rules ([coffee] -> [sugar]: 0.8333333333333334, 1.6666666666666667, 0.5)'
+    fn: ruleStats
+    in: { transactions: '@baskets', A: [coffee], B: [sugar] }
+    expect: { confidence: 0.8333333333333334, lift: 1.6666666666666667, support: 0.5, freqAB: 5, freqA: 6, freqB: 5 }
+    tol: 0.000000001
+  - id: rule-coffee-pandesal
+    source: 'Real run fim.rules ([coffee] -> [pandesal]: 0.6666666666666666, 0.9523809523809524, 0.4)'
+    fn: ruleStats
+    in: { transactions: '@baskets', A: [coffee], B: [pandesal] }
+    expect: { confidence: 0.6666666666666666, lift: 0.9523809523809524, support: 0.4 }
+    tol: 0.000000001
+  - id: rule-trace-coffee-sugar
+    source: 'Math & Code rule metrics on {coffee} -> {sugar}'
+    fn: ruleTrace
+    in: { transactions: '@baskets', A: [coffee], B: [sugar] }
+    expect: { confidence: 0.8333, lift: 1.6667, support: 0.5 }
+    tol: 0.0001
+  - id: rule-walk
+    source: 'Count-along: 13 candidate rules, two steps each'
+    fn: ruleWalk
+    in: { transactions: '@baskets', minSupport: 0.3, minConfidence: 0.65 }
+    expect: { steps: 26, kept: 7 }
+  # ------------------------------------------------------------------ transform
+  - id: transform-coffee
+    source: 'Real run fim.new (basket 2 [coffee] -> [pandesal, sugar])'
+    fn: fpTransform
+    in: { transactions: '@baskets', minSupport: 0.3, minConfidence: 0.65, basket: [coffee] }
+    expect: { prediction: [pandesal, sugar], size: 2, nFired: 2 }
+  - id: transform-noodles
+    source: 'Real run fim.new (basket 5 [noodles] -> [])'
+    fn: fpTransform
+    in: { transactions: '@baskets', minSupport: 0.3, minConfidence: 0.65, basket: [noodles] }
+    expect: { size: 0 }
+  - id: transform-trace-coffee
+    source: 'Math & Code transform of basket [coffee]'
+    fn: transformTrace
+    in: { transactions: '@baskets', minSupport: 0.3, minConfidence: 0.65, basket: [coffee] }
+    expect: { prediction: [pandesal, sugar] }
+  - id: predict-walk
+    source: 'Count-along: 5 new baskets x 7 rules'
+    fn: predictWalk
+    in: { transactions: '@baskets', minSupport: 0.3, minConfidence: 0.65, baskets: '@newbaskets' }
+    expect: { steps: 35 }
+  # ------------------------------------------------------------------ ALS vs the real run
+  - id: als-matches-real-run
+    source: 'Real runs als.user_factors, als.item_factors, als.predict, als.rmse_drop, als.recs_all, als.recs_items, als.implicit, als.nonneg (data.als dump)'
+    fn: checkAls
+    in: { ratings: '@ratings' }
+    expect:
+      maxDotErr: 0
+      rmseErr: 0
+      recsMismatch: 0
+      itemRecsMismatch: 0
+      maxRecErr: 0
+      nKept: 3
+      ratedInTopAll: 16
+      implicitAboveOne: 2
+      nnMinFactor: 0
+    tol: 0.000001
+    note: Dot products of the real factors reproduce every real prediction and both top-k listings to float precision.
+  - id: als-dot-user1-movie105
+    source: 'Real runs als.predict and als.dot (user 1, movie 105: 1.3425139)'
+    fn: alsDot
+    in: { user: 1, item: 105 }
+    expect: { pred: 1.3425139 }
+    tol: 0.0000005
+  - id: dot-trace
+    source: 'Math & Code dot product of user 1 and movie 105'
+    fn: dotTrace
+    in: { user: 1, item: 105 }
+    expect: { pred: 1.3425139 }
+    tol: 0.0000005
+  - id: rmse-drop
+    source: 'Real runs als.rmse_drop and als.drop_param (0.17223147230685304)'
+    fn: rmseWalk
+    in: { strategy: drop }
+    expect: { rmse: 0.17223147230685304 }
+    tol: 0.000000001
+  - id: rmse-nan
+    source: 'Real run als.rmse_nan (nan)'
+    fn: rmseWalk
+    in: { strategy: nan }
+    expect: { rmse: null }
+  - id: rmse-trace-drop
+    source: 'Math & Code RMSE loop with drop'
+    fn: rmseTrace
+    in: { strategy: drop }
+    expect: { rmse: 0.1722 }
+    tol: 0.0001
+  - id: topk-user1
+    source: 'Real run als.recs_all (user 1: 102, 101, 104, all already rated)'
+    fn: topK
+    in: { ratings: '@ratings', user: 1, k: 3 }
+    expect: { top: 102, nRatedInTop: 3, topScore: 4.3274326 }
+    tol: 0.0000005
+  - id: topk-new-user
+    source: 'Real run als.recs_new_user (user 7: no row)'
+    fn: topK
+    in: { ratings: '@ratings', user: 7, k: 3 }
+    expect: { empty: true }
+  - id: topk-walk
+    source: 'Count-along: 5 movies scored, then sorted'
+    fn: topKWalk
+    in: { ratings: '@ratings', user: 1, k: 3 }
+    expect: { top: [102, 101, 104] }
+  - id: topk-trace
+    source: 'Math & Code top-k for user 1'
+    fn: topKTrace
+    in: { ratings: '@ratings', user: 1, k: 3 }
+    expect: { top: [102, 101, 104] }
+  - id: implicit-conf-6
+    source: 'Implicit confidence for 6 views at alpha 1.0 (the run''s alpha)'
+    fn: implicitConf
+    in: { r: 6, alpha: 1 }
+    expect: { c: 7, p: 1 }
+  - id: implicit-scores
+    source: 'Real run als.implicit (16 scores, two above 1, the largest 1.0311981)'
+    fn: implicitGrid
+    in: { views: '@views' }
+    expect: { nAboveOne: 2, maxPred: 1.0311981 }
+    tol: 0.0000005
