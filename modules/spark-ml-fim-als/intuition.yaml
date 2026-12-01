@@ -1,0 +1,898 @@
+scenes:
+  # =================================================================== 1. invoice lines -> baskets
+  - id: invoices-to-baskets
+    title: From till lines to baskets
+    goal: A shop's till writes one row per product line. How do we turn that into "what was bought together"?
+    skills: [fim-input]
+    data: [invoices]
+    state: { agg: list, collectUpTo: 0 }
+    derive:
+      - { fn: linesSheet, in: { lines: '@invoices' }, out: ls }
+      - { fn: collectSheet, in: { lines: '@invoices', upTo: '@collectUpTo', mode: set }, out: cs }
+      - { fn: aggChoice, in: { agg: '@agg' }, out: ac }
+    stage:
+      - id: lines
+        widget: Matrix
+        props: { rows: '@ls.rows', cols: '@ls.cols', values: '@ls.values', rowHeader: line, title: 'df_lines: 29 invoice lines' }
+      - id: pick
+        widget: Choice
+        region: side
+        hidden: true
+        props: { label: Aggregation, options: [{ value: list, label: collect_list }, { value: set, label: collect_set }] }
+        bind: { value: agg }
+      - id: out
+        widget: Text
+        region: side
+        hidden: true
+        props: { body: '@ac.md' }
+      - id: sheet
+        widget: Matrix
+        region: side
+        hidden: true
+        props: { rows: '@cs.rows', cols: '@cs.cols', values: '@cs.values', rowHeader: InvoiceNo, title: 'collect_set, line by line' }
+      - id: player
+        widget: StepPlayer
+        region: bottom
+        hidden: true
+        props: { fn: collectWalk, in: { lines: '@invoices', mode: set }, roles: { lines: lines, sheet: sheet }, speed: 3 }
+    beats:
+      - say: |
+          This table is a **DataFrame**: named columns and rows that Spark can spread over many computers. Each row
+          is one line of a sari-sari store invoice. To mine it, we want one **transaction** per invoice: the set of
+          **items** bought together.
+        define: [dataframe, transaction, item]
+      - say: |
+          Spark's FPGrowth reads one row per basket, with all its items in one column. Such a column is an
+          **array**: each row holds a list. `groupby('InvoiceNo')` puts each invoice's lines together, and an
+          aggregate turns their items into that list.
+        define: [array]
+        gate:
+          type: predict
+          question: Gather invoice 1005's items into a list that keeps **every** line. How many items does the list hold?
+          answer: { value: 5 }
+          explain: Invoice 1005 has five lines, and coffee is on two of them.
+      - say: |
+          That aggregate is **collect_list**: it keeps every value, repeats included, so 1005 holds coffee twice.
+          Here is the real run, followed by FPGrowth's `fit` on those baskets.
+        show: [out]
+        define: [collect-list]
+      - say: |
+          Read the error's key line: *Items in a transaction must be unique*. FPGrowth checks every basket and stops
+          the whole job at the first repeat. Switch the aggregation so that `fit` succeeds.
+        show: [pick]
+        gate:
+          type: when
+          prompt: Pick the aggregation that makes `fit` work.
+          when: "agg == 'set'"
+          hint: You need a list with no repeats.
+      - say: |
+          **collect_set** keeps one copy of each value. Invoice 1005 now holds coffee once, and `fit` runs without
+          a complaint. Watch the 29 lines become 10 sets.
+        hide: [out, pick]
+        show: [sheet, player]
+        define: [collect-set]
+        gate:
+          type: event
+          prompt: Play all 29 lines.
+          target: player
+          event: done
+      - say: Why is Spark so strict about repeats?
+        gate:
+          type: reflect
+          prompt: The customer really did buy two coffees. Why should their basket list coffee only once for FPGrowth?
+          model: |
+            FPGrowth counts baskets, not units: an itemset's count is how many baskets hold it. Two coffees still make
+            one basket with coffee, so the repeat adds nothing to that question. Spark expects a set of items per
+            basket and checks for repeats before it mines, so `collect_set` gives it exactly what a basket means.
+    takeaway: FPGrowth needs one row per basket with an array of unique items; group the lines and aggregate with collect_set.
+
+  # =================================================================== 2. minSupport and freqItemsets
+  - id: min-support
+    title: How often is "often"?
+    goal: You ask Spark for itemsets in at least 30% of baskets. Which baskets count, and where exactly is the line?
+    skills: [fpgrowth-params, freq-itemsets]
+    data: [baskets]
+    state: { ms: 0.3, tickUpTo: 0 }
+    derive:
+      - { fn: fpFreq, in: { transactions: '@baskets', minSupport: '@ms' }, out: F }
+      - { fn: tickGrid, in: { transactions: '@baskets', itemsets: [[coffee], [eggs], [milk], [noodles], [pandesal], [sugar]], upTo: '@tickUpTo' }, out: g }
+      - { fn: realCell, in: { key: fim.fit }, out: fit }
+      - { fn: realCell, in: { key: fim.freq }, out: fq }
+      - { fn: realCell, in: { key: fim.minsup_int }, out: err }
+      - { fn: realCells, in: { keys: [fim.minsup_sweep] }, out: sw }
+    stage:
+      - id: table
+        widget: TransactionTable
+        props: { transactions: '@baskets', title: 'df_trans: the 10 baskets' }
+      - id: fit-code
+        widget: Code
+        region: side
+        hidden: true
+        props: { source: '@fit.code', lang: python, title: 'The estimator and fit' }
+      - id: sweep
+        widget: Text
+        region: side
+        hidden: true
+        props: { body: '@sw.md' }
+      - id: grid
+        widget: Matrix
+        hidden: true
+        props: { rows: '@g.rows', cols: '@g.cols', values: '@g.values', rowHeader: basket, title: 'Which baskets hold each item?' }
+      - id: player
+        widget: StepPlayer
+        region: bottom
+        hidden: true
+        props: { fn: tickWalk, in: { transactions: '@baskets', itemsets: [[coffee], [eggs], [milk], [noodles], [pandesal], [sugar]], minSupport: 0.3 }, roles: { grid: grid }, speed: 4 }
+      - id: freq-out
+        widget: Text
+        region: side
+        hidden: true
+        props:
+          body: |
+            Real output of `fpgrowth_trained.freqItemsets.orderBy('freq', ascending=False).show(truncate=False)`:
+            {=fq.out}
+      - id: lat
+        widget: ItemsetLattice
+        hidden: true
+        props: { items: [coffee, eggs, milk, noodles, pandesal, sugar], support: '@F.supportMap', minsup: '@F.minCount', maxLevel: 3, showSupport: true }
+      - id: slider
+        widget: Slider
+        region: side
+        hidden: true
+        props: { label: minSupport, min: 0.05, max: 0.8, step: 0.05 }
+        bind: { value: ms }
+      - id: readout
+        widget: Readout
+        region: side
+        hidden: true
+        props:
+          items:
+            - { label: minimum count, value: '@F.minCount', tone: accent }
+            - { label: frequent pairs, value: '@F.byLevel.1', tone: good }
+      - id: err-out
+        widget: Text
+        region: side
+        hidden: true
+        props:
+          body: |
+            Real run of `FPGrowth(itemsCol='items', minSupport=3, ...).fit(df_trans)`:
+            {=err.out}
+    beats:
+      - say: |
+          In Spark ML, `FPGrowth(...)` is an **estimator**: it only stores settings. `fit(df_trans)` then runs
+          **FP-growth** on the baskets and returns a **fitted model** that holds the results. `itemsCol='items'`
+          names the array column.
+        show: [fit-code]
+        define: [estimator, fp-growth, fitted-model]
+      - say: |
+          `minSupport=0.3` is the **minimum support**, written as a fraction: an itemset must be in at least 30% of
+          the baskets. An itemset's share of the baskets is its **relative support**.
+        define: [minsup, relative-support]
+        gate:
+          type: predict
+          question: There are 10 baskets. In at least how many must an itemset appear?
+          answer: { value: 3 }
+          explain: $0.3 \times 10 = 3$ baskets.
+      - say: |
+          Spark turns the fraction into a **minimum count**: minSupport times the number of baskets, rounded **up**
+          to a whole number of baskets. For 0.3 that is exactly 3.
+        define: [min-count]
+        gate:
+          type: predict
+          question: With `minSupport=0.25` on the same 10 baskets, what is the minimum count?
+          options: ['3', '2', '2.5', '25']
+          answer: 0
+          optionFeedback:
+            '1': Spark rounds up, not down.
+            '2': A number of baskets must be whole; 2.5 is rounded up.
+            '3': 'minSupport is a share of the baskets: 0.25 × 10.'
+          explain: '$\lceil 0.25 \times 10 \rceil = \lceil 2.5 \rceil = 3$, the same bar as 0.3.'
+      - say: |
+          The real sweep agrees: each line is minSupport, the number of itemsets kept, and the smallest freq among
+          them. At 0.25 and at 0.3 the smallest freq is 3.
+        show: [sweep]
+      - say: |
+          An **itemset** is any set of items; one that reaches the bar is a **frequent itemset**. Count along:
+          tick each basket that holds each single item.
+        hide: [fit-code, sweep]
+        show: [grid, player]
+        define: [itemset, frequent-itemset]
+        gate:
+          type: event
+          prompt: Play the count for all six items.
+          target: player
+          event: done
+      - say: |
+          Five items reach 3 baskets; noodles, in 2, does not. FP-growth then grows pairs and triples from the
+          frequent items. The real `freqItemsets` has two columns, `items` (an array) and `freq`. Now find a bar yourself.
+        show: [freq-out]
+        gate:
+          type: practice
+          template: mincount-numeric
+      - say: |
+          The classic method, **Apriori**, first lists every candidate pair of frequent items, scans all baskets to
+          count each, then does the same for triples. FP-growth compresses the baskets into a tree once and grows
+          itemsets from it, with no candidate lists. That is why Spark uses it.
+        define: [apriori]
+      - say: |
+          Now move the bar. Raise minSupport until {coffee, sugar} is the only frequent pair left.
+        hide: [freq-out, grid, player]
+        show: [lat, slider, readout]
+        set: { ms: 0.2 }
+        gate:
+          type: when
+          prompt: Leave exactly one frequent pair.
+          when: 'F.byLevel.1 == 1'
+          hint: '{coffee, sugar} is in 5 baskets; the next pairs are in 4.'
+      - say: A bar of 5 baskets does it. One last trap, about how you write the bar.
+        set: { ms: 0.3 }
+        hide: [lat, slider, readout]
+        gate:
+          type: predict
+          question: 'You want "at least 3 baskets" and write `FPGrowth(itemsCol=''items'', minSupport=3)`. What happens at `fit`?'
+          options:
+            - 'It fails: 3.0 is not a valid minSupport'
+            - 'It keeps itemsets in at least 3 baskets'
+            - 'It keeps nothing: no itemset is in 300% of baskets'
+            - 'Spark divides 3 by the number of baskets'
+          answer: 0
+          optionFeedback:
+            '1': Spark never reads minSupport as a count.
+            '2': Spark rejects the value before mining anything.
+            '3': There is no automatic conversion.
+          explain: minSupport must be between 0 and 1. For 3 of 10 baskets, write 0.3.
+      - say: The real run stops at once with an IllegalArgumentException.
+        show: [err-out]
+    takeaway: minSupport is a fraction; Spark's bar is the minimum count, minSupport × baskets rounded up, and freqItemsets lists what reaches it.
+
+  # =================================================================== 3. association rules
+  - id: rules
+    title: Rules with one item on the right
+    goal: Coffee buyers often take sugar. How does Spark turn "often together" into rules, and which rules are worth keeping?
+    skills: [assoc-rules]
+    data: [baskets]
+    state: { ruleUpTo: 0, mconf: 0.65 }
+    derive:
+      - { fn: fpRules, in: { transactions: '@baskets', minSupport: 0.3, minConfidence: '@mconf' }, out: R }
+      - { fn: ruleSheet, in: { transactions: '@baskets', minSupport: 0.3, minConfidence: 0.65, upTo: '@ruleUpTo' }, out: rs }
+      - { fn: realCell, in: { key: fim.rules }, out: rr }
+      - { fn: realCell, in: { key: fim.rules_schema }, out: sc }
+    stage:
+      - id: table
+        widget: TransactionTable
+        props: { transactions: '@baskets', title: 'The 10 baskets' }
+      - id: sheet
+        widget: Matrix
+        hidden: true
+        props: { rows: '@rs.rows', cols: '@rs.cols', values: '@rs.values', rowHeader: rule, title: 'Every candidate rule' }
+      - id: player
+        widget: StepPlayer
+        region: bottom
+        hidden: true
+        props: { fn: ruleWalk, in: { transactions: '@baskets', minSupport: 0.3, minConfidence: 0.65 }, roles: { rules: sheet }, speed: 1.5 }
+      - id: rules-out
+        widget: Text
+        hidden: true
+        props:
+          body: |
+            Real output of `fpgrowth_trained.associationRules.orderBy('confidence', ascending=False).show(truncate=False)`:
+            {=rr.out}
+      - id: schema
+        widget: Text
+        region: side
+        hidden: true
+        props:
+          body: |
+            `associationRules.printSchema()`:
+            {=sc.out}
+      - id: slider
+        widget: Slider
+        region: side
+        hidden: true
+        props: { label: minConfidence, min: 0.5, max: 1, step: 0.05 }
+        bind: { value: mconf }
+      - id: kept
+        widget: Readout
+        region: side
+        hidden: true
+        props:
+          items:
+            - { label: rules kept, value: '@R.count', tone: good }
+    beats:
+      - say: |
+          From each frequent itemset with two or more items, Spark builds **association rules** A → B: baskets with
+          A tend to hold B too. A is the **antecedent**, B the **consequent**. In Spark the consequent is always
+          exactly one item.
+        define: [association-rule, antecedent, consequent]
+        gate:
+          type: predict
+          question: '{coffee, pandesal, sugar} is a frequent itemset. How many rules can Spark build from it?'
+          answer: { value: 3 }
+          explain: 'One for each item that can stand alone on the right: → coffee, → pandesal, → sugar.'
+      - say: |
+          Take {coffee} → {sugar}. Coffee is in 6 baskets, and 5 of those also hold sugar. That share, $5/6 \approx 0.83$,
+          is the rule's **confidence**.
+        define: [confidence]
+      - say: |
+          Is 0.83 impressive? Sugar is in 5 of all 10 baskets anyway. **Lift** divides the confidence by that base
+          share. Above 1, buying coffee makes sugar more likely.
+        define: [lift]
+        gate:
+          type: predict
+          question: 'What is the lift of {coffee} → {sugar}? (2 decimal places)'
+          answer: { value: 1.67, tol: 0.006 }
+          explain: '$0.833 / (5/10) = 1.67$.'
+      - say: |
+          Spark also prints each rule's `support`: baskets with A and B together, over all baskets, here
+          $5/10 = 0.5$. Count along through all 13 candidate rules.
+        show: [sheet, player]
+        gate:
+          type: event
+          prompt: Play the 13 rules.
+          target: player
+          event: done
+      - say: |
+          Spark keeps a rule only if its confidence reaches **minConfidence**, here 0.65: 7 of the 13 survive. Here
+          is the real `associationRules`, and its columns.
+        hide: [player]
+        show: [rules-out, schema]
+        define: [minconf]
+      - say: |
+          Look at {coffee} → {pandesal}: confidence 0.67, but lift 0.95. Pandesal is in 7 of 10 baskets, so coffee
+          buyers take it slightly *less* often than shoppers in general.
+        gate:
+          type: reflect
+          prompt: Would you put pandesal next to the coffee because of this rule? Why or why not?
+          model: |
+            No. Its confidence looks good only because pandesal is in 70% of all baskets. Lift 0.95 says coffee buyers
+            take pandesal a little less often than everyone else. High confidence on a very common item is not a
+            link; lift is the check.
+      - say: |
+          minConfidence only filters rules; the itemsets stay the same. Move it so that {coffee} → {pandesal} is
+          dropped but {eggs} → {pandesal}, at 0.75, stays.
+        hide: [sheet, rules-out, schema]
+        show: [slider, kept]
+        gate:
+          type: when
+          prompt: Keep exactly the rules with confidence 0.75 or more.
+          when: 'R.count == 6'
+          hint: '{coffee} → {pandesal} has 0.67.'
+      - say: Back to 0.65. Your turn, on fresh baskets.
+        set: { mconf: 0.65 }
+        hide: [slider, kept]
+        gate:
+          type: practice
+          template: rule-conf-numeric
+    takeaway: Spark makes rules with one consequent item and prints confidence, lift and support; minConfidence filters them, and lift says if they matter.
+
+  # =================================================================== 4. transform
+  - id: predict-baskets
+    title: What should this basket get?
+    goal: A customer walks up with coffee. What will the fitted model suggest, and why?
+    skills: [fim-transform]
+    data: [baskets, newbaskets]
+    state: { predUpTo: 0 }
+    derive:
+      - { fn: rulesView, in: { transactions: '@baskets', minSupport: 0.3, minConfidence: 0.65 }, out: rv }
+      - { fn: predictSheet, in: { transactions: '@baskets', minSupport: 0.3, minConfidence: 0.65, baskets: '@newbaskets', upTo: '@predUpTo' }, out: ps }
+      - { fn: realCell, in: { key: fim.new }, out: rn }
+      - { fn: realCell, in: { key: fim.transform }, out: rt }
+      - { fn: realCells, in: { keys: [fim.setconf, fim.setconf_transform] }, out: r90 }
+    stage:
+      - id: rules
+        widget: Matrix
+        props: { rows: '@rv.rows', cols: '@rv.cols', values: '@rv.values', rowHeader: rule, title: 'The 7 kept rules' }
+      - id: baskets
+        widget: Matrix
+        props: { rows: '@ps.rows', cols: '@ps.cols', values: '@ps.values', rowHeader: basket, title: 'df_new and its prediction' }
+      - id: player
+        widget: StepPlayer
+        region: bottom
+        hidden: true
+        props: { fn: predictWalk, in: { transactions: '@baskets', minSupport: 0.3, minConfidence: 0.65, baskets: '@newbaskets' }, roles: { rules: rules, baskets: baskets }, speed: 3 }
+      - id: new-out
+        widget: Text
+        region: side
+        hidden: true
+        props:
+          body: |
+            Real output of `fpgrowth_trained.transform(df_new).orderBy('basket').show(truncate=False)`:
+            {=rn.out}
+      - id: train-out
+        widget: Text
+        region: side
+        hidden: true
+        props:
+          body: |
+            Real output of `fpgrowth_trained.transform(df_trans).orderBy('InvoiceNo').show(truncate=False)`:
+            {=rt.out}
+      - id: c90
+        widget: Text
+        region: side
+        hidden: true
+        props: { body: '@r90.md' }
+      - id: quirk
+        widget: Callout
+        region: side
+        hidden: true
+        props:
+          kind: warn
+          title: 'A PySpark detail in this run'
+          body: |
+            After `setMinConfidence(0.9)`, `transform` used 0.9, but the `associationRules` property still printed
+            the seven 0.65 rules (PySpark 4.0.5). To read rules at a new minConfidence, fit again with that value.
+    beats:
+      - say: |
+          A fitted model also has `transform`. Give it any DataFrame with an `items` array and it adds a
+          **prediction** column: for each basket, the consequents of the kept rules that fire on it.
+        define: [fpgrowth-prediction]
+        gate:
+          type: predict
+          question: Basket 2 holds only coffee. What is its prediction?
+          options: ['[pandesal, sugar]', '[sugar]', '[pandesal]', '[]']
+          answer: 0
+          optionFeedback:
+            '1': '{coffee} → {pandesal} fires too: 0.67 passed minConfidence 0.65.'
+            '2': '{coffee} → {sugar} fires as well.'
+            '3': 'Two kept rules start from {coffee} alone.'
+          explain: Two kept rules have {coffee} as their whole antecedent, one ending in sugar, one in pandesal.
+      - say: |
+          Step through each basket against each of the 7 rules. A rule fires when its whole antecedent is in the
+          basket; an item the basket already holds is skipped.
+        show: [player]
+        gate:
+          type: event
+          prompt: Play the 35 checks.
+          target: player
+          event: done
+      - say: |
+          The real output agrees. Basket 5, {noodles}, gets `[]`: no kept rule starts from noodles, so the array is
+          empty, not NULL.
+        show: [new-out]
+      - say: |
+          On the baskets it learned from, most predictions are empty, because the basket already holds the
+          consequents. Invoice 1003 holds coffee and sugar.
+        hide: [new-out]
+        gate:
+          type: predict
+          question: What is invoice 1003's prediction?
+          options: ['[pandesal]', '[]', '[pandesal, sugar]', '[coffee, pandesal]']
+          answer: 0
+          optionFeedback:
+            '1': '{coffee} → {pandesal} fires and pandesal is not in the basket.'
+            '2': Sugar is already in the basket.
+            '3': Coffee is already in the basket.
+          explain: '{coffee} → {pandesal} adds pandesal; the rules ending in sugar or coffee point at items already there.'
+      - say: Here is the real `transform` on all 10 training baskets.
+        show: [train-out]
+      - say: |
+          minConfidence can be changed on the fitted model with `setMinConfidence(0.9)`; `transform` then uses the
+          new value with no refit. Basket 2, {coffee}, loses both suggestions, since its rules have 0.83 and 0.67.
+        hide: [train-out]
+        show: [c90, quirk]
+      - say: Now predict for fresh rules and baskets.
+        hide: [c90, quirk]
+        gate:
+          type: practice
+          template: transform-multi
+    takeaway: transform adds the consequents of every kept rule whose antecedent is in the basket, minus what the basket already holds.
+
+  # =================================================================== 5. ALS factors
+  - id: ratings-to-factors
+    title: Two hidden tastes per person
+    goal: Six people rated a few movies each. How can a computer guess the stars for a movie someone has not rated?
+    skills: [als-setup, als-factors]
+    data: [ratings, movies]
+    derive:
+      - { fn: ratingsGrid, in: { ratings: '@ratings' }, out: rg }
+      - { fn: factorView, in: {}, out: fv }
+      - { fn: realCell, in: { key: als.fit }, out: fit }
+      - { fn: realCell, in: { key: als.default_cols }, out: dc }
+      - { fn: realCell, in: { key: als.dot }, out: dt }
+      - { fn: predGrid, in: {}, out: pg }
+    stage:
+      - id: grid
+        widget: Matrix
+        props: { rows: '@rg.rows', cols: '@rg.cols', values: '@rg.values', rowHeader: userId, format: 1, title: 'Stars by user (rows) and movie (columns); ? = held back' }
+      - id: titles
+        widget: Text
+        region: side
+        props:
+          body: |
+            101 Kidlat Force (action) · 102 Bala at Bayan (action) · 103 Ikaw Pa Rin (romance) · 104 Tag-ulan
+            (romance) · 105 Sa Susunod (romance)
+      - id: fit-code
+        widget: Code
+        region: side
+        hidden: true
+        props: { source: '@fit.code', lang: python, title: 'The ALS estimator and fit' }
+      - id: dc-out
+        widget: Text
+        region: side
+        hidden: true
+        props:
+          body: |
+            Real run of `ALS(seed=42).fit(df_training)` (default column names):
+            {=dc.out}
+      - id: ufac
+        widget: Matrix
+        region: side
+        hidden: true
+        props: { rows: '@fv.U.rows', cols: '@fv.U.cols', values: '@fv.U.values', rowHeader: userId, format: 3, title: userFactors }
+      - id: vfac
+        widget: Matrix
+        region: side
+        hidden: true
+        props: { rows: '@fv.items.rows', cols: '@fv.items.cols', values: '@fv.items.values', rowHeader: movieId, format: 3, title: itemFactors }
+      - id: dot-out
+        widget: Text
+        hidden: true
+        props:
+          body: |
+            Real run, checking the dot product in Python:
+            {=dt.out}
+      - id: pred
+        widget: Matrix
+        hidden: true
+        props: { rows: '@pg.rows', cols: '@pg.cols', values: '@pg.values', rowHeader: userId, title: 'Every prediction ALS can make (dot products)' }
+    beats:
+      - say: |
+          Now a movie app. Each number is the stars (0.5 to 5) a user gave a movie on purpose: **explicit feedback**.
+          Users 1, 2 and 5 like the action films; users 3, 4 and 6 like the romances.
+        define: [explicit-feedback]
+      - say: |
+          The cells marked ? are held back as the **test set**, used only to check predictions at the end. The other
+          23 ratings are the **training set** that the model learns from. User 7 appears only in the test set.
+        define: [training-set, test-set]
+      - say: |
+          Spark's estimator for this is **ALS**. You tell it which columns hold the user, the item and the rating
+          with `userCol`, `itemCol` and `ratingCol`.
+        show: [fit-code]
+        define: [als]
+        gate:
+          type: predict
+          question: What happens if you leave out `userCol` and `itemCol`?
+          options:
+            - '`fit` fails: there is no column named user'
+            - ALS uses the first two columns
+            - ALS treats every row as a different user
+            - It fits, but predicts NaN everywhere
+          answer: 0
+          optionFeedback:
+            '1': ALS finds columns by name, never by position.
+            '2': It never gets that far.
+            '3': The fit fails before it learns anything.
+          explain: 'The defaults are `user` and `item`, and this DataFrame has `userId` and `movieId`.'
+      - say: |
+          The real run fails with FIELD_NOT_FOUND. With the names set, `rank=2` gives every user and every movie two
+          **latent factors**: hidden tastes ALS invents from the ratings. The number of factors is the **rank**.
+        show: [dc-out]
+        define: [latent-factor, rank]
+      - say: |
+          `regParam=0.1` sets the **regularization**, a penalty that keeps the factors small so they do not memorize
+          the 23 ratings. `maxIter=10` runs ten rounds. ALS starts from random factors; `seed=42`, a **random seed**,
+          makes the run repeatable.
+        hide: [dc-out]
+        define: [regularization, random-seed]
+      - say: |
+          The fitted model holds **userFactors** and **itemFactors**: each id with an array of 2 numbers. Every first
+          factor came out negative, which means nothing. The second factor is positive for users 3, 4, 6 and the
+          three romances.
+        hide: [fit-code, titles]
+        show: [ufac, vfac]
+        define: [user-factors, item-factors]
+      - say: |
+          To predict, multiply the matching factors and add the products: a **dot product**. The result is the
+          **predicted rating**.
+        define: [dot-product, predicted-rating]
+        gate:
+          type: predict
+          question: From the two tables, what does ALS predict for user 1 and movie 105? (2 decimal places)
+          answer: { value: 1.34, tol: 0.01 }
+          explain: '$(-1.358)(-1.778) + (-1.520)(0.705) = 2.414 - 1.072 = 1.34$.'
+      - say: |
+          The real run, checking the sum in Python, prints 1.3425139…; user 1's held-back rating was 1.5. The same
+          sum fills every cell of the grid. Now one on your own.
+        show: [dot-out, pred]
+        gate:
+          type: practice
+          template: als-dot-numeric
+    takeaway: ALS learns rank factors per user and per movie; a predicted rating is the dot product of the two arrays.
+
+  # =================================================================== 6. cold start and RMSE
+  - id: cold-start
+    title: The user nobody knows
+    goal: One test user never rated anything in training. What does that do to the prediction and to the score?
+    skills: [cold-start]
+    data: [ratings]
+    state: { rmseUpTo: 0 }
+    derive:
+      - { fn: realCell, in: { key: als.predict }, out: pr }
+      - { fn: realCells, in: { keys: [als.rmse_nan] }, out: nn }
+      - { fn: realCells, in: { keys: [als.drop, als.rmse_drop, als.drop_param] }, out: dr }
+      - { fn: rmseSheet, in: { strategy: drop, upTo: '@rmseUpTo' }, out: sh }
+    stage:
+      - id: pred-code
+        widget: Code
+        props: { source: '@pr.code', lang: python, title: 'Predict the 4 test rows' }
+      - id: pred-out
+        widget: Text
+        hidden: true
+        props: { body: '@pr.out' }
+      - id: nan-out
+        widget: Text
+        region: side
+        hidden: true
+        props: { body: '@nn.md' }
+      - id: sheet
+        widget: Matrix
+        hidden: true
+        props: { rows: '@sh.rows', cols: '@sh.cols', values: '@sh.values', rowHeader: 'user-movie', title: 'RMSE with drop, row by row' }
+      - id: player
+        widget: StepPlayer
+        region: bottom
+        hidden: true
+        props: { fn: rmseWalk, in: { strategy: drop }, roles: { sheet: sheet }, speed: 1 }
+      - id: drop-out
+        widget: Text
+        region: side
+        hidden: true
+        props: { body: '@dr.md' }
+    beats:
+      - say: |
+          `transform(df_test)` adds a `prediction` to each of the 4 test rows. But user 7 never appears in the
+          training set. That is a **cold start**: ALS learned no factors for user 7.
+        define: [cold-start]
+        gate:
+          type: predict
+          question: What prediction does user 7 get?
+          options: ['NaN', '0.0', 'The mean of all training ratings', 'The row is left out']
+          answer: 0
+          optionFeedback:
+            '1': There is no factor array to multiply, so there is no number at all.
+            '2': ALS has no fallback like a mean.
+            '3': With the default setting, the row stays.
+          explain: With no factors, there is no dot product to compute.
+      - say: |
+          The real output: **NaN**, "not a number". The other three rows get real predictions.
+        show: [pred-out]
+        define: [nan]
+      - say: |
+          To score predictions we use **RMSE**: square each miss, average the squares, take the square root. A
+          **RegressionEvaluator** with `metricName='rmse'` computes it with `evaluate(df_predict)`.
+        define: [rmse, regression-evaluator]
+        gate:
+          type: predict
+          question: What does `evaluate` return on these 4 rows?
+          options: ['`nan`', 'The RMSE of the 3 rows with predictions', 'An error about the NaN row', '`0.0`']
+          answer: 0
+          optionFeedback:
+            '1': The evaluator does not skip NaN rows by itself.
+            '2': No error is raised.
+            '3': NaN does not turn into 0.
+          explain: Any sum that includes NaN is NaN, so the mean and its root are NaN.
+      - say: |
+          The real run returns `nan`. The fix is the **coldStartStrategy** setting. Its default `'nan'` keeps such
+          rows; `'drop'` removes them before you evaluate.
+        hide: [pred-code]
+        show: [nan-out]
+        define: [cold-start-strategy]
+      - say: Before playing the walk, work out the score with user 7's row dropped.
+        show: [sheet]
+        gate:
+          type: predict
+          question: RMSE over the 3 rows that remain? (2 decimal places)
+          answer: { value: 0.17, tol: 0.006 }
+          explain: '$\sqrt{(0.157^2 + 0.055^2 + 0.247^2)/3} = \sqrt{0.0297} = 0.17$.'
+      - say: Now step through the drop and the three squared errors.
+        show: [player]
+        gate:
+          type: event
+          prompt: Play the RMSE walk.
+          target: player
+          event: done
+      - say: |
+          The real runs agree: 0.17223…, whether you call `setColdStartStrategy('drop')` on the fitted model or pass
+          `coldStartStrategy='drop'` to `ALS(...)`. Now a fresh test set.
+        show: [drop-out]
+        gate:
+          type: practice
+          template: rmse-drop-numeric
+      - say: Drop made the score clean. Did it help user 7?
+        gate:
+          type: reflect
+          prompt: '`drop` gave a clean RMSE. What does it *not* do for user 7, and what would an app still need?'
+          model: |
+            Drop only hides rows the model cannot predict, so the score is computed on users it already knows.
+            User 7 still gets no prediction and no recommendations. An app needs a fallback for new users, such as
+            popular movies, until they have ratings and the model is fitted again.
+    takeaway: A cold-start user gets NaN, and one NaN makes RMSE NaN; coldStartStrategy='drop' removes those rows before evaluating.
+
+  # =================================================================== 7. recommendations
+  - id: recommend
+    title: Top picks for everyone
+    goal: What should the app show user 1 next, and is that list ready to use as it is?
+    skills: [als-recommend]
+    data: [ratings]
+    state: { topUpTo: 0 }
+    derive:
+      - { fn: topKSheet, in: { ratings: '@ratings', user: 1, upTo: '@topUpTo' }, out: ts }
+      - { fn: realCell, in: { key: als.recs_all }, out: ra }
+      - { fn: realCell, in: { key: als.recs_schema }, out: rsch }
+      - { fn: realCells, in: { keys: [als.recs_subset, als.recs_new_user] }, out: sub }
+      - { fn: realCells, in: { keys: [als.recs_items] }, out: itm }
+    stage:
+      - id: sheet
+        widget: Matrix
+        props: { rows: '@ts.rows', cols: '@ts.cols', values: '@ts.values', rowHeader: movieId, title: 'User 1: a score for every movie' }
+      - id: player
+        widget: StepPlayer
+        region: bottom
+        hidden: true
+        props: { fn: topKWalk, in: { ratings: '@ratings', user: 1, k: 3 }, roles: { sheet: sheet }, speed: 1 }
+      - id: recs-out
+        widget: Text
+        hidden: true
+        props:
+          body: |
+            Real output of `als_trained.recommendForAllUsers(3).orderBy('userId').show(truncate=False)`:
+            {=ra.out}
+      - id: schema
+        widget: Text
+        region: side
+        hidden: true
+        props:
+          body: |
+            `recommendForAllUsers(3).printSchema()`:
+            {=rsch.out}
+      - id: sub-out
+        widget: Text
+        region: side
+        hidden: true
+        props: { body: '@sub.md' }
+      - id: items-out
+        widget: Text
+        hidden: true
+        props: { body: '@itm.md' }
+    beats:
+      - say: |
+          `recommendForAllUsers(3)` gives each user the 3 movies with the highest predicted ratings: a **top-k
+          recommendation**, with k = 3. The rated column shows that user 1 rated 101 to 104 in training.
+        define: [top-k-recommendation]
+        gate:
+          type: predict
+          question: Can a movie that user 1 already rated appear in user 1's top 3?
+          options:
+            - 'Yes: Spark scores every movie, rated or not'
+            - 'No: Spark removes rated movies first'
+            - Only if user 1 gave it 5 stars
+            - Only with coldStartStrategy set to drop
+          answer: 0
+          optionFeedback:
+            '1': Spark does no such filtering.
+            '2': Spark ignores the training ratings when it ranks.
+            '3': coldStartStrategy only affects ids missing from training.
+          explain: Spark ranks all movies by predicted rating and keeps the top k.
+      - say: Count along. Score all five movies for user 1, then sort.
+        show: [player]
+        gate:
+          type: event
+          prompt: Play the scoring.
+          target: player
+          event: done
+      - say: |
+          The real output. User 1's list is 102, 101, 104, all already rated. Across all six users, 16 of the 18
+          slots are movies the user rated. Filter those out yourself, and ask for a bigger k so enough remain.
+        show: [recs-out]
+      - say: Each row holds an array of structs, `{movieId, rating}`, best first.
+        show: [schema]
+      - say: |
+          `recommendForUserSubset(users, 3)` does the same for only the users in a DataFrame you pass. What about
+          user 7, who was never in training?
+        hide: [schema]
+        gate:
+          type: predict
+          question: What does `recommendForUserSubset` return for user 7?
+          options: ['No row at all', 'The 3 most popular movies', 'Three movies rated NaN', 'An error: unknown user']
+          answer: 0
+          optionFeedback:
+            '1': Spark has no popularity fallback.
+            '2': Without factors, there is nothing to score.
+            '3': Spark raises no error; the user is just missing.
+          explain: User 7 has no factor array, so there is nothing to rank.
+      - say: |
+          The real runs: two full lists, then an empty table for user 7. `recommendForAllItems(2)` turns it around:
+          for each movie, the 2 users with the highest predicted rating.
+        show: [sub-out, items-out]
+        hide: [recs-out]
+      - say: Your turn with fresh factors.
+        hide: [sub-out, items-out]
+        gate:
+          type: practice
+          template: topk-mcq
+    takeaway: recommendForAllUsers ranks every item by predicted rating, already-rated ones included; unknown users get no row.
+
+  # =================================================================== 8. implicit feedback
+  - id: implicit
+    title: When nobody gives stars
+    goal: The app only knows how many times each person pressed play. Can ALS still recommend?
+    skills: [als-setup]
+    data: [views]
+    derive:
+      - { fn: implicitGrid, in: { views: '@views' }, out: ig }
+      - { fn: realCells, in: { keys: [als.implicit] }, out: imp }
+      - { fn: realCells, in: { keys: [als.implicit_alpha] }, out: a40 }
+      - { fn: realCells, in: { keys: [als.nonneg] }, out: nn }
+    stage:
+      - id: grid
+        widget: Matrix
+        props: { rows: '@ig.rows', cols: '@ig.cols', values: '@ig.values', rowHeader: userId, format: 0, title: 'Times played (blank = never)' }
+      - id: imp-out
+        widget: Text
+        region: side
+        hidden: true
+        props: { body: '@imp.md' }
+      - id: a40-out
+        widget: Text
+        region: side
+        hidden: true
+        props: { body: '@a40.md' }
+      - id: nn-out
+        widget: Text
+        region: side
+        hidden: true
+        props: { body: '@nn.md' }
+    beats:
+      - say: |
+          Often nobody rates anything. The app only knows how many times each user played each movie:
+          **implicit feedback**. A blank means never played, which is not the same as disliked.
+        define: [implicit-feedback]
+      - say: |
+          `implicitPrefs=True` makes ALS aim for a preference of 1 on every played pair and 0 elsewhere. It trusts a
+          pair more the more it was played: the **confidence weight** is $c = 1 + \alpha r$, where $r$ is the count
+          and α ("alpha") is a setting.
+        define: [implicit-confidence]
+        gate:
+          type: predict
+          question: With `alpha=1.0`, user 3 played movie 103 six times. What is c?
+          answer: { value: 7 }
+          explain: '$c = 1 + 1.0 \times 6 = 7$.'
+      - say: The model is fitted with `ratingCol='views'`. Before looking at the run, think about what comes out.
+        gate:
+          type: predict
+          question: What will `transform` predict for user 3 and movie 103?
+          options: ['A score near 1', 'About 6, the number of plays', 'A star rating near 5', 'NaN']
+          answer: 0
+          optionFeedback:
+            '1': The model predicts preference, not counts.
+            '2': There are no stars in this data.
+            '3': User 3 and movie 103 are both in training.
+          explain: Implicit ALS fits preferences of 1 for played pairs, so its predictions sit near 1.
+      - say: |
+          The real run: scores near 1 for played pairs, lower for pairs played once (user 1 and movie 104 get 0.59).
+          Two scores are above 1, so these are not probabilities either.
+        show: [imp-out]
+      - say: |
+          `alpha=40` trusts the counts far more, so every played pair is pushed close to 1, even user 1's single view
+          of movie 104.
+        hide: [imp-out]
+        show: [a40-out]
+      - say: |
+          One more setting, for the star-ratings model: `nonnegative=True` forces every factor to be 0 or more. In
+          the real run every movie's first factor became exactly 0.
+        hide: [a40-out]
+        show: [nn-out]
+      - say: Your turn with the confidence weight.
+        hide: [nn-out]
+        gate:
+          type: practice
+          template: implicit-conf-numeric
+      - say: How would you check such a model?
+        gate:
+          type: reflect
+          prompt: Why is RMSE against the view counts a poor way to check an implicit ALS model?
+          model: |
+            An implicit model predicts preference scores near 0 or 1, not counts. Comparing a score of 0.99 with 6
+            views gives a big error even when the model is right that the user likes the movie. Check it instead by
+            whether the items users go on to play rank high in their recommendations.
+    takeaway: With implicitPrefs=True, ALS predicts preference scores near 1 for liked items, weighted by c = 1 + αr; they are not counts or stars.
