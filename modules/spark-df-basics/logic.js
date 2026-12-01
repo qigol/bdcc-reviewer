@@ -3401,6 +3401,74 @@ export default function register(sdk) {
     };
   }
 
+  // ---------------------------------------------------------------- mock exam (exam.yaml)
+  // One seed, one story: a subset of the twelve real trips, 6 columns in file order, and one money column that a
+  // teammate's schema wrongly declares INT. Every exam template calls examData(rng) first and returns its storyKey.
+  const EX_COLS = ['VendorID', 'store_and_fwd_flag', 'PULocationID', 'trip_distance', 'fare_amount', 'tip_amount'];
+  const EX_WRONG = ['fare_amount', 'tip_amount', 'trip_distance'];
+  function examData(rng) {
+    for (let tries = 0; tries < 2000; tries++) {
+      const k = rng.pick([6, 7]);
+      const idx = rng.sample(range(NROWS), k).sort((a, b) => a - b);
+      const w = rng.pick(EX_WRONG);
+      const text = csvText(idx, EX_COLS);
+      const ddl = EX_COLS.map((c) => c + ' ' + (c === w || ['VendorID', 'store_and_fwd_flag', 'PULocationID'].includes(c) ? 'INT' : 'DOUBLE')).join(', ');
+      const t = dfReadCsv(text, { header: true, schema: ddl });
+      const flagNulls = dfCount(dfFilter(t, { col: 'store_and_fwd_flag', op: 'isNull' }));
+      const wNulls = dfCount(dfFilter(t, { col: w, op: 'isNull' }));
+      if (wNulls < 1 || wNulls > k - 2) continue;
+      const dw = dfCollect(dfDescribe(t, [w]));
+      const wKept = Number(dw.find((r) => r.summary === 'count')[w]);
+      const wMean = Number(dw.find((r) => r.summary === 'mean')[w]);
+      const wSum = dfCollect(dfAgg(t, [{ fn: 'sum', col: w, alias: 's' }]))[0].s;
+      const ti = dfReadCsv(text, { header: true, inferSchema: true });
+      const wAll = dfCollect(dfAgg(ti, [{ fn: 'mean', col: w, alias: 'm' }]))[0].m;
+      const wWrongMean = wSum / k;
+      if (Math.abs(wAll - wMean) < 0.02 || Math.abs(wWrongMean - wMean) < 0.02) continue;
+      // describe on the all-string read vs the inferSchema read, fare_amount
+      const ts = dfReadCsv(text, { header: true });
+      const dsT = dfCollect(dfDescribe(ts, ['fare_amount']));
+      const dsN = dfCollect(dfDescribe(ti, ['fare_amount']));
+      const g = (d, s) => d.find((r) => r.summary === s).fare_amount;
+      const textMin = g(dsT, 'min'), textMax = g(dsT, 'max'), numMin = Number(g(dsN, 'min')), numMax = Number(g(dsN, 'max'));
+      if (Number(textMin) === numMin || Number(textMax) === numMax || Number(textMin) === numMax || Number(textMax) === numMin) continue;
+      const fareMean = Number(g(dsT, 'mean'));
+      const fareSum = dfCollect(dfAgg(ti, [{ fn: 'sum', col: 'fare_amount', alias: 's' }]))[0].s;
+      return {
+        idx, k, w, text, ddl, flagNulls, wNulls, wKept, wMean, wSum, wAll, wWrongMean,
+        textMin, textMax, numMin, numMax, fareMean, fareSum,
+        wNullList: castColumn(w, 'INT', idx).filter((c) => c.value === null).map((c) => c.raw).join(', '),
+        storyKey: idx.join('.') + '|' + w,
+      };
+    }
+    throw new Error('examData: no draw');
+  }
+  function examQ({ rng }) {
+    const d = examData(rng);
+    const fence = (s) => '```python\n' + s + '\n```';
+    return {
+      vars: {
+        storyKey: d.storyKey, k: d.k, lines: d.k + 1, nCols: EX_COLS.length, w: d.w,
+        block: dfToTextBlock(d.text.replace(/\n$/, '')),
+        table: rawTable(d.idx, EX_COLS),
+        ddl: d.ddl, ddlBlock: fence('schema = "' + d.ddl + '"\ntrips = spark.read.csv(path, header=True, schema=schema)'),
+        flagNulls: d.flagNulls, wNulls: d.wNulls, wKept: d.wKept, wMean: d.wMean, wSum: d.wSum, wAll: d.wAll,
+        wWrongMean: d.wWrongMean, wNullList: d.wNullList,
+        textMin: Number(d.textMin), textMax: Number(d.textMax), textMinStr: d.textMin, textMaxStr: d.textMax,
+        numMin: d.numMin, numMax: d.numMax, fareMean: d.fareMean, fareSum: d.fareSum,
+      },
+      misconceptions: [
+        { var: 'lines', for: 'k', feedback: 'With `header=True` the first line holds the names, so it is not a row.' },
+        { var: 'k', for: 'wKept', feedback: '`describe` counts only the values that are not NULL. The values with a decimal point became NULL.' },
+        { var: 'wWrongMean', for: 'wMean', feedback: 'You divided by every row. NULLs are left out of the mean, not counted as zero.' },
+        { var: 'wAll', for: 'wMean', feedback: 'That is the mean of every value in the file. With INT, the values with a decimal point became NULL first.' },
+        { var: 'numMax', for: 'textMax', feedback: 'That is the largest number. On a text column `max` compares characters, first characters first.' },
+        { var: 'numMin', for: 'textMin', feedback: 'That is the smallest number. On a text column `min` compares characters, first characters first.' },
+        { var: 'textMax', for: 'numMax', feedback: 'That is the text maximum. With `inferSchema=True` the column is `double`, so `max` compares numbers.' },
+      ],
+    };
+  }
+
   return {
     fns: {
       readTaxi, rawCsv, describeTaxi, pandasTaxi, flagCheck, failfastCheck, runCells, typeOf, vendorFlagTable, pickupRange, taxiFromDataset,
@@ -3409,7 +3477,7 @@ export default function register(sdk) {
       fullRead, fullFlag, fullFailfast, fullDescribe, fullChecks,
     },
     generators: {
-      runOrderQ, headerCountQ, showRowsQ, stringMaxQ, nullCountQ, meanQ, describeNullQ, describeTextQ, wrongSchemaQ, stddevQ, flagShareQ, typeOfQ,
+      runOrderQ, headerCountQ, showRowsQ, stringMaxQ, nullCountQ, meanQ, describeNullQ, describeTextQ, wrongSchemaQ, stddevQ, flagShareQ, typeOfQ, examQ,
     },
   };
 }

@@ -167,3 +167,69 @@ Totals: 10 scenes, 83 beats; predict in every scene (17 in all, 10 with options)
 ## Session checks
 - Session 3 check (ported cell 119): `clash-why-mcq` (why `round` fails after `import *`, how `F.` prevents it), `code-and-fix` (fix the `and` line), `code-tiebreak` (fix the order of tied zones). The prompts no longer carry a "Session N check" label (the other modules' check templates have none); this mapping is the record.
 - Session 4 check (ported cell 144): `lazy-mcq` (why `select("PULocatonID")` runs and where the error appears), `traceback-part-multi` (the two parts of a traceback to read first), `code-typeerror-fix` (two correct versions of `filter("total_amount" > 1000)`).
+
+## Revision 2026-12-01 (v1.4.0, exam audit)
+Audit of every learner-visible claim against the original notebook (cells 53–74 and the `explain` cells) and real Spark, before the 2026-12-04 final exam.
+
+**Cell numbers.** The original notebook now holds the Problem 1 timing table and its answer as cells 95–96. The `explain` markdown and code cells cited above as "original 97–98" are therefore now **cells 99–100**; cell 97 is "End of section for Problem 1" and cell 98 is "## Persistence". Read every "original 97/98" above as 99/100 (errata "Cell 97" → 99, "Cell 98" → 100). The content is unchanged, and learner-facing text cites headings only, so nothing learner-visible moves.
+
+**New real runs.** Runtime: PySpark 4.0.5, **classic** Spark (not Spark Connect), `local[4]`, ANSI on, OpenJDK 17, Linux (WSL), shared recording harness, 2026-12-01. Probes `u11/probe1` and `u11/probe3` are scratch files outside the repo; taxi12 was rebuilt byte for byte from the module's CSV. The 4.0.1 Spark Connect outputs in `REAL` are unchanged. No new output text was pasted: the results are described in words.
+- On classic Spark a misspelled name raises **on the transformation's own line**. `trips.select("PULocatonID")`, `trips.filter(F.col("fare_amt") > 10)`, `trips.orderBy("fare_amt")`, `trips.withColumn("double_fare", F.col("fare_amt") * 2)` and `trips["PULocatonID"]` each raised `AnalysisException [UNRESOLVED_COLUMN.WITH_SUGGESTION]` on line 1, with the same "Did you mean" lists. The failing `select` ran 0 jobs: a name check, with no data read.
+- `trips.groupBy("PULocatonID")` did **not** raise on its own line on classic; the next line, `.count()`, did.
+- Case-insensitive names hold on classic too: `select("PULocationId").show(3)` prints a `PULocationId` header.
+
+**Fix.** The module taught the Spark Connect timing (most names checked at the action; `groupBy`, `[]` and `.` at once) partly as a general Spark fact. On classic Spark (the original lab's `.master("local[*]")`, and a likely frame for exam questions) that timing is reversed, both for `select`/`filter`/`orderBy` and for `groupBy`. Lazy evaluation of the *work* holds on both. Changes:
+- Scene `shopping-list`: the closing rule beat now says "On Spark Connect…" and adds the classic contrast from the real run; the takeaway is hedged. The beat count stays at 10.
+- Section `lazy-plan`: step 2 narration hedged; a new pitfall on the classic timing; the examTip names both.
+- Glossary: `lazy-evaluation` gains a `long` ("lazy is about running, not checking"); the `spark-connect` long adds the classic contrast.
+- Quiz prompts now name Spark Connect or the Databricks notebook: `lazy-mcq` (and both variants), `lazy-order`, `lazy-line-numeric`, `eager-mcq` (its explanation adds the classic reversal), `lazy-two-tier` (its feedback names classic), `lazy-explain` (model and checklist) and `debug-chain-hand`. Their answers are unchanged and right for Spark Connect.
+- New template `classic-vs-connect-mcq` (its variant asks which line raises on classic).
+- The application explainBack rubric line on `tip_amont` is hedged to Spark Connect.
+- `and-find-error`: "₱500" → "a fare over 500 dollars", because the taxi data is in US dollars everywhere else.
+
+**Checked and correct (no change).** Imports and the wildcard clash (the round/max/sum errors), the select and describe outputs, freqItems support and the explode chain, groupBy counts and hash order, tie-break orders, cast-to-float artifacts, the filter counts (7, 5, 6, 3), `&`/`|`/`~` and the `and` error, the GroupedData error, the missing `return`, traceback reading, the error zoo, `dir`/`help`/`where`/`date_trunc`, and the application numbers. The three misconception lints (`top-zone-numeric`, `lazy-line-numeric`, `debug-chain-hand`) predate this audit. The answer is checked first, so no answer is graded wrong; they are left for a generator pass.
+
+**Lesson multiple choice.** No predict gate or application decision was added or reordered, so the position spread is unchanged.
+
+## Revision 2026-12-01 (v1.5.0, mock exam)
+`exam.yaml`, "Final mock: filters, groups, imports and errors" (40 min, 47 points), for the mixed BDCC final. There is
+no `coding` section, because the browser cannot run PySpark.
+- **One draw.** `examData(rng)` (logic.js) picks 7 to 9 of the twelve trips and a fare cut-off `x` from their fares, and
+  redraws until:
+  - `>` and `>=` differ, and `>`, `&` and `|` give three different counts;
+  - the busiest zones tie, so the tie-break decides row 1;
+  - some, but not all, zones have at least 2 trips.
+
+  It then picks one misspelling (in `groupBy`, `orderBy` or `filter`) in a fixed six-cell notebook: read, `groupBy`,
+  `.count()`, `orderBy`, `filter(F.col("count") >= 2)`, `show()`. `storyKey` = row indices + `x` + typo kind. The story
+  and the three case templates use the one generator `examQ`.
+- **Where the typo raises.**
+  - Spark Connect: the existing `failLine` model, built from the real Spark 4.0.1 Connect runs (`m2x.wait.*`). A
+    `groupBy` typo raises on its line (cell 2); an `orderBy` or `filter` typo raises at `show()` (cell 6). The notebook
+    avoids the unmodelled cases (a `groupBy` or `[]` after a broken plan).
+  - Classic Spark: the new `classicFailLine`, from real runs on this exact notebook (PySpark 4.0.5 classic,
+    `u11/probe4`). A `groupBy` typo raises at `.count()` (cell 3); `orderBy` and `filter` typos raise on their own lines
+    (cells 4 and 5).
+  - The two lines always differ.
+  - A local Spark Connect session could not be started in the shared runtime (grpcio is not installed, and installing
+    it was not permitted), so the Connect answers rest on the recorded 4.0.1 runs.
+- **Counts and tables** come from the shared engine (`dfFilter`, `sortCounts`, `dfShowBlock`), the same engine that
+  reproduces the real 4.0.1 outputs (84 examples).
+- **Problems.**
+  - p1 `exam-d1-filter`: `>`, `&`, `|`, and the `and` error.
+  - p2 `exam-d2-group`: number of rows, a zone's count, the tie-broken first row, and why ties need a second key.
+  - p3 `exam-d3-typo`: Spark Connect line, classic line, and rows after the fix.
+  - p4:
+    - `exam-d4-imports` (static hand-calc, classic: `from builtins import round` before the star import is undone by
+      it; cell 3 fails, cell 5 prints 4.6, cell 6's `max` fails; real runs, probe4);
+    - `exam-d4-classic-round` (classic: `PySparkTypeError [NOT_COLUMN_OR_STR]`, against Connect's bare
+      `AssertionError`, recorded in `m2.wildcard.round`);
+    - `classic-vs-connect-mcq`;
+    - `exam-d4-identify` (code-fill: `desc`, `where`, `explain`).
+- **Runtime labels.** Every prompt opens with its runtime; `exam-d3-typo` asks for both runtimes.
+- **Hand-checked, seed 1.** Trips 1, 4, 5, 9, 10, 11, 12, x = 4: `>` 6, `>=` 7, `&` 3, `|` 7. Zones 7 and 74 tie at 2,
+  and the tie-break puts zone 7 first. The `orderBy` typo raises at cell 6 on Connect and at cell 4 on classic; 2 busy
+  zones.
+- **Shared baseline.** `apps/server/test/baseline/host-outputs.json` pins every generator's digest, so the new `examQ`
+  fails `hostEquivalence` until the baseline is re-recorded. Every generator that existed before still matches it
+  exactly (checked).

@@ -300,14 +300,14 @@ templates:
     optionFeedback:
       0: "Yes: `show()` needs rows, so Spark does the work."
       1: "Yes: `count()` needs every row counted."
-      2: "The read cell only describes the table; nothing is read yet."
+      2: "The read cell only describes the table; no trips are read yet (classic Spark looks at the names line here, nothing more)."
       3: "Column names only need the file's header line, so no real work is done."
       4: "Yes: any `show()`, whatever its options, is an action."
     hints:
       - An action returns a result that needs the trips themselves, not only their names.
     explanation: |
       `show()` and `count()` are [[action|actions]]: Spark reads the data and does the work. The read cell itself reads
-      nothing yet, and `trips.columns` only asks Spark for the names, which needs only the file's names line.
+      no trips, and `trips.columns` only asks Spark for the names, which needs only the file's names line.
 
   - id: code-show-vertical
     type: code-fill
@@ -578,8 +578,9 @@ templates:
     hints:
       - 'Open the "Data Source Option" page and read the row for `mode`.'
     explanation: |
-      `FAILFAST` turns a [[silent-null|silent null]] into a loud error. The read line itself succeeds; the first [[action|action]],
-      `show()`, fails with `[FAILED_READ_FILE.NO_HINT]`. The reason, `For input string: "N"`, appears in the
+      `FAILFAST` turns a [[silent-null|silent null]] into a loud error. The read line itself succeeds, and `count()`
+      still returns 12 because it converts no values. The first [[action|action]] that converts them, `show()`, fails
+      with `[FAILED_READ_FILE.NO_HINT]`. The reason, `For input string: "N"`, appears in the
       `Caused by:` lines further down the full error.
 
   - id: code-ddl-fix
@@ -957,6 +958,115 @@ templates:
     explanation: |
       `limit(10)` keeps 10 rows in Spark. `toPandas()` then copies only those 10 into your notebook as a [[pandas]] table.
 
+  # ------------------------------------------------------------------ added in the 2026-12-01 audit (original-lab content)
+  - id: cluster-manager-mcq
+    type: mcq
+    skills: [spark-session]
+    difficulty: 1
+    tags: [term]
+    lessonRef: { tab: intuition, id: kitchen }
+    prompt: 'Which part of a Spark setup hands out the cluster''s computers and memory to a job, and can be Hadoop YARN or Kubernetes?'
+    options:
+      - The cluster manager
+      - The driver
+      - An executor
+      - 'The SparkSession, `spark`'
+    answer: 0
+    optionFeedback:
+      '1': The driver plans the job and asks the cluster manager for computers; it does not own them.
+      '2': An executor runs tasks on the computer it was given. It does not hand computers out.
+      '3': The session carries your commands to Spark. It does not manage machines.
+    hints:
+      - Think of the restaurant manager who decides which cooks work a shift.
+    explanation: |
+      The [[cluster-manager|cluster manager]] allocates the cluster's resources. Spark works with its own Standalone
+      manager, Hadoop YARN or Kubernetes. In local mode, `.master("local[*]")`, there is none: the [[driver]] and the
+      executor work run as threads inside one program on your own computer.
+    variants:
+      - prompt: 'The original lab started Spark with `SparkSession.builder.master("local[*]").getOrCreate()`. What does `local[*]` mean?'
+        options:
+          - Run Spark on this one computer, with one worker thread per processor core
+          - Connect to every computer on the local network
+          - Run on Databricks serverless compute
+          - Use exactly one processor core
+        answer: 0
+        optionFeedback:
+          1: Local mode never leaves your computer.
+          2: Databricks chooses its own machines; the course notebook leaves `.master` out.
+          3: 'That is `local` or `local[1]`. The `*` means all cores.'
+        explanation: 'In local mode the driver and the executor work share one program (one JVM) on your computer, as threads; `*` uses every core.'
+
+  - id: partition-order-mcq
+    type: mcq
+    skills: [show-inspect]
+    difficulty: 2
+    tags: [intuition]
+    lessonRef: { tab: intuition, id: show-and-count }
+    prompt: 'You run `trips.show(3)` twice on the three monthly files and the first rows differ. Why?'
+    options:
+      - 'The table is split into partitions, and no partition is promised to come first, so "the first rows" can change'
+      - 'The data changed between the two runs'
+      - '`show()` picks random rows on purpose'
+      - 'The second `show()` skipped the rows the first one printed'
+    answer: 0
+    optionFeedback:
+      '1': The files did not change. Only which chunk of rows Spark read first did.
+      '2': '`show()` is not random: it prints the first rows it gets, and which rows those are is not fixed.'
+      '3': Each `show()` starts again from scratch; it remembers nothing.
+    hints:
+      - How does Spark split a big table so many executors can work at once?
+    explanation: |
+      Spark splits a [[dataframe|DataFrame]] into [[partition|partitions]] that executors read at the same time. The
+      "first" rows are the first rows of whichever partition comes first, and that is not fixed. Sort the rows when
+      order matters.
+
+  - id: structtype-mcq
+    type: mcq
+    skills: [ddl-schema]
+    difficulty: 2
+    tags: [code]
+    lessonRef: { tab: math-code, id: ddl-schema }
+    prompt: 'The original lab writes the schema as a StructType before it shows the DDL string. Which StructType entry means the same as `fare_amount FLOAT` in the DDL string?'
+    options:
+      - '`StructField("fare_amount", FloatType())`'
+      - '`StructField(FloatType(), "fare_amount")`'
+      - '`StructType("fare_amount", FLOAT)`'
+      - '`fare_amount = FloatType()`'
+    answer: 0
+    optionFeedback:
+      '1': The name comes first, then the type.
+      '2': 'StructType holds the whole list of fields; each column is one StructField. FLOAT is DDL text, not a Python type.'
+      '3': 'That only makes a Python variable; Spark never sees it as part of a schema.'
+    hints:
+      - One StructField per column, inside the StructType's list. What goes first?
+    explanation: |
+      `StructType([StructField(name, type), ...])` lists one field per column, in the file's order, just like the
+      [[ddl-schema-string]]. A full StructType and the matching DDL string give exactly the same [[schema]] (real run).
+      The DDL string is shorter, which is why the lab calls it more convenient.
+
+  - id: create-dataframe-mcq
+    type: mcq
+    skills: [pandas-describe]
+    difficulty: 1
+    tags: [code]
+    lessonRef: { tab: math-code, id: limit-topandas }
+    prompt: 'You have a small pandas table `pdf`. Which line turns it into a Spark DataFrame?'
+    options:
+      - '`spark.createDataFrame(pdf)`'
+      - '`pdf.toPandas()`'
+      - '`spark.read.csv(pdf)`'
+      - '`pdf.toSpark()`'
+    answer: 0
+    optionFeedback:
+      '1': '`toPandas()` goes the other way, from Spark to pandas, and is a Spark DataFrame method.'
+      '2': '`spark.read.csv` reads files from a path, not a table already in memory.'
+      '3': pandas has no `toSpark()` method.
+    hints:
+      - The SparkSession creates DataFrames. Which of its commands takes data you already hold?
+    explanation: |
+      `spark.createDataFrame(pdf)` copies a [[pandas]] table into Spark; `toPandas()` copies a Spark table into
+      pandas. Only use `toPandas()` on small results, such as `limit(10)` or a `describe()` summary.
+
   # ------------------------------------------------------------------ new formats (find-error, case, two-tier, explain, Parsons)
   - id: schema-find-error
     type: find-error
@@ -965,19 +1075,19 @@ templates:
     difficulty: 2
     tags: [code]
     lessonRef: { tab: math-code, id: ddl-schema }
-    prompt: This cell reads the trips with a schema, then counts the flagged trips, but the count comes out as 0 although the file has `Y` flags. Click the line with the mistake.
+    prompt: 'This cell reads the 12 lesson trips with a schema of all 10 columns, in the file''s order. It then counts the trips whose flag holds a value (`isNotNull()` keeps the rows where the value is not NULL). Every trip in the file has a flag, `N` or `Y`, yet the count comes out as 0. Click the line with the mistake.'
     steps:
-      - 'schema = "VendorID INT, PULocationID INT, fare_amount DOUBLE, store_and_fwd_flag INT"'
+      - 'schema = "VendorID INT, lpep_pickup_datetime TIMESTAMP, store_and_fwd_flag INT, PULocationID INT, DOLocationID INT, passenger_count INT, trip_distance DOUBLE, fare_amount DOUBLE, tip_amount DOUBLE, total_amount DOUBLE"'
       - 'trips = spark.read.csv(f"{BASE}/lessons/taxi12.csv", header=True, schema=schema)'
-      - 'flagged = trips.filter(F.col("store_and_fwd_flag").isNotNull())'
+      - 'flagged = trips.filter(trips.store_and_fwd_flag.isNotNull())'
       - 'flagged.count()'
     wrong: 0
     stepFeedback:
       1: Reading with header=True and a schema is fine once the schema itself is right.
-      2: Filtering non-null flags is reasonable; the flags are null because of an earlier line.
+      2: Keeping the rows with a flag is the right test; the flags are NULL because of an earlier line.
       3: The count just reports what the filter kept.
     hints: [What happens when Spark casts the text Y to INT?]
-    explanation: 'The flag holds N or Y, so declaring it INT makes every value a silent NULL and the filter keeps nothing. Declare `store_and_fwd_flag STRING`.'
+    explanation: 'The flag holds N or Y, so declaring it INT makes every value a silent NULL and the filter keeps nothing (real run: 0). Declare `store_and_fwd_flag STRING` and the count is 12.'
 
   - id: header-case
     type: case
@@ -1033,7 +1143,7 @@ templates:
       1: The data isn't read until an action asks for a result.
       2: show() prints 20 rows by default, but the read cell doesn't show anything.
     reasonFeedback:
-      1: Nothing is cached unless you ask for it, and nothing is read yet.
+      1: Nothing is cached unless you ask for it, and no rows are read yet.
       2: The read cell returns a DataFrame description and prints nothing.
     hints: [Which commands make Spark do the work?]
     explanation: The read is planned, not run; the first action reads the rows.
@@ -1185,7 +1295,7 @@ templates:
     hints: [What type does a plain CSV read give each column?]
     explanation: As text, "100" sorts before "9". Read with inferSchema or a schema to get numbers.
     variants:
-      - prompt: '`describe("price")` shows mean 245.3 but min "1,250" and max "99". What should you do?'
+      - prompt: '`describe("price")` shows mean 245.3 but min "1250" and max "99". What should you do?'
         options:
           - Read price as a number (inferSchema or a schema) and describe again
           - Trust min and max; they come from Spark
@@ -1209,3 +1319,241 @@ templates:
           2: Duplicates are still counted.
           3: There's one header line.
         explanation: count counts non-null values, so 20 are missing or unreadable.
+
+  # ------------------------------------------------------------------ mock exam (exam.yaml); one data draw: examQ
+  - id: exam-b1-read
+    type: case
+    skills: [read-csv, show-inspect]
+    difficulty: 3
+    tags: [application]
+    generator: examQ
+    lessonRef: { tab: math-code, id: read-csv }
+    prompt: |
+      **Runtime:** classic Spark, as in the course lab (`.master("local[*]")`). Spark Connect on Databricks gives the
+      same answers here.
+
+      The file at `path` holds exactly these lines:
+
+      {=block}
+    parts:
+      - type: numeric
+        prompt: 'What does `spark.read.csv(path, header=True).count()` return?'
+        answer: { var: k, tol: 0 }
+        hints: ['Count the lines, then decide what the first line is.']
+        explanation: 'The file has {=lines} lines: the names line and {=k} trips. With `header=True` the names line is not a row: **{=k}**.'
+      - type: numeric
+        prompt: 'What does `spark.read.csv(path).count()` return, with no `header` option?'
+        answer: { var: lines, tol: 0 }
+        hints: ['Spark''s default is no header.']
+        explanation: 'Without a header the names line is read as data, so every line is a row: **{=lines}**.'
+      - type: numeric
+        prompt: 'With `header=True`, how many names does `trips.columns` list?'
+        answer: { var: nCols, tol: 0 }
+        explanation: 'One name per comma-separated field of the first line: **{=nCols}**.'
+      - type: mcq
+        prompt: 'With no `header` option, what does Spark call the first column?'
+        options: ['`_c0`', '`VendorID`', '`c1`', '`0`']
+        answer: 0
+        explanation: 'Without a header Spark makes up the names `_c0`, `_c1`, … and the names line becomes a row of data.'
+    hints:
+      - '`header=True` turns the first line into column names.'
+    explanation: |
+      With `header=True`: {=k} rows and {=nCols} named columns. Without it: {=lines} rows, columns named `_c0`, `_c1`,
+      …, and the names line sits in the data as an ordinary row.
+
+  - id: exam-b2-schema
+    type: case
+    skills: [ddl-schema, silent-nulls]
+    difficulty: 3
+    tags: [application]
+    generator: examQ
+    lessonRef: { tab: math-code, id: ddl-schema }
+    prompt: |
+      **Runtime:** classic Spark, as in the course lab, with the default read mode (PERMISSIVE). Spark Connect on
+      Databricks gives the same answers here.
+
+      The file holds these {=k} trips (values exactly as written in the file):
+
+      {=table}
+
+      A teammate reads it with this schema, which lists all {=nCols} columns in the file's order:
+
+      {=ddlBlock}
+    parts:
+      - type: numeric
+        prompt: 'How many NULLs does `trips.show()` print in the `store_and_fwd_flag` column?'
+        answer: { var: flagNulls, tol: 0 }
+        hints: ['Which letters fit a whole-number type?']
+        explanation: 'No letter can be cast to INT, so every flag becomes NULL with no error: **{=flagNulls}**.'
+      - type: numeric
+        prompt: 'How many NULLs does it print in `{=w}`?'
+        answer: { var: wNulls, tol: 0 }
+        hints: ['INT holds whole numbers only. Which values have a decimal point?']
+        explanation: 'The values {=wNullList} have a decimal point, so they do not fit INT and become NULL: **{=wNulls}**.'
+      - type: numeric
+        prompt: 'What `count` does `trips.describe("{=w}").show()` print?'
+        answer: { var: wKept, tol: 0 }
+        explanation: '`describe` counts the values that are not NULL: {=k} − {=wNulls} = **{=wKept}**.'
+      - type: numeric
+        prompt: 'What `mean` does it print? Give 2 decimals.'
+        answer: { var: wMean, tol: 0.01 }
+        hints: ['Add only the values that survived, then divide by how many there are.']
+        explanation: 'The surviving values add up to {=wSum}, and {=wSum} ÷ {=wKept} = **{=wMean|2}**. Dividing by all {=k} rows would give {=wWrongMean|2}.'
+    hints:
+      - Two declared types do not fit some values. Find them first.
+    explanation: |
+      Spark trusts the schema. Every flag and every `{=w}` value with a decimal point become silent NULLs. `count()`
+      still counts {=k} rows, but `describe("{=w}")` sees only {=wKept} values, with mean {=wMean|2}.
+
+  - id: exam-b3-describe
+    type: case
+    skills: [schema-types, pandas-describe]
+    difficulty: 3
+    tags: [application]
+    generator: examQ
+    lessonRef: { tab: intuition, id: describe-and-pandas }
+    prompt: |
+      **Runtime:** classic Spark, as in the course lab. Spark Connect on Databricks gives the same answers here.
+
+      The same {=k} trips (values exactly as written in the file):
+
+      {=table}
+
+      First you read the file with `header=True` only, so every column is a string, and run
+      `trips.describe("fare_amount").show()`.
+    parts:
+      - type: numeric
+        prompt: 'What `mean` does it print? Give 2 decimals.'
+        answer: { var: fareMean, tol: 0.01 }
+        explanation: 'For `mean` Spark converts the text to numbers: {=fareSum} ÷ {=k} = **{=fareMean|2}**.'
+      - type: numeric
+        prompt: 'What `min` does it print? Type the value.'
+        answer: { var: textMin, tol: 0.0001 }
+        hints: ['On a string column `min` compares characters, first characters first, like words in a dictionary.']
+        explanation: 'As text, "{=textMinStr}" sorts first, so `min` prints **{=textMinStr}**, although the smallest fare is {=numMin}.'
+      - type: numeric
+        prompt: 'What `max` does it print? Type the value.'
+        answer: { var: textMax, tol: 0.0001 }
+        explanation: 'As text, "{=textMaxStr}" sorts last, so `max` prints **{=textMaxStr}**, although the largest fare is {=numMax}.'
+      - type: numeric
+        prompt: 'You read the file again with `header=True, inferSchema=True`. What `max` does `describe("fare_amount")` print now?'
+        answer: { var: numMax, tol: 0.0001 }
+        explanation: 'Now `fare_amount` is `double`, so `max` compares numbers: **{=numMax}**.'
+    hints:
+      - '`count`, `mean` and `stddev` treat the text as numbers; `min` and `max` compare the text.'
+    explanation: |
+      On the string read, mean {=fareMean|2}, min "{=textMinStr}" and max "{=textMaxStr}" (text order). With inferSchema the
+      fares are numbers: min {=numMin}, max {=numMax}.
+
+  - id: exam-b4-failfast
+    type: mcq
+    skills: [silent-nulls, ddl-schema]
+    difficulty: 2
+    tags: [code]
+    lessonRef: { tab: intuition, id: fail-loudly }
+    prompt: |
+      **Runtime:** classic Spark, as in the course lab (the same happens on Spark Connect). A schema declares
+      `store_and_fwd_flag INT`, but the file holds `N` and `Y`. Three cells run in order:
+
+      ```python
+      trips = spark.read.csv(path, header=True, schema=schema, mode="FAILFAST")   # cell 1
+      trips.count()                                                                # cell 2
+      trips.show()                                                                 # cell 3
+      ```
+
+      Which cell is the first to raise an error?
+    options:
+      - 'Cell 3, `trips.show()`'
+      - 'Cell 1, the read'
+      - 'Cell 2, `trips.count()`'
+      - 'None: FAILFAST only prints a warning'
+    answer: 0
+    optionFeedback:
+      '1': The read only sets up the table; FAILFAST fails when values are converted.
+      '2': '`count()` converts no values, so it returns the row count (real runs on both runtimes).'
+      '3': FAILFAST stops with an error. That is its point.
+    hints:
+      - Which of the three commands must convert the flag values to INT?
+    explanation: |
+      `count()` needs no column values and returns the row count. `show()` must convert every value, meets `N`, and
+      fails with `[FAILED_READ_FILE.NO_HINT]` (the reason, `For input string: "N"`, is in the `Caused by:` lines).
+
+  - id: exam-b4-read-timing
+    type: mcq
+    skills: [read-csv, schema-types]
+    difficulty: 2
+    tags: [code]
+    lessonRef: { tab: math-code, id: read-csv }
+    prompt: |
+      **Runtime:** classic Spark, as in the course lab (`.master("local[*]")`), **not** Spark Connect. What does this
+      cell do before any action runs?
+
+      ```python
+      trips = spark.read.csv(path, header=True, inferSchema=True)
+      ```
+    options:
+      - It reads the data once to guess each column's type, but runs no action on the trips
+      - 'Nothing at all: Spark reads the file only at the first action'
+      - It reads the data and prints the first 20 rows
+      - It copies every row into the notebook's memory
+    answer: 0
+    optionFeedback:
+      '1': That is Spark Connect (Databricks). Classic Spark makes the inferSchema pass in the read cell itself (real run, PySpark 4.0.5).
+      '2': Only `show()` prints rows.
+      '3': Only `toPandas()` or `collect()` copies rows out of Spark.
+    hints:
+      - On classic Spark, when does Spark need to know the schema?
+    explanation: |
+      Classic Spark resolves the schema when the DataFrame is created. With `inferSchema=True` that means one pass over
+      the data in the read cell. On Spark Connect the read cell returns at once and the pass happens when a later
+      command first needs the schema. Either way, no trips are shown or counted until an action runs.
+
+  - id: exam-b4-topandas
+    type: mcq
+    skills: [pandas-describe, spark-session]
+    difficulty: 2
+    tags: [intuition]
+    lessonRef: { tab: math-code, id: limit-topandas }
+    prompt: |
+      **Runtime:** classic Spark, as in the course lab (`.master("local[*]")`). Where do the rows of
+      `trips.limit(10).toPandas()` end up, and why does the lab warn against `trips.toPandas()` on 2.7 million trips?
+    options:
+      - In the driver's memory, because the notebook's Python is the driver; all 2.7 million rows could crash it
+      - Spread over the executors, so any size is safe
+      - On the cluster manager, which stores pandas tables
+      - In a file on disk, so memory is never a problem
+    answer: 0
+    optionFeedback:
+      '1': A pandas table lives in one program's memory, not on the executors.
+      '2': The cluster manager hands out computers; it stores no tables.
+      '3': '`toPandas()` builds an in-memory pandas table.'
+    hints:
+      - Where does a pandas table live?
+    explanation: |
+      `toPandas()` copies every row it gets into one pandas table. In classic Spark the notebook's Python is the driver,
+      so the rows land on the driver (on Spark Connect they land in your notebook, which is not the driver). `limit(10)`
+      keeps the copy small.
+
+  - id: exam-b4-identify
+    type: code-fill
+    skills: [schema-types, silent-nulls, pandas-describe]
+    difficulty: 2
+    tags: [code]
+    lessonRef: { tab: math-code, id: ddl-schema }
+    prompt: |
+      **Runtime:** classic Spark or Spark Connect (the same names on both). Fill in each name: line 1 makes Spark guess
+      the column types, line 2 makes a read stop at the first value that does not fit the schema, and line 3 turns the
+      pandas table `pdf` into a Spark DataFrame.
+    code: |
+      trips = spark.read.csv(path, header=True, __BLANK_1__=True)
+      trips = spark.read.csv(path, header=True, schema=schema, mode="__BLANK_2__")
+      sdf = spark.__BLANK_3__(pdf)
+    blanks:
+      '1': { accept: ['inferSchema'], hint: guess the types }
+      '2': { accept: ['FAILFAST'], hint: fail at once }
+      '3': { accept: ['createDataFrame'], hint: make a DataFrame }
+    hints:
+      - All three appear in the lessons and in the original lab notebook.
+    explanation: |
+      `inferSchema=True` makes the extra pass that guesses types; `mode="FAILFAST"` turns silent NULLs into an error;
+      `spark.createDataFrame(pdf)` is the way from pandas into Spark (`toPandas()` is the way back).
