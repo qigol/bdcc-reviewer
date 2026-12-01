@@ -1,0 +1,300 @@
+intro: |
+  Before any model can learn from reviews, the text has to become numbers. In MLlib that is a chain of
+  transformers and estimators, each reading one column and writing the next. Every output in this case is a real
+  Spark run; when you pick a line of code that fails, you see the real error and try again.
+case:
+  id: review-features
+  title: "Mika's review features"
+  story: |
+    Mika is an analyst at a small online bookshop in Manila. Her team wants to predict a review's star rating from
+    its text, the way the course's review assignment does: text → tokens → Word2Vec vectors → a classifier. Mika's
+    job is everything before the classifier. She tries her chain on six sample reviews first (the `reviews`
+    DataFrame below), then plans the run on the full review table.
+  data: [reviews6]
+  derive:
+    - { fn: reviewsView, in: {}, out: rv }
+    - { fn: realCell, in: { key: tx.tok }, out: tok }
+    - { fn: realCell, in: { key: tx.regex }, out: rgx }
+    - { fn: realCell, in: { key: app.c1.stop }, out: stw }
+    - { fn: realCell, in: { key: tx.stop }, out: stop }
+    - { fn: realCell, in: { key: chain.missing }, out: miss }
+    - { fn: realCell, in: { key: chain.ok }, out: cok }
+    - { fn: realCell, in: { key: chain.same_out }, out: same }
+    - { fn: realCell, in: { key: tx.idf_array }, out: idfa }
+    - { fn: realCell, in: { key: tx.cv }, out: cv }
+    - { fn: realCell, in: { key: tx.idf }, out: idf }
+    - { fn: realCell, in: { key: w2v.default }, out: wdef }
+    - { fn: realCell, in: { key: w2v.fit }, out: wfit }
+    - { fn: realCell, in: { key: app.c6.text }, out: wstr }
+    - { fn: w2vView, in: {}, out: wv }
+    - { fn: realCell, in: { key: w2v.show }, out: wshow }
+  cells:
+    - id: clean-words
+      title: '1. From text to words'
+      say: |
+        The reviews have capitals, commas and exclamation marks. Mika needs a column of clean, lower-case word lists,
+        so that `book,` and `book` are the same word.
+      stage:
+        - id: reviews
+          widget: Matrix
+          props: { rows: '@rv.rows', cols: '@rv.cols', values: '@rv.values', rowHeader: review, title: reviews }
+      decision:
+        prompt: Which first step gives clean word lists from `review_body`?
+        type: mcq
+        options:
+          - "`Tokenizer(inputCol='review_body', outputCol='words')`"
+          - "`RegexTokenizer(inputCol='review_body', outputCol='words', pattern='\\\\W')`"
+          - "`StopWordsRemover(inputCol='review_body', outputCol='words')`"
+          - "`CountVectorizer(inputCol='review_body', outputCol='words')`"
+        answer: 1
+        outcomes:
+          '0':
+            say: 'The real run splits only at spaces: `book,`, `story!` and `reading.` keep their punctuation.'
+            stage:
+              - { id: out-tok, widget: Text, props: { body: '@tok.out' } }
+          '1':
+            say: 'The real run: every review as clean, lower-case words.'
+            stage:
+              - { id: out-rgx, widget: Text, props: { body: '@rgx.out' } }
+          '2':
+            say: 'The real run fails: StopWordsRemover needs a list of words, not a string.'
+            stage:
+              - { id: out-stw, widget: Text, props: { body: '@stw.out' } }
+        optionFeedback:
+          '3': 'CountVectorizer counts words in a token list; it does not split text.'
+        model: |
+          RegexTokenizer with `\W` splits at spaces and punctuation and drops empty pieces. Tokenizer splits only at
+          spaces, StopWordsRemover needs tokens already, and CountVectorizer counts tokens rather than making them.
+
+    - id: keep-not
+      title: '2. Stop words and the word "not"'
+      say: |
+        Mika adds a default StopWordsRemover and reads the result. Review 6 is the 3-star "It was OK, not great"; review
+        1 is the 5-star "Great book, great story!".
+      stage:
+        - id: stop-out
+          widget: Text
+          props: { body: '@stop.out' }
+      decision:
+        prompt: What should Mika do about stop words for a star-rating model?
+        type: mcq
+        options:
+          - Keep the default list; *not* is just a common word
+          - Pass a `stopWords` list without the negations (not, no, nor), so "not great" keeps its *not*
+          - Skip tokenizing so that sentences stay whole
+          - Also remove *great*, because it is the most common word
+        answer: 1
+        optionFeedback:
+          '0': 'Then review 6 keeps only `[ok, great]` and looks like a happy review.'
+          '2': 'Word2Vec and CountVectorizer need token lists; a whole sentence is one long token.'
+          '3': '*great* is common, but it carries the opinion. IDF already weighs common words down.'
+        model: |
+          The default list deletes *not*, which flips the meaning of review 6. StopWordsRemover takes a `stopWords`
+          list, so Mika can use Spark's list minus the negations.
+
+    - id: wire-columns
+      title: '3. Wiring the steps'
+      say: |
+        Mika renamed her tokenizer's output to `tokens` and ran the remover again. Here is the real result.
+      stage:
+        - id: miss
+          widget: Code
+          props: { source: '@miss.code', lang: python, title: 'Cell 3' }
+        - id: miss-out
+          widget: Text
+          props: { body: '@miss.out' }
+      decision:
+        prompt: Which change makes cell 3 run?
+        type: mcq
+        options:
+          - "Make the remover read the tokenizer's column: `inputCol='tokens'`"
+          - "Make the tokenizer write over the text: `outputCol='review_body'`"
+          - 'Call `.fit(words)` on the remover before `transform`'
+          - "Give the remover `inputCols=['words']`"
+        answer: 0
+        outcomes:
+          '0':
+            say: 'The real run adds `filtered` after `tokens`.'
+            stage:
+              - { id: out-ok, widget: Text, props: { body: '@cok.out' } }
+          '1':
+            say: 'The real run fails: an output column may not already exist.'
+            stage:
+              - { id: out-same, widget: Text, props: { body: '@same.out' } }
+        optionFeedback:
+          '2': 'StopWordsRemover is a transformer: it has no fit, and the column name would still be wrong.'
+          '3': 'The problem is the name, not the parameter: there is no column called `words`.'
+        model: |
+          Each step's inputCol must be exactly an earlier step's outputCol. The tokenizer wrote `tokens`, so the remover
+          reads `tokens`. An outputCol that already exists, like `review_body`, is refused.
+
+    - id: weights
+      title: '4. Weighting the words'
+      say: |
+        Mika wants TF-IDF weights as a baseline next to Word2Vec. She tries IDF straight on the filtered words; the real
+        run is below.
+      stage:
+        - id: idfa
+          widget: Code
+          props: { source: '@idfa.code', lang: python, title: 'Cell 4' }
+        - id: idfa-out
+          widget: Text
+          props: { body: '@idfa.out' }
+      decision:
+        prompt: What must come between the filtered words and IDF?
+        type: mcq
+        options:
+          - 'A fitted CountVectorizer (or HashingTF) that turns each word list into a vector of counts'
+          - 'A VectorAssembler on `filtered`'
+          - 'A StringIndexer on `filtered`'
+          - 'Nothing: call `IDF(...).transform(filtered)` instead of `fit`'
+        answer: 0
+        outcomes:
+          '0':
+            say: 'The real run: CountVectorizer learns 12 words and counts them. IDF can now weight each count (next cell).'
+            stage:
+              - { id: out-cv, widget: Text, props: { body: '@cv.out' } }
+        optionFeedback:
+          '1': 'VectorAssembler takes numbers and vectors, not lists of words.'
+          '2': 'StringIndexer indexes single labels, not lists of words.'
+          '3': 'IDF is an estimator: it has no transform before fit, and it still needs a vector column.'
+        model: |
+          IDF weights counts, so it needs a vector column of counts: CountVectorizer (fit, then transform) or HashingTF
+          (transform only). Both read the token lists.
+
+    - id: compute-weight
+      title: '5. One weight by hand'
+      say: |
+        To check she understands the weights, Mika works one out before looking. Review 4 is `[story, slow, boring]`;
+        *boring* appears in reviews 2 and 4 only, and there are 6 reviews.
+      stage:
+        - id: out-idf
+          widget: Text
+          hidden: true
+          props:
+            body: |
+              The real IDF run:
+              {=idf.out}
+      decision:
+        prompt: What TF-IDF does *boring* get in review 4?
+        type: mcq
+        options: ['0.8473', '1.0986', '0.3680', '1.6946']
+        answer: 0
+        optionFeedback:
+          '1': 'That is ln(6/2), without Spark''s +1s: use ln((6+1)/(2+1)).'
+          '2': 'That is log base 10. Spark uses the natural log.'
+          '3': 'The count is how often *boring* appears in review 4: once, not twice.'
+        model: |
+          df = 2, so IDF = ln(7/3) = 0.8473. *boring* occurs once in review 4, so TF-IDF = 1 × 0.8473 = 0.8473. The real run
+          (shown now) prints 0.8472978603872037 for it.
+
+    - id: word2vec-fit
+      title: '6. Word2Vec'
+      say: |
+        Now the features the team asked for. Mika fits Word2Vec with 3 numbers per word and every other setting at
+        its default, then counts the words that got a vector.
+      stage:
+        - id: wdef
+          widget: Code
+          props: { source: '@wdef.code', lang: python, title: 'Cell 6' }
+        - id: wdef-out
+          widget: Text
+          props: { body: '@wdef.out' }
+      decision:
+        prompt: Only one word got a vector. What should Mika change?
+        type: mcq
+        options:
+          - '`minCount=2`, so words seen at least twice get a vector'
+          - '`vectorSize=100`, so more words fit'
+          - "`inputCol='review_body'`, so Word2Vec sees the whole text"
+          - 'A different `seed`'
+        answer: 0
+        outcomes:
+          '0':
+            say: 'The real run: great, story and boring now have vectors.'
+            stage:
+              - { id: out-wfit, widget: Text, props: { body: '@wfit.out' } }
+          '2':
+            say: 'The real run fails: Word2Vec needs a list of tokens, not a string.'
+            stage:
+              - { id: out-wstr, widget: Text, props: { body: '@wstr.out' } }
+        optionFeedback:
+          '1': 'vectorSize is the length of each word''s vector, not how many words are kept.'
+          '3': 'The seed only changes the random start; the words below minCount are still dropped.'
+        model: |
+          The default minCount is 5, and on six reviews only *great* appears that often. On the full review table the
+          default is reasonable; on a sample, lower it.
+
+    - id: average-check
+      title: '7. Checking one vector'
+      say: |
+        With `minCount=2`, these are the word vectors. Review 6 is `[ok, great]`. Mika predicts its vector before
+        looking at the output.
+      stage:
+        - id: vecs
+          widget: Matrix
+          props: { rows: '@wv.rows', cols: '@wv.cols', values: '@wv.values', format: 4, rowHeader: word, title: 'Word vectors (4 decimals)' }
+        - id: wshow
+          widget: Text
+          hidden: true
+          props: { body: '@wshow.out' }
+      decision:
+        prompt: What is the first number of review 6's vector?
+        type: mcq
+        options: ['−0.0039', '−0.0077', '−0.0026', '0.0000']
+        answer: 0
+        optionFeedback:
+          '1': 'That divides by the known words only (1). Spark divides by all 2 tokens.'
+          '2': 'Review 6 has 2 tokens, not 3.'
+          '3': '*great* has a vector, so the sum is not zero.'
+        model: |
+          *ok* has no vector, *great* has −0.0077, so the sum is −0.0077, divided by 2 tokens: −0.0039. The real output
+          shows −0.0038691218942403793. Reviews 3 and 5 share one vector: on six reviews the features are too coarse,
+          so the real run must use the full table.
+atScale:
+  title: The same chain on the full review table
+  body: |
+    On the course's cluster (Jojie, or EMR on AWS) the review table has millions of rows, spread over many machines.
+    Each transformer runs row by row on every machine at once. The estimators need one pass over all the data in
+    `fit`: CountVectorizer gathers word counts, IDF document counts and Word2Vec trains its vectors, which is the
+    slowest step. HashingTF needs no fit and stores no vocabulary, which is why it is the usual choice for huge
+    vocabularies, at the cost of collisions. Fit every estimator on the training part only, then transform the
+    test part with the same models. Chaining these stages into one `Pipeline` object, and training the classifier,
+    are covered in the spark-ml-models module.
+  code:
+    - title: The chain for the full table (a sketch; the column names follow the course's reviews data)
+      source: |
+        from pyspark.ml.feature import RegexTokenizer, StopWordsRemover, Word2Vec
+
+        stop = [w for w in StopWordsRemover.loadDefaultStopWords('english')
+                if w not in ('not', 'no', 'nor')]
+        words = RegexTokenizer(inputCol='review_body', outputCol='words',
+                               pattern='\\W').transform(train)
+        filtered = StopWordsRemover(inputCol='words', outputCol='filtered',
+                                    stopWords=stop).transform(words)
+        w2v_model = Word2Vec(inputCol='filtered', outputCol='features',
+                             vectorSize=100, seed=42).fit(filtered)   # minCount 5 is fine here
+        train_features = w2v_model.transform(filtered)
+        # the test part goes through the same tokenizer, remover and the SAME w2v_model
+tradeoffs:
+  title: Which text features?
+  columns: ['', CountVectorizer + IDF, HashingTF + IDF, Word2Vec]
+  rows:
+    - ['Needs fit', 'Yes (vocabulary), then IDF', 'Only IDF', 'Yes, and it is the slowest']
+    - ['Vector length', 'Vocabulary size', '`numFeatures`, fixed', '`vectorSize`, fixed and short']
+    - ['Can tell words apart', 'Always', 'Not when they collide', 'Similar words get similar vectors']
+    - ['Word order', 'Ignored', 'Ignored', 'Used in training, ignored in the average']
+    - ['Small corpus', 'Works', 'Works', 'Poor: few words reach minCount']
+connections:
+  - module: spark-df-basics
+    note: 'Reading a CSV with or without `inferSchema` decides whether you must cast before VectorAssembler.'
+  - module: spark-sql-udf
+    note: 'A UDF can compute a feature MLlib has no step for; MLlib steps are the faster, built-in choice when one exists.'
+explainBack:
+  prompt: 'Explain to a classmate how one review becomes a Word2Vec feature vector in Spark, step by step, and say which steps are estimators.'
+  rubric:
+    - 'RegexTokenizer splits the lower-cased text into tokens (a transformer)'
+    - 'StopWordsRemover drops common words, and the default list removes not (a transformer)'
+    - 'Word2Vec is an estimator: fit learns a vector per word seen at least minCount times'
+    - 'The model averages the known word vectors over all the tokens of the review'
+    - 'inputCol of each step names the previous step''s outputCol'

@@ -1,0 +1,1175 @@
+scenes:
+  # =================================================================== 1. vectors
+  - id: one-vector-column
+    title: One row, one vector
+    goal: How does Spark hand a whole row of numbers to a learning algorithm in one go?
+    skills: [mllib-vectors]
+    data: [taxi12]
+    state: { spUpTo: 0, vaUpTo: 0 }
+    derive:
+      - { fn: realCells, in: { keys: [vec.df_show] }, out: dfs }
+      - { fn: sparseSheet, in: { size: 4, indices: [0, 3], values: [1, -2], upTo: '@spUpTo' }, out: sp }
+      - { fn: realCells, in: { keys: [vec.sparse] }, out: vs }
+      - { fn: realCells, in: { keys: [read.taxi] }, out: rt }
+      - { fn: realCell, in: { key: va.string }, out: vaerr }
+      - { fn: assembleSheet, in: { upTo: '@vaUpTo' }, out: as }
+    stage:
+      - id: vecs
+        widget: Text
+        hidden: true
+        props:
+          body: |
+            The notebook's three rows, in a column called `features` (real output):
+            {=dfs.md}
+      - id: sheet
+        widget: Matrix
+        region: side
+        hidden: true
+        props: { rows: '@sp.rows', cols: '@sp.cols', values: '@sp.values', rowHeader: position, title: '(4,[0,3],[1.0,-2.0]) written out' }
+      - id: player
+        widget: StepPlayer
+        region: bottom
+        hidden: true
+        props: { fn: sparseWalk, in: { size: 4, indices: [0, 3], values: [1, -2] }, roles: { sheet: sheet }, speed: 1 }
+      - id: errata
+        widget: Callout
+        hidden: true
+        props:
+          kind: errata
+          title: 'If you are reading the notebook'
+          body: 'Its comment says `(4,[0,3],[1.0,-2.0])` is `[1, nan, nan, -2]`. Positions that are not listed are **0.0**, not missing, as Spark''s own output and the notebook''s matrix show.'
+      - id: real-sparse
+        widget: Text
+        hidden: true
+        props: { body: '@vs.md' }
+      - id: read
+        widget: Text
+        hidden: true
+        props: { body: '@rt.md' }
+      - id: va-err
+        widget: Code
+        hidden: true
+        props: { source: '@vaerr.code', lang: python, title: 'VectorAssembler on the text columns' }
+      - id: va-err-out
+        widget: Text
+        hidden: true
+        props: { body: '@vaerr.out' }
+      - id: assembled
+        widget: Matrix
+        hidden: true
+        props: { rows: '@as.rows', cols: '@as.cols', values: '@as.values', rowHeader: trip, title: 'VectorAssembler after casting to double' }
+      - id: player2
+        widget: StepPlayer
+        region: bottom
+        hidden: true
+        props: { fn: assembleWalk, in: {}, roles: { sheet: assembled }, speed: 2 }
+    beats:
+      - say: |
+          **MLlib** is Spark's machine-learning library. It works on a **DataFrame**: a table spread over many
+          computers, made of named **columns**. Every MLlib step reads a DataFrame and hands back a new one.
+        define: [mllib, dataframe, column]
+      - say: |
+          Each fact a model reads about a row is a **feature**. MLlib wants all of a row's features packed into
+          one cell as a **vector**: an ordered list of numbers. Here are the notebook's three rows.
+        show: [vecs]
+        define: [feature, vector]
+      - say: |
+          Two kinds share this column. `[4.0,5.0,0.0,3.0]` is a **dense vector**: every number is written. `(4,[0,3],[1.0,-2.0])`
+          is a **sparse vector**: its size, then only the positions (counted from 0) and values that are not zero.
+        define: [dense-vector, sparse-vector]
+        gate:
+          type: predict
+          question: 'Written out in full, what is `(4,[0,3],[1.0,-2.0])`?'
+          options: ['`[1.0, 0.0, 0.0, -2.0]`', '`[1.0, nan, nan, -2.0]`', '`[4.0, 1.0, -2.0]`', '`[0.0, 1.0, 0.0, -2.0]`']
+          answer: 0
+          optionFeedback:
+            '1': 'Positions that are not listed are not missing; they hold 0.0.'
+            '2': 'The 4 is the size, not a value.'
+            '3': 'Positions count from 0, so position 0 is the first entry.'
+          explain: 'Size 4; position 0 holds 1.0, position 3 holds −2.0, and positions 1 and 2 are 0.0.'
+      - say: Count along. Each position is either listed, with its value, or not listed, and then it is 0.0.
+        show: [sheet, player]
+        gate: { type: event, prompt: Play all four positions., target: player, event: done }
+      - say: |
+          Spark agrees: `toArray()` prints `[ 1.  0.  0. -2.]`. A sparse vector saves room when most entries are zero,
+          and Spark treats both kinds the same.
+        show: [real-sparse, errata]
+      - say: Your turn on a fresh sparse vector.
+        gate: { type: practice, template: sparse-zeros }
+      - say: |
+          Now the twelve lesson trips. Read with `header=True` only, as the notebook does, Spark sees **every**
+          column as text (`string`).
+        hide: [vecs, sheet, player, real-sparse, errata]
+        show: [read]
+        gate:
+          type: predict
+          question: '`VectorAssembler(inputCols=[''PULocationID'', ''DOLocationID''], outputCol=''features'').transform(taxi)` on these text columns. What happens?'
+          options:
+            - 'An error: data type string is not supported'
+            - 'A features column such as `[41.0,238.0]`'
+            - 'A features column of NULLs'
+            - 'A features column of text such as `["41","238"]`'
+          answer: 0
+          optionFeedback:
+            '1': 'It does not convert text for you.'
+            '2': 'It refuses the columns instead of filling NULLs.'
+            '3': 'A vector holds numbers only.'
+          explain: 'A vector can only hold numbers, so text columns are rejected.'
+      - say: |
+          The real run refuses both columns. The fix is to **cast** them, convert each value to a `double`, a
+          decimal number, with `.astype('double')`.
+        hide: [read]
+        show: [va-err, va-err-out]
+        define: [cast]
+      - say: |
+          After the cast, **VectorAssembler** copies the two columns side by side into one new vector column.
+          Watch it build `features`, trip by trip.
+        hide: [va-err, va-err-out]
+        show: [assembled, player2]
+        define: [vector-assembler]
+        gate: { type: event, prompt: Play all twelve trips., target: player2, event: done }
+    takeaway: MLlib reads one vector column per row; sparse vectors list only non-zero positions, and VectorAssembler builds the column from numbers.
+
+  # =================================================================== 2. correlation
+  - id: moving-together
+    title: Moving together
+    goal: Do longer taxi trips come with bigger fares and tips, and how can one number say so?
+    skills: [correlation]
+    data: [taxi12]
+    state: { prUpTo: 0, rkUpTo: 0 }
+    derive:
+      - { fn: lecView, in: {}, out: lv }
+      - { fn: pearsonSheet, in: { x: [1, 4, 9], y: [0, 5, 0], upTo: '@prUpTo' }, out: ps }
+      - { fn: realCell, in: { key: lec.corr }, out: lc }
+      - { fn: realCell, in: { key: st.pearson }, out: tp }
+      - { fn: realCell, in: { key: st.spearman }, out: tsp }
+      - { fn: rankSheet, in: { name: tip_amount, upTo: '@rkUpTo' }, out: rk }
+    stage:
+      - id: lec
+        widget: Matrix
+        props: { rows: '@lv.rows', cols: '@lv.cols', values: '@lv.values', rowHeader: row, title: 'The notebook''s three vectors as a table (features f0 to f3)' }
+      - id: sheet
+        widget: Matrix
+        region: side
+        hidden: true
+        props: { rows: '@ps.rows', cols: '@ps.cols', values: '@ps.values', format: 4, rowHeader: row, title: 'x = f0, y = f1' }
+      - id: player
+        widget: StepPlayer
+        region: bottom
+        hidden: true
+        props: { fn: pearsonWalk, in: { x: [1, 4, 9], y: [0, 5, 0] }, roles: { sheet: sheet }, speed: 1 }
+      - id: lec-out
+        widget: Text
+        hidden: true
+        props:
+          body: |
+            Real output of `print(Correlation.corr(df, "features", "pearson").first()[0])`:
+            {=lc.out}
+      - id: taxi-out
+        widget: Text
+        hidden: true
+        props:
+          body: |
+            Pearson on `[trip_distance, fare_amount, tip_amount]` of the 12 trips (real output):
+            {=tp.out}
+      - id: ranks
+        widget: Matrix
+        region: side
+        hidden: true
+        props: { rows: '@rk.rows', cols: '@rk.cols', values: '@rk.values', rowHeader: trip, title: 'Tips and their ranks' }
+      - id: player2
+        widget: StepPlayer
+        region: bottom
+        hidden: true
+        props: { fn: spearmanWalk, in: { name: tip_amount }, roles: { sheet: ranks }, speed: 1 }
+      - id: spear-out
+        widget: Text
+        hidden: true
+        props:
+          body: |
+            Spearman on the same three features (real output):
+            {=tsp.out}
+    beats:
+      - say: |
+          Two features move together when one tends to be big whenever the other is. **Correlation** puts a number
+          on it, from −1 (perfectly opposite) through 0 (no link) to +1 (perfectly together).
+        define: [correlation]
+      - say: |
+          Take features f0 and f1: x = 1, 4, 9 and y = 0, 5, 0. Each has a **mean**, its total divided by its
+          count: $\bar x$ ("x bar") $= 14/3$ and $\bar y = 5/3$.
+        define: [mean]
+        gate:
+          type: predict
+          question: How do x and y move together?
+          options: ['Slightly opposite: r a little below 0', 'Strongly together: r above 0.5', 'Strongly opposite: r below −0.5', 'Not at all: r exactly 0']
+          answer: 0
+          optionFeedback:
+            '1': 'y is highest in the middle row, not where x is highest.'
+            '2': 'The pattern is weak: y peaks in the middle.'
+            '3': 'The products of the gaps do not cancel exactly.'
+          explain: 'The middle row pulls one way, the last row the other; the result is weakly negative.'
+      - say: |
+          **Pearson correlation** measures it. For every row, multiply x's gap from its mean by y's gap from its
+          mean, add the products, then divide by the square root of both sums of squared gaps.
+        show: [sheet, player]
+        define: [pearson-correlation]
+        gate: { type: event, prompt: Play the walk to the end., target: player, event: done }
+      - say: |
+          $r = -1/7 = -0.1429$. Now f2: it is 0 in every row, so its gaps are all 0.
+        gate:
+          type: predict
+          question: What does Spark print for the correlation of f0 and f2?
+          options: ['`nan`', '`0.0`', '`1.0`', '`-1.0`']
+          answer: 0
+          optionFeedback:
+            '1': 'Zero would mean "no link"; here the formula cannot even be computed.'
+            '2': '1.0 only appears for a feature with itself.'
+            '3': 'A constant cannot move opposite to anything.'
+          explain: 'Both sums under the square root include $S_{f2} = 0$, so r is 0/0: not a number.'
+      - say: |
+          Spark returns every pair at once, as a **correlation matrix**: f0 with f1 is −0.1429, the diagonal is 1,
+          and f2's row and column are `nan`.
+        hide: [sheet, player]
+        show: [lec-out]
+        define: [correlation-matrix]
+      - say: |
+          On the trips, distance and fare follow each other almost perfectly (0.987), and distance and tip
+          strongly (0.888). Before ranks, compute one Pearson correlation yourself.
+        hide: [lec, lec-out]
+        show: [taxi-out]
+        gate: { type: practice, template: pearson-numeric }
+      - say: |
+          Another way: sort each column and use positions. A value's [[value-rank|rank]] is its place from the smallest (rank
+          1). Five trips had a tip of 0.
+        show: [ranks]
+        define: [value-rank]
+        gate:
+          type: predict
+          question: The five zero tips fill positions 1 to 5. What rank does each of them get?
+          answer: { value: 3, tol: 0.01 }
+          explain: 'Tied values share the average of their positions: (1 + 5) / 2 = 3.'
+      - say: Watch every rank, ties included.
+        show: [player2]
+        gate: { type: event, prompt: Play the ranking., target: player2, event: done }
+      - say: |
+          **Spearman correlation** is Pearson computed on ranks. Distance and tip drop from 0.888 to 0.667: five
+          trips tie at a zero tip, whatever their distance.
+        hide: [taxi-out]
+        show: [spear-out]
+        define: [spearman-correlation]
+      - say: Why can the two measures disagree?
+        gate:
+          type: reflect
+          prompt: Distance and tip have Pearson 0.888 but Spearman 0.667. What is each one measuring that the other is not?
+          model: |
+            Pearson checks how well the values themselves follow a straight line, so the big tips on the longest
+            trips pull it up. Spearman only checks the order. Five trips tie at a zero tip, from 1 to 2.15 miles,
+            so the order of tips does not follow the order of distances for them, and Spearman drops.
+    takeaway: Correlation runs from −1 to +1; Pearson uses gaps from the means, Spearman uses ranks, and a constant feature gives nan.
+
+  # =================================================================== 3. summarizer and chi-square
+  - id: summaries-and-tests
+    title: Summaries and a test
+    goal: How do you get a feature's average and spread, and check whether a category is linked to an outcome, without leaving Spark?
+    skills: [summary-tests]
+    data: [taxi12]
+    state: { chUpTo: 0 }
+    derive:
+      - { fn: tripsView, in: { cols: [VendorID, trip_distance, fare_amount, tip_amount] }, out: tv }
+      - { fn: realCell, in: { key: st.summ }, out: sm }
+      - { fn: chiSheet, in: { upTo: '@chUpTo' }, out: cs }
+      - { fn: realCell, in: { key: st.chi }, out: ch }
+      - { fn: realCell, in: { key: st.chi_prep }, out: cp }
+    stage:
+      - id: trips
+        widget: Matrix
+        props: { rows: '@tv.rows', cols: '@tv.cols', values: '@tv.values', rowHeader: trip, title: 'The 12 trips' }
+      - id: summ
+        widget: Text
+        hidden: true
+        props:
+          body: |
+            `Summarizer.metrics('mean', 'variance', 'count', 'numNonZeros', 'max', 'min')` on `[trip_distance, fare_amount, tip_amount]` (real output):
+            {=sm.out}
+      - id: table
+        widget: Matrix
+        region: side
+        hidden: true
+        props: { rows: '@cs.rows', cols: '@cs.cols', values: '@cs.values', rowHeader: VendorID, title: 'Observed counts (expected in brackets)' }
+      - id: player
+        widget: StepPlayer
+        region: bottom
+        hidden: true
+        props: { fn: chiWalk, in: { feature: VendorID }, roles: { sheet: table }, speed: 1 }
+      - id: chi-out
+        widget: Text
+        hidden: true
+        props:
+          body: |
+            `ChiSquareTest.test(chi_df, 'cats', 'tipped')` with features `[vendor, passengers]` (real output):
+            {=ch.out}
+    beats:
+      - say: |
+          **Summarizer** computes column statistics of a vector column in one pass over the data: mean, variance,
+          count, the number of non-zeros, max and min, for every feature at once.
+        define: [summarizer]
+        gate:
+          type: predict
+          question: 'For the third feature, tip_amount, what does Summarizer report as `numNonZeros`?'
+          answer: { value: 7, tol: 0.01 }
+          explain: 'Five of the twelve tips are 0, so 7 are not.'
+      - say: |
+          The real output agrees: `[12.0,12.0,7.0]`. Its variance is the **sample variance**: the squared gaps
+          from the mean, added up and divided by $n - 1$ instead of $n$.
+        show: [summ]
+        define: [sample-variance]
+      - say: |
+          A new question: does the vendor relate to whether a trip was tipped? "Tipped or not" is the **target**,
+          the outcome we care about. MLlib calls its column the label.
+        hide: [summ]
+        define: [target]
+      - say: |
+          Count trips by vendor and by tipped: a **contingency table**. Vendor 1 ran 3 trips and vendor 2 ran 9;
+          7 of the 12 trips were tipped.
+        show: [table]
+        define: [contingency-table]
+        gate:
+          type: predict
+          question: If vendor and tipping were unlinked, how many of vendor 1's 3 trips would you expect to be tipped?
+          answer: { value: 1.75, tol: 0.01 }
+          explain: 'Its share of trips times the tipped total: 3 × 7 / 12 = 1.75.'
+      - say: |
+          The **chi-square test** compares each cell with its expected count and adds up (seen − expected)² ÷
+          expected. Play every cell.
+        show: [player]
+        define: [chi-square-test]
+        gate: { type: event, prompt: Play all four cells., target: player, event: done }
+      - say: |
+          The test starts from the [[null-hypothesis|null hypothesis]]: "no link". The **p-value** says how surprising counts like
+          these would be if that were true. Small means surprising.
+        define: [null-hypothesis, p-value]
+        gate:
+          type: predict
+          question: The statistic is only 0.114. Is the p-value above or below 0.05?
+          options: ['Above 0.05', 'Below 0.05']
+          shuffle: false
+          answer: 0
+          optionFeedback:
+            '1': 'A small statistic means seen and expected counts are close, which is not surprising at all.'
+          explain: 'Counts this close to the expected ones are very common with no link.'
+      - say: |
+          Spark gives p = 0.735 for vendor. The second number, df, is the **degrees of freedom**: (2 − 1) × (2 − 1) = 1.
+          The passengers feature gets p = 0.217.
+        show: [chi-out]
+        define: [degrees-of-freedom]
+      - say: Now work a 2×2 test yourself.
+        gate: { type: practice, template: chisq-handcalc }
+      - say: What may we conclude from p = 0.735?
+        gate:
+          type: reflect
+          prompt: Why does p = 0.735 not prove that the vendor has nothing to do with tipping?
+          model: |
+            A test can only reject the null hypothesis, never prove it. With 12 trips the counts are tiny, so even a
+            real link would often look like chance. A large p-value says these counts are not surprising if there
+            is no link; it is not evidence that there is none.
+    takeaway: Summarizer reports column statistics (variance with n − 1); ChiSquareTest compares counts with expected counts and returns statistic, df and p-value.
+
+  # =================================================================== 4. estimators and transformers
+  - id: fit-then-transform
+    title: Learn first, then transform
+    goal: 'Why does calling transform on a StringIndexer fail, and what do you call instead?'
+    skills: [fit-transform]
+    data: [reviews6]
+    state: { chUp: 0 }
+    derive:
+      - { fn: realCells, in: { keys: [va.fit] }, out: vf }
+      - { fn: realCells, in: { keys: [si.fit] }, out: sf }
+      - { fn: realCells, in: { keys: [si.type_est, si.type_model] }, out: ty }
+      - { fn: realCells, in: { keys: [si.transform_est, si.fit_transform] }, out: te }
+      - { fn: chainSheet, in: { upTo: '@chUp' }, out: cs }
+      - { fn: realCells, in: { keys: [chain.missing, chain.columns] }, out: cm }
+      - { fn: realCells, in: { keys: [chain.same_out] }, out: so }
+    stage:
+      - id: va-fit
+        widget: Text
+        hidden: true
+        props: { body: '@vf.md' }
+      - id: si-fit
+        widget: Text
+        hidden: true
+        props: { body: '@sf.md' }
+      - id: types
+        widget: Text
+        hidden: true
+        props: { body: '@ty.md' }
+      - id: errors
+        widget: Text
+        hidden: true
+        props: { body: '@te.md' }
+      - id: chain
+        widget: Matrix
+        hidden: true
+        props: { rows: '@cs.rows', cols: '@cs.cols', values: '@cs.values', rowHeader: step, title: 'Turning review text into TF-IDF, step by step' }
+      - id: player
+        widget: StepPlayer
+        region: bottom
+        hidden: true
+        props: { fn: chainWalk, in: {}, roles: { sheet: chain }, speed: 0.7 }
+      - id: missing
+        widget: Text
+        hidden: true
+        props: { body: '@cm.md' }
+      - id: same-out
+        widget: Text
+        hidden: true
+        props: { body: '@so.md' }
+      - id: bins
+        widget: DropBins
+        hidden: true
+        props:
+          chips:
+            - { id: si, label: StringIndexer }
+            - { id: va, label: VectorAssembler }
+            - { id: tok, label: Tokenizer }
+            - { id: ohe, label: OneHotEncoder }
+            - { id: sw, label: StopWordsRemover }
+            - { id: cv, label: CountVectorizer }
+            - { id: htf, label: HashingTF }
+            - { id: w2v, label: Word2Vec }
+          bins:
+            - { id: est, label: 'Estimator: fit first' }
+            - { id: tra, label: 'Transformer: transform only' }
+          solution: { si: est, va: tra, tok: tra, ohe: est, sw: tra, cv: est, htf: tra, w2v: est }
+          check: instant
+    beats:
+      - say: |
+          VectorAssembler only has `transform`: it takes a DataFrame and returns a new one with one more column. A
+          step like that is a [[ml-transformer|transformer]]. It learns nothing from the data.
+        define: [ml-transformer]
+        gate:
+          type: predict
+          question: 'What does `VectorAssembler(...).fit(taxi_num)` do?'
+          options:
+            - "AttributeError: 'VectorAssembler' object has no attribute 'fit'"
+            - 'It returns a VectorAssemblerModel'
+            - 'It returns the DataFrame with the features column'
+            - 'It does nothing and returns None'
+          answer: 0
+          optionFeedback:
+            '1': 'There is nothing to learn, so there is no fit and no model.'
+            '2': 'Only transform returns a DataFrame.'
+            '3': 'Python stops with an error first.'
+          explain: Copying columns side by side needs no learning, so VectorAssembler has no fit method.
+      - say: |
+          The real run. StringIndexer is different: to number the zones it must first see them all. A step that
+          learns from data is an **estimator**; its `fit` reads a DataFrame.
+        show: [va-fit, si-fit]
+        define: [ml-estimator]
+        gate:
+          type: predict
+          question: 'What does `type(si_pu_trained)` show, where `si_pu_trained = si_pu.fit(taxi)`?'
+          options: ['`StringIndexerModel`', '`StringIndexer`', '`DataFrame`', '`NoneType`']
+          answer: 0
+          optionFeedback:
+            '1': 'fit returns a new object, not the estimator itself.'
+            '2': 'Only transform returns a DataFrame.'
+            '3': 'MLlib''s fit returns the learned model.'
+          explain: fit returns a new object of a new class, the model.
+      - say: |
+          fit returned a **fitted model**: a new object of a different class that holds what was learned. The
+          estimator itself has no `transform`, and there is no `fit_transform` shortcut.
+        hide: [va-fit]
+        show: [types, errors]
+        define: [fitted-model]
+      - say: |
+          Steps connect through column names. Each step's [[input-output-columns|inputCol]] names the column it reads and its
+          **outputCol** the column it adds. Here is a text chain you will build later in this module.
+        hide: [si-fit, types, errors]
+        show: [chain, player]
+        define: [input-output-columns]
+        gate: { type: event, prompt: Play the chain., target: player, event: done }
+      - say: The tokenizer below writes `tokens`, but the next step asks for `words`.
+        hide: [chain, player]
+        gate:
+          type: predict
+          question: What happens when `StopWordsRemover(inputCol='words', ...)` runs on that DataFrame?
+          options:
+            - 'An error: no such field `words`'
+            - 'It quietly writes an empty `filtered` column'
+            - 'It reads the first array column it finds'
+            - 'It works, because tokens and words mean the same'
+          answer: 0
+          optionFeedback:
+            '1': 'Spark checks the column exists before running.'
+            '2': 'Spark never guesses which column you meant.'
+            '3': 'Column names must match exactly.'
+          explain: An inputCol must be exactly an existing column name.
+      - say: |
+          The real error lists the columns that do exist. Writing into a column that already exists fails too.
+        show: [missing, same-out]
+      - say: Sort these steps. Ask of each one, does it have to learn something from the data first?
+        hide: [missing, same-out]
+        show: [bins]
+        gate: { type: event, prompt: Sort all eight steps., target: bins, event: solved }
+      - say: Why the two-object design?
+        gate:
+          type: reflect
+          prompt: Why does fit return a new model instead of changing the estimator itself?
+          model: |
+            The estimator holds only settings, so the same settings can be fitted again on other data, say a
+            training part, and give a different model. The model holds what was learned and only transforms, so
+            training data and new data are processed by exactly the same rules.
+    takeaway: 'Estimators learn with fit and return a model; models and transformers add a column with transform; inputCol must match an earlier outputCol.'
+
+  # =================================================================== 5. StringIndexer
+  - id: labels-to-numbers
+    title: Labels to numbers
+    goal: How do you give each pickup zone a number a model can use, and what happens to a zone it has never seen?
+    skills: [string-indexing]
+    data: [taxi12]
+    state: { siUpTo: 0, hiKey: si.new_trips }
+    derive:
+      - { fn: tripsView, in: { cols: [PULocationID, DOLocationID] }, out: tv }
+      - { fn: realCell, in: { key: cast.show }, out: cs }
+      - { fn: indexSheet, in: { upTo: '@siUpTo' }, out: ix }
+      - { fn: realCells, in: { keys: [si.labels, si.show] }, out: sl }
+      - { fn: realCells, in: { keys: [si.alpha] }, out: sa }
+      - { fn: realCell, in: { key: '@hiKey' }, out: hi }
+      - { fn: realCells, in: { keys: [vi.fit, vi.show] }, out: vi }
+    stage:
+      - id: trips
+        widget: Matrix
+        props: { rows: '@tv.rows', cols: '@tv.cols', values: '@tv.values', rowHeader: trip, title: 'Pickup and drop-off zones (read as text)' }
+      - id: cast
+        widget: Text
+        hidden: true
+        props:
+          body: |
+            Casting to double (real output):
+            {=cs.out}
+      - id: sheet
+        widget: Matrix
+        region: side
+        hidden: true
+        props: { rows: '@ix.rows', cols: '@ix.cols', values: '@ix.values', rowHeader: label, title: 'StringIndexer.fit: counts, then indices' }
+      - id: player
+        widget: StepPlayer
+        region: bottom
+        hidden: true
+        props: { fn: indexWalk, in: {}, roles: { sheet: sheet, trips: trips }, speed: 2 }
+      - id: real
+        widget: Text
+        hidden: true
+        props: { body: '@sl.md' }
+      - id: alpha
+        widget: Text
+        hidden: true
+        props: { body: '@sa.md' }
+      - id: pick
+        widget: Choice
+        hidden: true
+        props:
+          label: handleInvalid
+          style: segmented
+          options:
+            - { value: si.new_trips, label: 'error (default)' }
+            - { value: si.skip, label: skip }
+            - { value: si.keep, label: keep }
+        bind: { value: hiKey }
+      - id: hi-code
+        widget: Code
+        hidden: true
+        props: { source: '@hi.code', lang: python, title: 'New trips: zones 7, 132, 41' }
+      - id: hi-out
+        widget: Text
+        hidden: true
+        props: { body: '@hi.out' }
+      - id: vi
+        widget: Text
+        hidden: true
+        props: { body: '@vi.md' }
+    beats:
+      - say: |
+          `PULocationID` holds zone codes such as 41 and 7. They are a **categorical feature**: names for places,
+          not amounts. Zone 74 is not "more" than zone 7.
+        define: [categorical-feature]
+      - say: |
+          Casting gives 41.0 and 7.0, numbers a model would read as sizes. **StringIndexer** instead gives each zone
+          an index: the most frequent zone gets 0, the next 1, and so on.
+        show: [cast]
+        define: [string-indexer]
+        gate:
+          type: predict
+          question: 'Zone 7 appears 4 times and gets index 0. Zones 33, 41 and 74 appear twice each. Which index does zone 74 get?'
+          answer: { value: 3, tol: 0.01 }
+          explain: 'Ties are broken in text order: ''33'' < ''41'' < ''74'', so they get 1, 2, 3.'
+      - say: Count along. fit counts every trip's zone, then hands out the indices.
+        hide: [cast]
+        show: [sheet, player]
+        gate: { type: event, prompt: Play the whole fit., target: player, event: done }
+      - say: |
+          Real run: labels `['7', '33', '41', '74', '75', '97']`, and every trip gets its zone's index as a double.
+          The ties went in text order.
+        show: [real]
+        gate:
+          type: predict
+          question: "With `stringOrderType='alphabetAsc'` (plain text order), what are the labels?"
+          options:
+            - "`['33', '41', '7', '74', '75', '97']`"
+            - "`['7', '33', '41', '74', '75', '97']`"
+            - "`['97', '75', '74', '7', '41', '33']`"
+            - "`['33', '41', '74', '75', '97', '7']`"
+          answer: 0
+          optionFeedback:
+            '1': 'That is numeric order. As text, ''4'' < ''7'', so ''41'' comes before ''7''.'
+            '2': 'That is descending text order.'
+            '3': 'Text is compared character by character: ''7'' < ''74'' because it is shorter.'
+          explain: "As text, '7' sorts after '41' and before '74': the first characters are compared, 3 < 4 < 7."
+      - say: The real run. Text order is not numeric order.
+        hide: [real, sheet, player]
+        show: [alpha]
+      - say: |
+          New trips arrive, and one starts in zone 132, which the model never saw. The setting **handleInvalid**
+          decides what happens. Try each value and keep the one that gives every new trip an index.
+        hide: [alpha]
+        show: [pick, hi-code, hi-out]
+        define: [handle-invalid]
+        gate:
+          type: when
+          prompt: Find the setting that keeps all three trips and indexes zone 132.
+          when: "hiKey == 'si.keep'"
+          hint: 'One value stops, one drops the row, one adds an extra index.'
+      - say: |
+          `keep` gives unseen zones index 6, one past the known labels. `skip` drops the row, and the default stops
+          with "Unseen label: 132".
+        set: { hiKey: si.keep }
+      - say: |
+          For numbers already inside a vector, **VectorIndexer** finds the slots with at most `maxCategories`
+          distinct values and renumbers them. It sorts as numbers: 7.0 → 0, 33.0 → 1.
+        hide: [pick, hi-code, hi-out]
+        show: [vi]
+        define: [vector-indexer]
+      - say: Index a fresh column yourself.
+        gate: { type: practice, template: si-index-numeric }
+    takeaway: 'StringIndexer indexes labels by frequency, ties in text order; handleInvalid is error, skip or keep for labels it never saw.'
+
+  # =================================================================== 6. one-hot
+  - id: one-hot-slots
+    title: One slot per category
+    goal: How do you feed zones to a model without suggesting that zone 97 is bigger than zone 7?
+    skills: [one-hot]
+    data: [taxi12]
+    state: { ohUpTo: 0 }
+    derive:
+      - { fn: realCells, in: { keys: [ohe.string] }, out: os }
+      - { fn: oheSheet, in: { upTo: '@ohUpTo' }, out: oh }
+      - { fn: realCells, in: { keys: [ohe.fit] }, out: of }
+      - { fn: realCells, in: { keys: [ohe.nodrop] }, out: on }
+      - { fn: realCells, in: { keys: [va.mixed] }, out: vm }
+    stage:
+      - id: err
+        widget: Text
+        hidden: true
+        props: { body: '@os.md' }
+      - id: sheet
+        widget: Matrix
+        hidden: true
+        props: { rows: '@oh.rows', cols: '@oh.cols', values: '@oh.values', rowHeader: trip, title: 'Zone → index → one-hot vector' }
+      - id: player
+        widget: StepPlayer
+        region: bottom
+        hidden: true
+        props: { fn: oheWalk, in: {}, roles: { sheet: sheet }, speed: 1.5 }
+      - id: real
+        widget: Text
+        hidden: true
+        props: { body: '@of.md' }
+      - id: nodrop
+        widget: Text
+        hidden: true
+        props: { body: '@on.md' }
+      - id: mixed
+        widget: Text
+        hidden: true
+        props: { body: '@vm.md' }
+    beats:
+      - say: |
+          An index still has an order: 5 is more than 0. **One-hot encoding** avoids that. It gives every category
+          its own slot in a vector and puts a single 1.0 in the row's slot.
+        define: [one-hot-encoding]
+        gate:
+          type: predict
+          question: "What does `OneHotEncoder(inputCol='PULocationID', ...).fit(taxi)` do on the text column?"
+          options:
+            - 'An error: the column must be numeric'
+            - 'It indexes the zones itself, then encodes them'
+            - 'It encodes the zone numbers 7 to 97 as 98 slots'
+            - 'It returns all-zero vectors'
+          answer: 0
+          optionFeedback:
+            '1': 'OneHotEncoder does not index labels; that is StringIndexer''s job.'
+            '2': 'The column is text, so it cannot use the numbers either.'
+            '3': 'It refuses the column before encoding anything.'
+          explain: OneHotEncoder takes numeric category indices only.
+      - say: |
+          The real error. So StringIndexer goes first and OneHotEncoder reads its index column. There are 6 zones,
+          so indices 0 to 5.
+        show: [err]
+        gate:
+          type: predict
+          question: How long is each output vector of a default OneHotEncoder here?
+          answer: { value: 5, tol: 0.01 }
+          explain: 'By default the last category gets no slot: 6 − 1 = 5.'
+      - say: |
+          That default is **dropLast**: the last index loses its slot, so 6 zones need only 5. Zone 97 has the last
+          index, 5.
+        hide: [err]
+        show: [sheet]
+        define: [drop-last]
+        gate:
+          type: predict
+          question: What vector does zone 97 (index 5) get?
+          options: ['`(5,[],[])`', '`(5,[5],[1.0])`', '`(5,[4],[1.0])`', '`(6,[5],[1.0])`']
+          answer: 0
+          optionFeedback:
+            '1': 'A size-5 vector has slots 0 to 4 only.'
+            '2': 'Slot 4 belongs to index 4, zone 75.'
+            '3': 'That is dropLast=False.'
+          explain: 'It has no slot, so all five entries are 0: the empty sparse vector.'
+      - say: Count along, trip by trip.
+        show: [player]
+        gate: { type: event, prompt: Play all twelve trips., target: player, event: done }
+      - say: |
+          The real run matches, `(5,[],[])` for zone 97 included. With `dropLast=False` every zone, 97 too, has its
+          own slot, in vectors of length 6.
+        hide: [sheet, player]
+        show: [real, nodrop]
+      - say: |
+          VectorAssembler accepts vector columns too, so a one-hot vector and a number join into one features vector:
+          `(6,[2,5],[1.0,1.94])` for trip 1.
+        hide: [real, nodrop]
+        show: [mixed]
+      - say: Try the size for another column.
+        gate: { type: practice, template: ohe-size-numeric }
+      - say: Is anything lost by dropping a slot?
+        gate:
+          type: reflect
+          prompt: Why is it fine that zone 97 is encoded as all zeros?
+          model: |
+            Every other zone has exactly one 1.0, so "all zeros" can only mean zone 97: no two zones share a vector.
+            The dropped slot is redundant, because once you know the other five slots you know the sixth.
+    takeaway: OneHotEncoder needs StringIndexer's indices; with dropLast, k categories give k − 1 slots and the last one is all zeros.
+
+  # =================================================================== 7. scaling
+  - id: same-scale
+    title: Same scale
+    goal: Distance is a few miles and fare is tens of dollars. How do you make features comparable?
+    skills: [scaling]
+    data: [taxi12]
+    state: { scUpTo: 0, meanKey: sc.std }
+    derive:
+      - { fn: scaleSheet, in: { upTo: '@scUpTo' }, out: ss }
+      - { fn: realCell, in: { key: '@meanKey' }, out: sm }
+      - { fn: realCells, in: { keys: [sc.minmax] }, out: mm }
+    stage:
+      - id: sheet
+        widget: Matrix
+        props: { rows: '@ss.rows', cols: '@ss.cols', values: '@ss.values', format: 4, rowHeader: trip, title: 'trip_distance: squared gaps from the mean, then scaled' }
+      - id: player
+        widget: StepPlayer
+        region: bottom
+        hidden: true
+        props: { fn: scaleWalk, in: {}, roles: { sheet: sheet }, speed: 2 }
+      - id: pick
+        widget: Choice
+        region: side
+        hidden: true
+        props:
+          label: withMean
+          style: segmented
+          options:
+            - { value: sc.std, label: 'False (default)' }
+            - { value: sc.std_mean, label: 'True' }
+        bind: { value: meanKey }
+      - id: real
+        widget: Code
+        hidden: true
+        props: { source: '@sm.code', lang: python, title: 'StandardScaler on [trip_distance, fare_amount]' }
+      - id: real-out
+        widget: Text
+        hidden: true
+        props: { body: '@sm.out' }
+      - id: minmax
+        widget: Text
+        hidden: true
+        props: { body: '@mm.md' }
+    beats:
+      - say: |
+          The **standard deviation** says how far values typically sit from their mean. Spark's version adds the
+          squared gaps, divides by $n - 1$, and takes the square root. For the 12 distances it is $s = 3.1876$ miles.
+        define: [standard-deviation]
+      - say: |
+          **StandardScaler** learns $s$ for each feature during fit, then divides every value by it. A feature
+          spread over tens of dollars and one over a few miles both end up spread over a few units.
+        define: [standard-scaler]
+        gate:
+          type: predict
+          question: Trip 1's distance is 1.94 miles. What does a default StandardScaler turn it into? (4 decimals)
+          answer: { value: 0.6086, tol: 0.0006 }
+          explain: '$1.94 / 3.1876 = 0.6086$. Nothing is subtracted by default.'
+      - say: Count along. The mean, each squared gap, the standard deviation, then every scaled value.
+        show: [player]
+        gate: { type: event, prompt: Play to the end., target: player, event: done }
+      - say: |
+          The textbook **standardization** also subtracts the mean first. Spark only does that when you ask, with
+          `withMean=True`. Switch it on and compare trip 1.
+        hide: [player]
+        show: [pick, real, real-out]
+        define: [feature-standardization]
+        gate:
+          type: when
+          prompt: Switch withMean on.
+          when: "meanKey == 'sc.std_mean'"
+      - say: |
+          Trip 1 is now negative, −0.4834: it is shorter than average. The default keeps zeros as zeros, which
+          matters for sparse vectors.
+        set: { meanKey: sc.std_mean }
+      - say: |
+          **MinMaxScaler** learns each feature's minimum and maximum and maps the values to the range 0 to 1 with
+          (x − min) / (max − min). Trip 4 has both the shortest distance and the smallest fare.
+        hide: [pick, real, real-out]
+        define: [min-max-scaler]
+        gate:
+          type: predict
+          question: What does `show()` print for trip 4's MinMax-scaled vector?
+          options: ['`(2,[],[])`', '`[0.0,0.0]`', '`[0.5,0.5]`', '`[-1.0,-1.0]`']
+          answer: 0
+          optionFeedback:
+            '1': 'Both values are 0.0, and Spark stores an all-zero vector as sparse.'
+            '2': '0.5 is for a feature that never changes.'
+            '3': 'MinMax maps to 0..1, never below 0.'
+          explain: 'Both features are at their minimum, so both become 0.0: an all-zero vector, printed sparse.'
+      - say: The real run, trip 4 included.
+        show: [minmax]
+      - say: Scale a value yourself.
+        gate: { type: practice, template: std-numeric }
+      - say: Why the default?
+        gate:
+          type: reflect
+          prompt: Why does Spark leave withMean off by default?
+          model: |
+            Subtracting the mean turns almost every zero into a non-zero. One-hot and word-count vectors are mostly
+            zeros, stored sparsely; centring them would make every vector dense and much larger. Dividing alone
+            keeps the zeros.
+    takeaway: StandardScaler divides by the sample standard deviation (mean subtraction off by default); MinMaxScaler maps each feature to 0..1.
+
+  # =================================================================== 8. tokenizing
+  - id: words-to-tokens
+    title: Words to tokens
+    goal: How does a review become a list of words a computer can count?
+    skills: [tokenizing]
+    data: [reviews6]
+    state: { tkUpTo: 0 }
+    derive:
+      - { fn: reviewsView, in: {}, out: rv }
+      - { fn: realCell, in: { key: tx.tok }, out: tk }
+      - { fn: realCell, in: { key: tx.regex }, out: rx }
+      - { fn: tokenSheet, in: { review: 6, upTo: '@tkUpTo' }, out: ts }
+      - { fn: realCells, in: { keys: [tx.stop, tx.stoplist] }, out: st }
+    stage:
+      - id: reviews
+        widget: Matrix
+        props: { rows: '@rv.rows', cols: '@rv.cols', values: '@rv.values', rowHeader: review, title: 'Six short book reviews' }
+      - id: tok
+        widget: Text
+        hidden: true
+        props:
+          body: |
+            `Tokenizer(inputCol='review_body', outputCol='words')` (real output):
+            {=tk.out}
+      - id: regex
+        widget: Text
+        hidden: true
+        props:
+          body: |
+            `RegexTokenizer(inputCol='review_body', outputCol='words', pattern='\\W')` (real output):
+            {=rx.out}
+      - id: sheet
+        widget: Matrix
+        region: side
+        hidden: true
+        props: { rows: '@ts.rows', cols: '@ts.cols', values: '@ts.values', rowHeader: position, title: 'Review 6, token by token' }
+      - id: player
+        widget: StepPlayer
+        region: bottom
+        hidden: true
+        props: { fn: tokenWalk, in: { review: 6 }, roles: { sheet: sheet }, speed: 1 }
+      - id: stop
+        widget: Text
+        hidden: true
+        props: { body: '@st.md' }
+    beats:
+      - say: |
+          A model cannot read sentences. First cut each review into pieces called **tokens**, usually words.
+          **Tokenizer** lower-cases the text and splits it at every space.
+        define: [token, tokenizer]
+        gate:
+          type: predict
+          question: 'What tokens does Tokenizer give for review 1, "Great book, great story!"?'
+          options: ['`[great, book,, great, story!]`', '`[great, book, great, story]`', '`[Great, book,, great, story!]`', '`[great, book, story]`']
+          answer: 0
+          optionFeedback:
+            '1': 'Splitting only at spaces leaves the comma and the exclamation mark attached.'
+            '2': 'Tokenizer lower-cases everything.'
+            '3': 'Repeated words are kept; nothing is de-duplicated.'
+          explain: 'Spaces are the only split points, so `book,` and `story!` keep their punctuation.'
+      - say: |
+          Real run. Now `book,` and `book` would count as two different words. **RegexTokenizer** splits wherever a
+          pattern matches; `\W` matches any character that is not a letter or digit, and empty pieces are dropped.
+        show: [tok, regex]
+        define: [regex-tokenizer]
+      - say: |
+          Words like *the*, *a* and *was* appear in nearly every review and say little. They are **stop words**, and
+          StopWordsRemover deletes them using Spark's English list of 181 words.
+        hide: [tok]
+        define: [stop-words]
+        gate:
+          type: predict
+          question: 'Review 6 is `[it, was, ok, not, great]`. What does StopWordsRemover leave?'
+          options: ['`[ok, great]`', '`[ok, not, great]`', '`[not, great]`', '`[it, ok, great]`']
+          answer: 0
+          optionFeedback:
+            '1': '*not* is on Spark''s list.'
+            '2': '*ok* is not a stop word, but *not* is.'
+            '3': '*it* is a stop word.'
+          explain: '*it*, *was* and *not* are all on the list.'
+      - say: Check each token against the list.
+        hide: [regex]
+        show: [sheet, player]
+        gate: { type: event, prompt: Play all five tokens., target: player, event: done }
+      - say: |
+          "It was OK, not great" became `[ok, great]`, the same as a happy review. Removing *not* flips the meaning.
+          The real list confirms it.
+        hide: [sheet, player]
+        show: [stop]
+      - say: Count tokens on a new review.
+        gate: { type: practice, template: token-numeric }
+      - say: Think about what this costs.
+        gate:
+          type: reflect
+          prompt: For predicting star ratings, what does removing "not" cost, and what could you do about it?
+          model: |
+            Negations reverse the meaning: "not great" and "great" end up as the same tokens, so a model cannot tell a
+            3-star review from a 5-star one. StopWordsRemover takes a `stopWords` list, so you can pass Spark's list
+            without the negations (not, no, nor) and keep them.
+    takeaway: Tokenizer splits at spaces; RegexTokenizer splits at a pattern; StopWordsRemover deletes common words, including not.
+
+  # =================================================================== 9. counts and TF-IDF
+  - id: counting-words
+    title: Counting words
+    goal: How do you turn a list of words into a fixed-length row of numbers, and which words should count most?
+    skills: [tf-idf]
+    data: [reviews6]
+    state: { idUpTo: 0 }
+    derive:
+      - { fn: realCell, in: { key: tx.stop }, out: st }
+      - { fn: realCells, in: { keys: [tx.cv] }, out: cv }
+      - { fn: realCells, in: { keys: [tx.htf] }, out: ht }
+      - { fn: hashBuckets, in: { numFeatures: 16 }, out: hb }
+      - { fn: realCells, in: { keys: [fh.show] }, out: fh }
+      - { fn: idfSheet, in: { upTo: '@idUpTo' }, out: is }
+      - { fn: realCells, in: { keys: [tx.idf] }, out: id }
+    stage:
+      - id: filtered
+        widget: Text
+        props:
+          body: |
+            The six reviews after RegexTokenizer and StopWordsRemover (real output):
+            {=st.out}
+      - id: cv
+        widget: Text
+        hidden: true
+        props: { body: '@cv.md' }
+      - id: htf
+        widget: Text
+        hidden: true
+        props:
+          body: |
+            {=ht.md}
+
+            Which words share a slot (from `htf.indexOf`):
+
+            {=hb.md}
+      - id: fh
+        widget: Text
+        hidden: true
+        props:
+          body: |
+            The notebook's FeatureHasher on two zone columns (it hashes the text `PULocationID=41.0`):
+
+            {=fh.md}
+      - id: sheet
+        widget: Matrix
+        region: side
+        hidden: true
+        props: { rows: '@is.rows', cols: '@is.cols', values: '@is.values', format: 4, rowHeader: term, title: 'Document frequency and IDF' }
+      - id: player
+        widget: StepPlayer
+        region: bottom
+        hidden: true
+        props: { fn: idfWalk, in: {}, roles: { sheet: sheet }, speed: 1.5 }
+      - id: idf
+        widget: Text
+        hidden: true
+        props: { body: '@id.md' }
+    beats:
+      - say: |
+          A **bag of words** describes a text only by how often each word occurs, forgetting the order. To make it a
+          vector, every word needs a fixed slot.
+        define: [bag-of-words]
+      - say: |
+          **CountVectorizer** learns a **vocabulary** during fit: every word once, most frequent first. A word's place
+          in it is its slot. Here *great* is slot 0, *story* 1 and *book* 5, out of 12.
+        define: [count-vectorizer, vocabulary]
+        gate:
+          type: predict
+          question: 'Review 1 is `[great, book, great, story]`. What is its count vector?'
+          options: ['`(12,[0,1,5],[2.0,1.0,1.0])`', '`(12,[0,1,5],[1.0,1.0,1.0])`', '`(4,[0,1,5],[2.0,1.0,1.0])`', '`(12,[0,5,1],[2.0,1.0,1.0])`']
+          answer: 0
+          optionFeedback:
+            '1': '*great* occurs twice.'
+            '2': 'The size is the vocabulary size, 12.'
+            '3': 'Positions are listed in increasing order.'
+          explain: 'Slot 0 counts *great* twice; slots 1 and 5 count *story* and *book* once.'
+      - say: |
+          Real run. The order among words seen once is not promised: read it from `vocabulary`, don't guess it.
+        show: [cv]
+      - say: |
+          The **hashing trick** skips the vocabulary. HashingTF sends each word to one of `numFeatures` slots with a
+          hash function, so it needs no fit. With 16 slots, *read*, *characters* and *stopped* collide in slot 2.
+        hide: [cv]
+        show: [htf, fh]
+        define: [hashing-trick]
+      - say: |
+          Which words should count most? A word found in every review tells reviews apart poorly. Its
+          [[document-frequency|document frequency]] is the number of reviews that contain it at least once.
+        hide: [htf, fh]
+        define: [document-frequency]
+        gate:
+          type: predict
+          question: In how many of the six reviews does *great* appear?
+          answer: { value: 4, tol: 0.01 }
+          explain: 'Reviews 1, 3, 5 and 6. Review 1 uses it twice, but counts once.'
+      - say: |
+          [[idf|Inverse document frequency]] turns that into a weight: $\ln\frac{m+1}{\text{df}+1}$, where $m = 6$
+          reviews and ln is the natural logarithm. Rare words get big weights.
+        define: [idf]
+        gate:
+          type: predict
+          question: '*story* is in 3 reviews. What is its IDF? (4 decimals)'
+          answer: { value: 0.5596, tol: 0.0006 }
+          explain: '$\ln(7/4) = 0.5596$.'
+      - say: Count along for all twelve words.
+        show: [sheet, player]
+        gate: { type: event, prompt: Play the whole vocabulary., target: player, event: done }
+      - say: |
+          **TF-IDF** multiplies each count by its word's IDF. In review 1, *great* gives $2 \times 0.3365 = 0.6729$
+          and *book* $1 \times 1.2528$. Real run below.
+        hide: [sheet, player]
+        show: [idf]
+        define: [tf-idf]
+      - say: Compute an IDF yourself.
+        gate: { type: practice, template: idf-numeric }
+    takeaway: CountVectorizer learns a vocabulary and counts; HashingTF hashes without one; IDF = ln((m+1)/(df+1)) weights rare words up.
+
+  # =================================================================== 10. Word2Vec
+  - id: word-vectors
+    title: Words as vectors
+    goal: Can each review get a short list of numbers that reflects what its words mean, not just how often they occur?
+    skills: [word2vec]
+    data: [reviews6]
+    state: { wvUpTo: 0 }
+    derive:
+      - { fn: realCells, in: { keys: [w2v.default] }, out: wd }
+      - { fn: w2vView, in: {}, out: wv }
+      - { fn: realCells, in: { keys: [w2v.fit] }, out: wf }
+      - { fn: w2vSheet, in: { review: 1, upTo: '@wvUpTo' }, out: ws }
+      - { fn: realCells, in: { keys: [w2v.show] }, out: wo }
+    stage:
+      - id: default
+        widget: Text
+        hidden: true
+        props: { body: '@wd.md' }
+      - id: vectors
+        widget: Matrix
+        hidden: true
+        props: { rows: '@wv.rows', cols: '@wv.cols', values: '@wv.values', format: 4, rowHeader: word, title: 'The three learned word vectors (4 decimals)' }
+      - id: fit
+        widget: Text
+        hidden: true
+        props: { body: '@wf.md' }
+      - id: sheet
+        widget: Matrix
+        region: side
+        hidden: true
+        props: { rows: '@ws.rows', cols: '@ws.cols', values: '@ws.values', format: 4, rowHeader: token, title: 'Review 1: [great, book, great, story]' }
+      - id: player
+        widget: StepPlayer
+        region: bottom
+        hidden: true
+        props: { fn: w2vWalk, in: { review: 1 }, roles: { sheet: sheet }, speed: 1 }
+      - id: out
+        widget: Text
+        hidden: true
+        props: { body: '@wo.md' }
+    beats:
+      - say: |
+          **Word2Vec** learns a short list of numbers for each word from the words around it, so words used in
+          similar places get similar numbers. It is an estimator; its model turns a token list into one vector.
+        define: [word2vec]
+        gate:
+          type: predict
+          question: 'Word2Vec(vectorSize=3, seed=42) with every other setting left at its default is fitted on the six filtered reviews. How many words get a vector?'
+          answer: { value: 1, tol: 0.01 }
+          explain: 'Only *great*: the default minCount is 5, and *great* is the only word used 5 times.'
+      - say: |
+          `numWords=1`. Word2Vec ignores words seen fewer than **minCount** times, 5 by default. On a small corpus
+          that leaves almost nothing.
+        show: [default]
+        define: [min-count]
+      - say: |
+          With `minCount=2`, *great*, *story* and *boring* survive. Each gets a **word vector** of `vectorSize` = 3
+          numbers, learned with a fixed seed so the run repeats.
+        hide: [default]
+        show: [vectors, fit]
+        define: [word-vector]
+      - say: |
+          A review's vector is the sum of its known words' vectors divided by its number of tokens. Review 1 is
+          `[great, book, great, story]`, and *book* has no vector.
+        hide: [fit]
+        gate:
+          type: predict
+          question: 'What is the first number of review 1''s vector? (4 decimals; great −0.0077, story −0.0495)'
+          answer: { value: -0.0163, tol: 0.0005 }
+          explain: '$(2 \times (-0.0077) + (-0.0495)) / 4 = -0.0163$. Spark divides by all 4 tokens, *book* included.'
+      - say: 'Count along: look up each token, add, and divide.'
+        show: [sheet, player]
+        gate: { type: event, prompt: Play the average., target: player, event: done }
+      - say: |
+          The real output matches. Look at reviews 3 and 5: `[great, read, beach]` and `[loved, great, characters]`
+          get exactly the same vector, *great* ÷ 3, because their other words have none.
+        hide: [vectors, sheet, player]
+        show: [out]
+      - say: Average a review yourself.
+        gate: { type: practice, template: w2v-numeric }
+      - say: |
+          In practice, as in the course's review assignment, these vectors become the features of a classifier
+          that predicts the star rating; the models module covers that step.
+        gate:
+          type: reflect
+          prompt: Reviews 3 and 5 got identical vectors. What does that tell you about Word2Vec features on a small corpus?
+          model: |
+            With few words above minCount, most tokens have no vector, so different reviews collapse onto the same few
+            averages and the model cannot tell them apart. Word2Vec needs a large corpus, or a lower minCount, before
+            its vectors carry meaning.
+    takeaway: Word2Vec learns a vector per word seen at least minCount times; a row's vector sums known word vectors and divides by all its tokens.

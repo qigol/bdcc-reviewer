@@ -1,0 +1,820 @@
+sections:
+  # =================================================================== 1. vectors
+  - id: vectors-assemble
+    title: 'Sparse to dense, and one features column'
+    skills: [mllib-vectors]
+    summary: |
+      A [[sparse-vector]] lists a size, the positions that are not zero and their values; every other position is
+      0.0. Writing it out as a [[dense-vector]] means starting from zeros and placing each stored value.
+      [[vector-assembler]] builds one such vector per row from numeric columns.
+    keyFormula: '(\text{size}, [i_1, \dots, i_k], [v_1, \dots, v_k]) \;\Rightarrow\; d_{i_j} = v_j, \text{ else } 0'
+    data: [taxi12]
+    derive:
+      - { fn: denseRow, in: { size: 4 }, out: dr }
+      - { fn: realCell, in: { key: vec.sparse }, out: rc }
+      - { fn: realCell, in: { key: va.show }, out: va }
+    live:
+      - id: dense
+        widget: Matrix
+        props: { rows: '@dr.rows', cols: '@dr.cols', values: '@dr.values', title: 'The dense list being built for (4,[0,3],[1.0,-2.0])' }
+      - id: out
+        widget: Text
+        props:
+          body: |
+            Real output of the notebook's first vector:
+            {=rc.out}
+    steps:
+      - tex: |
+          v = (\text{size}, [i_1, i_2, \dots], [v_1, v_2, \dots])
+        say: 'A sparse vector stores the size, then the positions $i$ (counted from 0), then the values $v$ at them.'
+      - tex: |
+          \anchor{zeros}{d = [0, 0, \dots, 0]} \quad (\text{size entries})
+        say: Start from a list of zeros as long as the vector.
+      - tex: |
+          \text{for each } \anchor{pair}{(i_j, v_j)}: \quad \anchor{place}{d_{i_j} = v_j}
+        say: 'Then put each stored value in its place. Here: $(4,[0,3],[1.0,-2.0]) \to [1, 0, 0, -2]$.'
+    code:
+      lang: python
+      title: A sparse vector written out in full
+      source: |
+        def to_dense(size, indices, values):
+            """Write a sparse vector as a full list.
+
+            Args:
+                size: the length of the vector.
+                indices: positions (from 0) that hold a stored value.
+                values: the value at each of those positions.
+            Returns:
+                A list of `size` numbers, 0.0 where nothing is stored.
+            Lecture: to_dense(4, [0, 3], [1.0, -2.0]) == [1.0, 0.0, 0.0, -2.0]
+            """
+            dense = [0.0] * size                 # @a:zeros
+            for i, v in zip(indices, values):    # @a:pair
+                dense[i] = v                     # @a:place
+            return dense
+
+        to_dense(4, [0, 3], [1.0, -2.0])
+    extraCode:
+      - title: 'MLlib: vectors (the notebook''s cell) and VectorAssembler (real code)'
+        source: |
+          from pyspark.ml.linalg import Vectors
+          v = Vectors.sparse(4, [(0, 1.0), (3, -2.0)])
+          print(v)               # (4,[0,3],[1.0,-2.0])
+          print(v.toArray())     # [ 1.  0.  0. -2.]
+
+          from pyspark.ml.feature import VectorAssembler
+          taxi_num = (taxi
+                      .withColumn('PULocationID', taxi.PULocationID.astype('double'))
+                      .withColumn('DOLocationID', taxi.DOLocationID.astype('double')))
+          taxi_vec = (VectorAssembler(inputCols=['PULocationID', 'DOLocationID'],
+                                      outputCol='features')
+                      .transform(taxi_num))
+    links:
+      - { anchor: zeros, label: 'start from zeros', say: 'Every position that is not listed stays 0.0.' }
+      - { anchor: pair, label: 'each stored pair', say: 'Positions and values are read together, in order.' }
+      - { anchor: place, label: 'put the value in place' }
+    trace: { fn: toDenseTrace, in: { size: 4, indices: [0, 3], values: [1, -2] } }
+    examples: [lec-sparse-dense, to-dense-trace, vec-sparse-text, assemble-show]
+    pitfalls:
+      - 'Reading the positions not listed as "missing" (the notebook''s comment says nan): they are 0.0.'
+      - 'Feeding VectorAssembler text columns: it refuses them, so cast to double first.'
+    examTip: 'In `(size,[indices],[values])` the first number is the length, not a count of stored values.'
+    tryIt: [sparse-zeros, sparse-fill]
+
+  # =================================================================== 2. correlation
+  - id: pearson-spearman
+    title: 'Pearson and Spearman correlation'
+    skills: [correlation]
+    summary: |
+      [[pearson-correlation]] centres both columns on their [[mean]], adds the products of the paired gaps, and
+      divides by the square root of both sums of squares. [[spearman-correlation]] does the same on
+      [[value-rank|ranks]]. `Correlation.corr` returns every pair at once as a [[correlation-matrix]].
+    keyFormula: 'r = \frac{\sum (x_i - \bar x)(y_i - \bar y)}{\sqrt{\sum (x_i - \bar x)^2 \sum (y_i - \bar y)^2}}'
+    derive:
+      - { fn: pearsonSheet, in: { x: [1, 4, 9], y: [0, 5, 0], upTo: 0 }, out: ps }
+      - { fn: realCell, in: { key: lec.corr }, out: rc }
+    live:
+      - id: sheet
+        widget: Matrix
+        props: { rows: '@ps.rows', cols: '@ps.cols', values: '@ps.values', format: 4, rowHeader: row, title: 'Features 0 (x) and 1 (y) of the notebook''s three vectors' }
+      - id: out
+        widget: Text
+        props:
+          body: |
+            Real output of `print(Correlation.corr(df, "features", "pearson").first()[0])`:
+            {=rc.out}
+    steps:
+      - tex: |
+          \anchor{means}{\bar x = \tfrac{1}{n}\textstyle\sum x_i, \quad \bar y = \tfrac{1}{n}\textstyle\sum y_i}
+        say: '$\bar x$ ("x bar") is the mean of x. First find both means.'
+      - tex: |
+          \anchor{dev}{(x_i - \bar x), (y_i - \bar y)} \;\to\; \anchor{acc}{S_{xy} \mathrel{+}= (x_i-\bar x)(y_i-\bar y)}
+        say: 'For every row, take the two gaps from the means and add their product to $S_{xy}$; add the squared gaps to $S_{xx}$ and $S_{yy}$.'
+      - tex: |
+          \anchor{ratio}{r = \frac{S_{xy}}{\sqrt{S_{xx}\, S_{yy}}}}
+        say: 'On features 0 and 1: $-3.3333 / \sqrt{32.6667 \times 16.6667} = -1/7 = -0.1429$, as Spark prints.'
+    code:
+      lang: python
+      title: Pearson correlation with one loop
+      source: |
+        from math import sqrt
+
+        def pearson(x, y):
+            """Pearson correlation of two equal-length lists.
+
+            Args:
+                x, y: the two features, one number per row.
+            Returns:
+                r between -1 and 1 (ZeroDivisionError if a list never changes:
+                Spark prints nan instead).
+            Lecture: pearson([1, 4, 9], [0, 5, 0]) == -0.142857...
+            """
+            mx, my = sum(x) / len(x), sum(y) / len(y)      # @a:means
+            sxy = sxx = syy = 0.0
+            for xi, yi in zip(x, y):
+                dx, dy = xi - mx, yi - my                  # @a:dev
+                # @a acc
+                sxy += dx * dy
+                sxx += dx * dx
+                syy += dy * dy
+                # @end
+            return sxy / sqrt(sxx * syy)                   # @a:ratio
+    extraCode:
+      - title: 'Spearman: Pearson on average ranks'
+        source: |
+          def avg_ranks(x):
+              """Rank 1 = smallest; tied values share the mean of their positions."""
+              order = sorted(range(len(x)), key=lambda i: x[i])
+              ranks = [0.0] * len(x)
+              i = 0
+              while i < len(order):
+                  j = i
+                  while j + 1 < len(order) and x[order[j + 1]] == x[order[i]]:
+                      j += 1
+                  for k in range(i, j + 1):
+                      ranks[order[k]] = (i + j) / 2 + 1
+                  i = j + 1
+              return ranks
+
+          rho = pearson(avg_ranks(x), avg_ranks(y))
+      - title: 'MLlib: the correlation matrix of a vector column (real code)'
+        source: |
+          from pyspark.ml.stat import Correlation
+          # the notebook's example: three 4-vectors in the column 'features'
+          print(Correlation.corr(df, "features", "pearson").first()[0])
+          # trip_distance, fare_amount, tip_amount assembled into 'features'
+          print(Correlation.corr(taxi_feat, 'features', 'spearman').first()[0])
+    links:
+      - { anchor: means, label: 'the two means' }
+      - { anchor: dev, label: 'gaps from the means' }
+      - { anchor: acc, label: 'running sums', say: 'Products for the top, squares for the bottom of the fraction.' }
+      - { anchor: ratio, label: 'the ratio r' }
+    trace: { fn: pearsonTrace, in: { x: [1, 4, 9], y: [0, 5, 0] } }
+    examples: [lec-pearson-01, lec-pearson-03, lec-pearson-13, lec-pearson-nan, lec-corr-matrix, taxi-pearson, taxi-spearman]
+    pitfalls:
+      - 'Forgetting to subtract the means: that gives the cosine of the raw columns, not r.'
+      - 'Giving tied values the lower rank in Spearman: ties share the average rank.'
+      - '`Correlation.corr` returns a DataFrame; use `.first()[0]` to get the matrix.'
+    examTip: 'A constant feature gives `nan` in its row and column, not 0: its spread is zero.'
+    tryIt: [pearson-numeric, spearman-handcalc, corr-fill]
+
+  # =================================================================== 3. chi-square
+  - id: chi-square
+    title: 'Summarizer and the chi-square statistic'
+    skills: [summary-tests]
+    summary: |
+      [[summarizer]] gives each feature's mean, [[sample-variance]], count, non-zeros, max and min. A
+      [[chi-square-test]] compares a [[contingency-table]]'s counts with the counts expected if the feature and the
+      [[target|label]] were unlinked, and turns the gap into a [[p-value]].
+    keyFormula: '\chi^2 = \sum \frac{(O - E)^2}{E}, \quad E = \frac{R \times C}{n}'
+    data: [taxi12]
+    derive:
+      - { fn: chiSheet, in: { upTo: 0 }, out: cs }
+      - { fn: realCell, in: { key: st.chi }, out: rc }
+      - { fn: realCell, in: { key: st.summ }, out: sm }
+    live:
+      - id: table
+        widget: Matrix
+        props: { rows: '@cs.rows', cols: '@cs.cols', values: '@cs.values', rowHeader: VendorID, title: 'Trips by vendor and by whether they were tipped' }
+      - id: out
+        widget: Text
+        props:
+          body: |
+            Real output of `ChiSquareTest.test(chi_df, 'cats', 'tipped')` (features: vendor, passengers):
+            {=rc.out}
+    steps:
+      - tex: |
+          \anchor{totals}{R_i = \textstyle\sum_j O_{ij}, \quad C_j = \textstyle\sum_i O_{ij}}
+        say: '$O$ is an observed count, $R$ a row total, $C$ a column total, $n$ all rows.'
+      - tex: |
+          \anchor{expected}{E_{ij} = \frac{R_i \, C_j}{n}} \qquad \anchor{part}{\chi^2 = \sum_{ij} \frac{(O_{ij} - E_{ij})^2}{E_{ij}}}
+        say: '$E$ is what the cell would hold with no link. $\chi$ is the Greek letter "chi".'
+      - tex: |
+          \chi^2 = {=cs.c.statistic|4}, \quad \text{df} = (2-1)(2-1) = 1, \quad \anchor{pvalue}{p = {=cs.c.pValue|4}}
+        say: 'Vendor against tipping: a tiny statistic, so a large p-value. No evidence of a link.'
+    code:
+      lang: python
+      title: The chi-square statistic of a 2×2 table
+      source: |
+        from math import erfc, sqrt
+
+        def chi_square(table):
+            """Pearson chi-square test of a 2x2 contingency table (no correction).
+
+            Args:
+                table: [[O11, O12], [O21, O22]], feature values by label values.
+            Returns:
+                (statistic, degrees of freedom, p-value).
+            Lecture: chi_square([[1, 2], [4, 5]]) gives 0.1143 and p 0.7353.
+            """
+            n = sum(sum(row) for row in table)
+            # @a totals
+            row_tot = [sum(row) for row in table]
+            col_tot = [sum(col) for col in zip(*table)]
+            # @end
+            stat = 0.0
+            for i, row in enumerate(table):
+                for j, observed in enumerate(row):
+                    expected = row_tot[i] * col_tot[j] / n         # @a:expected
+                    stat += (observed - expected) ** 2 / expected  # @a:part
+            p = erfc(sqrt(stat / 2))       # @a:pvalue
+            return stat, 1, p
+    extraCode:
+      - title: 'MLlib: Summarizer and ChiSquareTest (real code)'
+        source: |
+          from pyspark.ml.stat import Summarizer, ChiSquareTest
+          summarizer = Summarizer.metrics('mean', 'variance', 'count', 'numNonZeros', 'max', 'min')
+          taxi_feat.select(summarizer.summary(taxi_feat.features)).show(truncate=False)
+
+          r = ChiSquareTest.test(chi_df, 'cats', 'tipped').first()
+          print('pValues:', r.pValues)
+          print('degreesOfFreedom:', r.degreesOfFreedom)
+          print('statistics:', r.statistics)
+    links:
+      - { anchor: totals, label: 'row and column totals' }
+      - { anchor: expected, label: 'expected count', say: 'What the cell would hold if the feature told us nothing about the label.' }
+      - { anchor: part, label: 'each cell''s part' }
+      - { anchor: pvalue, label: 'p-value', say: 'For 1 degree of freedom the p-value is erfc(sqrt(stat/2)).' }
+    trace: { fn: chiTrace, in: {} }
+    examples: [chi-square, chi-trace, summarizer, summarizer-tip]
+    pitfalls:
+      - 'Splitting a row evenly instead of using row total × column total ÷ n.'
+      - 'Subtracting 0.5 from each gap (Yates'' correction): Spark''s ChiSquareTest does not.'
+      - 'Reading a large p-value as proof of independence: it only means no evidence of a link.'
+    examTip: 'Degrees of freedom = (feature values − 1) × (label values − 1).'
+    tryIt: [chisq-handcalc, variance-numeric]
+
+  # =================================================================== 4. estimators and transformers
+  - id: estimator-transformer
+    title: 'fit returns a model; transform returns a DataFrame'
+    skills: [fit-transform]
+    summary: |
+      An [[ml-estimator]] stores only its settings. Its `fit` reads the data and returns a new object, the
+      [[fitted-model]], which is an [[ml-transformer]]: its `transform` returns a new [[dataframe]] with the
+      `outputCol` added. Stages chain because each [[input-output-columns|inputCol]] names an earlier outputCol.
+    keyFormula: '\text{fit}: \text{DataFrame} \to \text{Model}, \qquad \text{transform}: \text{DataFrame} \to \text{DataFrame}'
+    data: [taxi12]
+    derive:
+      - { fn: zoneTable, in: {}, out: zt }
+      - { fn: realCells, in: { keys: [si.fit, si.type_est, si.type_model] }, out: rc }
+    live:
+      - id: table
+        widget: Matrix
+        props: { rows: '@zt.rows', cols: '@zt.cols', values: '@zt.values', rowHeader: label, title: 'What StringIndexer learns from PULocationID' }
+      - id: out
+        widget: Text
+        props: { body: '@rc.md' }
+    steps:
+      - tex: |
+          \anchor{est}{E = \text{StringIndexer}(\text{inputCol}, \text{outputCol})}
+        say: An estimator is just its settings; it has seen no data yet.
+      - tex: |
+          \anchor{fit}{M = E.\text{fit}(D)} \qquad \anchor{model}{\text{type}(M) \ne \text{type}(E)}
+        say: '`fit` reads the DataFrame $D$ and returns a new object $M$ of a different class.'
+      - tex: |
+          \anchor{transform}{D' = M.\text{transform}(D) = D + \text{outputCol}}
+        say: The model's `transform` returns a new DataFrame $D'$ with one more column. $D$ itself is unchanged.
+    code:
+      lang: python
+      title: The estimator contract, written out by hand
+      source: |
+        class MiniIndexer:
+            """An estimator: settings only, plus fit().
+
+            Args:
+                inputCol, outputCol: the column to read and the column to write.
+            Returns:
+                fit(rows) returns a MiniIndexerModel (a different class).
+            Lecture: type(si_pu.fit(taxi)) is StringIndexerModel, not StringIndexer.
+            """
+            def __init__(self, inputCol, outputCol):
+                self.inputCol, self.outputCol = inputCol, outputCol      # @a:est
+
+            def fit(self, rows):
+                counts = {}
+                for r in rows:                                           # @a:fit
+                    counts[r[self.inputCol]] = counts.get(r[self.inputCol], 0) + 1
+                labels = sorted(counts, key=lambda l: (-counts[l], l))
+                return MiniIndexerModel(self.inputCol, self.outputCol, labels)   # @a:model
+
+        class MiniIndexerModel:
+            """A transformer: transform(rows) returns new rows with one more field."""
+            def __init__(self, inputCol, outputCol, labels):
+                self.inputCol, self.outputCol, self.labels = inputCol, outputCol, labels
+
+            def transform(self, rows):
+                return [dict(r, **{self.outputCol: float(self.labels.index(r[self.inputCol]))})
+                        for r in rows]                                   # @a:transform
+    extraCode:
+      - title: 'MLlib: the same contract (real code)'
+        source: |
+          from pyspark.ml.feature import StringIndexer
+          si_pu = StringIndexer(inputCol='PULocationID', outputCol='PULocationID_index')
+          si_pu_trained = si_pu.fit(taxi)      # StringIndexerModel
+          taxi_idx = si_pu_trained.transform(taxi)
+          # si_pu.transform(taxi)     -> AttributeError: no attribute 'transform'
+          # si_pu.fit_transform(taxi) -> AttributeError: no attribute 'fit_transform'
+    links:
+      - { anchor: est, label: 'the estimator''s settings' }
+      - { anchor: fit, label: 'fit reads the data' }
+      - { anchor: model, label: 'a new model object' }
+      - { anchor: transform, label: 'transform adds a column' }
+    trace: { fn: contractTrace, in: {} }
+    examples: [chain-walk]
+    pitfalls:
+      - 'Calling `transform` on the estimator, or `fit_transform`: neither exists in MLlib.'
+      - 'Naming an `inputCol` that the previous step did not write: FIELD_NOT_FOUND.'
+      - 'Reusing an existing column as `outputCol`: "Output column ... already exists."'
+    examTip: 'Ask "does this step learn anything from the data?" If yes, it is an estimator and needs `fit` first.'
+    tryIt: [est-trans-mcq, estimators-multi, chain-parsons, chain-fill]
+
+  # =================================================================== 5. StringIndexer
+  - id: string-indexer
+    title: 'StringIndexer: counts first, ties in string order'
+    skills: [string-indexing]
+    summary: |
+      [[string-indexer]] reads the column as text, counts each label, and sorts the labels from most to least
+      frequent, breaking ties in string order. The position in that list is the index. [[handle-invalid]] decides
+      what happens to labels the model never saw.
+    keyFormula: '\text{index}(\ell) = \text{position of } \ell \text{ when sorted by } (-\text{count}(\ell), \ell)'
+    data: [taxi12]
+    derive:
+      - { fn: zoneTable, in: {}, out: zt }
+      - { fn: realCell, in: { key: si.show }, out: rc }
+    live:
+      - id: table
+        widget: Matrix
+        props: { rows: '@zt.rows', cols: '@zt.cols', values: '@zt.values', rowHeader: label, title: 'Pickup zones: count and index' }
+      - id: out
+        widget: Text
+        props:
+          body: |
+            Real output of `taxi_idx.select('PULocationID', 'PULocationID_index').show()`:
+            {=rc.out}
+    steps:
+      - tex: |
+          \anchor{counts}{c(\ell)} = \anchor{count}{\#\{\text{rows whose label is } \ell\}}
+        say: '$\ell$ ("ell") is one label, such as `''41''`. $c(\ell)$ is how many rows hold it.'
+      - tex: |
+          \anchor{sort}{\text{sort labels by } (-c(\ell),\ \ell \text{ as text})}
+        say: 'Largest count first. Equal counts are compared as text, character by character: `''33'' < ''41'' < ''74''`.'
+      - tex: |
+          \anchor{assign}{\text{index}(\ell) = \text{position in that order}} : \quad '7' \to 0,\ '33' \to 1,\ '41' \to 2
+        say: Zone 7 appears 4 times, so it gets 0. Three zones tie at 2 and go in text order.
+    code:
+      lang: python
+      title: What StringIndexer.fit learns
+      source: |
+        def string_indexer_fit(values):
+            """Learn StringIndexer's label order (stringOrderType='frequencyDesc').
+
+            Args:
+                values: the column's values; they are compared as text.
+            Returns:
+                A dict label -> index (a float, as Spark writes it).
+            Lecture: the pickup zones give '7' -> 0, '33' -> 1, '41' -> 2.
+            """
+            counts = {}                                              # @a:counts
+            for v in values:
+                counts[str(v)] = counts.get(str(v), 0) + 1           # @a:count
+            labels = sorted(counts, key=lambda l: (-counts[l], l))   # @a:sort
+            return {l: float(i) for i, l in enumerate(labels)}       # @a:assign
+    extraCode:
+      - title: 'MLlib: StringIndexer and handleInvalid (real code)'
+        source: |
+          from pyspark.ml.feature import StringIndexer
+          si_pu_trained = StringIndexer(inputCol='PULocationID',
+                                        outputCol='PULocationID_index').fit(taxi)
+          si_pu_trained.labels       # ['7', '33', '41', '74', '75', '97']
+
+          new_trips = spark.createDataFrame([('7',), ('132',), ('41',)], ['PULocationID'])
+          si_keep = StringIndexer(inputCol='PULocationID', outputCol='PULocationID_index',
+                                  handleInvalid='keep').fit(taxi)
+          si_keep.transform(new_trips).show()      # 132 -> 6.0
+    links:
+      - { anchor: counts, label: 'a count per label' }
+      - { anchor: count, label: 'one more for each row' }
+      - { anchor: sort, label: 'most frequent first, ties as text' }
+      - { anchor: assign, label: 'position = index' }
+    trace: { fn: indexTrace, in: {} }
+    examples: [si-labels, si-show, si-alpha, si-keep, si-skip, si-index-41, si-trace, vi-map]
+    pitfalls:
+      - 'Breaking ties by numeric value: StringIndexer compares text, so `''7''` sorts after `''41''`.'
+      - 'Giving index 0 to the rarest label: the default is frequencyDesc.'
+      - 'Expecting unseen labels to pass: the default handleInvalid is error.'
+    examTip: 'VectorIndexer, by contrast, sorts a slot''s values as numbers: 7.0 → 0, 33.0 → 1, 41.0 → 2.'
+    tryIt: [si-index-numeric, si-fill, si-invalid-mcq]
+
+  # =================================================================== 6. OneHotEncoder
+  - id: one-hot-encoder
+    title: 'OneHotEncoder and dropLast'
+    skills: [one-hot]
+    summary: |
+      [[one-hot-encoding]] turns index $k$ into a vector of zeros with a 1.0 in slot $k$. With [[drop-last]] (the
+      default), $K$ categories give $K - 1$ slots and the last index becomes the all-zero [[sparse-vector]].
+    keyFormula: '\text{onehot}(k) = (K - 1, [k], [1.0]) \text{ if } k < K - 1, \text{ else } (K - 1, [\,], [\,])'
+    derive:
+      - { fn: slotRow, in: { size: 5 }, out: sr }
+      - { fn: realCell, in: { key: ohe.fit }, out: rc }
+    live:
+      - id: vec
+        widget: Matrix
+        props: { rows: '@sr.rows', cols: '@sr.cols', values: '@sr.values', title: 'The 5 slots for zone 74 (index 3 of 6 categories)' }
+      - id: out
+        widget: Text
+        props:
+          body: |
+            Real output of the encoder on the 12 trips:
+            {=rc.out}
+    steps:
+      - tex: |
+          \anchor{size}{\text{size} = K - 1}
+        say: '$K$ is the number of categories. dropLast removes the last one''s slot: 6 zones give 5 slots.'
+      - tex: |
+          \anchor{test}{k < K - 1} \;\Rightarrow\; \anchor{hot}{e_k = (K-1, [k], [1.0])}
+        say: 'Index $k$ gets a 1.0 in slot $k$; $e_k$ means "the vector with a 1 in slot k". Zone 74 has index 3: `(5,[3],[1.0])`.'
+      - tex: |
+          k = K - 1 \;\Rightarrow\; (K - 1, [\,], [\,])
+        say: 'The last category, zone 97 at index 5, gets no 1 at all: `(5,[],[])`.'
+    code:
+      lang: python
+      title: One index, one-hot
+      source: |
+        def one_hot(index, num_categories, drop_last=True):
+            """One-hot encode a category index as OneHotEncoder does.
+
+            Args:
+                index: the StringIndexer index (0, 1, 2, ...).
+                num_categories: how many categories the encoder learned.
+                drop_last: leave out the last category's slot (Spark's default).
+            Returns:
+                A sparse vector as (size, [indices], [values]).
+            Lecture: one_hot(3, 6) == (5, [3], [1.0]); one_hot(5, 6) == (5, [], []).
+            """
+            size = num_categories - 1 if drop_last else num_categories   # @a:size
+            if index < size:                                              # @a:test
+                return (size, [index], [1.0])                             # @a:hot
+            return (size, [], [])                                         # @a:hot
+    extraCode:
+      - title: 'MLlib: OneHotEncoder after StringIndexer (real code)'
+        source: |
+          from pyspark.ml.feature import OneHotEncoder
+          ohe_pu = OneHotEncoder(inputCol='PULocationID_index', outputCol='PULocationID_ohe')
+          ohe_pu_trained = ohe_pu.fit(taxi_idx)      # learns categorySizes = [6]
+          taxi_ohe = ohe_pu_trained.transform(taxi_idx)
+          # On the text column itself:
+          # OneHotEncoder(inputCol='PULocationID', ...).fit(taxi)
+          #   -> Column PULocationID must be of type numeric but was actually of type string.
+    links:
+      - { anchor: size, label: 'K − 1 slots' }
+      - { anchor: test, label: 'does the index have a slot?' }
+      - { anchor: hot, label: 'the vector' }
+    trace: { fn: oheTrace, in: { index: 3, numCategories: 6 } }
+    examples: [ohe-show, ohe-nodrop, ohe-97, ohe-trace]
+    pitfalls:
+      - 'Expecting size K: the default dropLast gives K − 1.'
+      - 'Thinking the first category is dropped: it is the last index (the least frequent label).'
+      - 'Encoding the text column directly: OneHotEncoder needs numeric indices.'
+    examTip: '`dropLast=False` gives K slots, so every category, the last too, has its own 1.0.'
+    tryIt: [ohe-size-numeric, ohe-vector-mcq]
+
+  # =================================================================== 7. scalers
+  - id: scalers
+    title: 'StandardScaler and MinMaxScaler'
+    skills: [scaling]
+    summary: |
+      [[standard-scaler]] learns each feature's [[standard-deviation]] (dividing by $n - 1$) and, by default, only
+      divides by it. [[min-max-scaler]] learns the minimum and maximum and maps each value to
+      $(x - \min) / (\max - \min)$.
+    keyFormula: 'x'' = \frac{x}{s}, \quad s = \sqrt{\tfrac{1}{n-1}\textstyle\sum (x_i - \bar x)^2}; \qquad x'''' = \frac{x - \min}{\max - \min}'
+    data: [taxi12]
+    derive:
+      - { fn: scaleSheet, in: { upTo: 0 }, out: ss }
+      - { fn: realCell, in: { key: sc.std }, out: rc }
+      - { fn: realCell, in: { key: sc.minmax }, out: mm }
+    live:
+      - id: sheet
+        widget: Matrix
+        props: { rows: '@ss.rows', cols: '@ss.cols', values: '@ss.values', format: 4, rowHeader: trip, title: 'trip_distance of the 12 trips' }
+      - id: out
+        widget: Text
+        props:
+          body: |
+            Real output of StandardScaler on [trip_distance, fare_amount]:
+            {=rc.out}
+    steps:
+      - tex: |
+          \anchor{mean}{\bar x = \tfrac{1}{n}\textstyle\sum x_i} \qquad \anchor{sq}{S = \textstyle\sum (x_i - \bar x)^2}
+        say: 'Mean distance, then the sum of squared gaps from it.'
+      - tex: |
+          \anchor{std}{s = \sqrt{S / (n - 1)}}
+        say: 'Divide by $n - 1 = 11$, not 12. That is the sample standard deviation Spark uses.'
+      - tex: |
+          \anchor{divide}{x' = x / s} \quad : \quad 1.94 / {=ss.std|4} = 0.6086
+        say: 'withMean is False by default, so nothing is subtracted. Trip 1''s distance becomes 0.6086.'
+    code:
+      lang: python
+      title: What a default StandardScaler does to one feature
+      source: |
+        from math import sqrt
+
+        def scale(x):
+            """Divide every value by the sample standard deviation.
+
+            Args:
+                x: one feature, one number per row.
+            Returns:
+                The scaled values (withStd=True, withMean=False, Spark's defaults).
+            Lecture: the 12 trip distances give s = 3.1876; 1.94 -> 0.6086.
+            """
+            n = len(x)
+            mean = sum(x) / n                 # @a:mean
+            ss = 0.0
+            for xi in x:
+                ss += (xi - mean) ** 2        # @a:sq
+            s = sqrt(ss / (n - 1))            # @a:std
+            return [xi / s for xi in x]       # @a:divide
+    extraCode:
+      - title: 'MinMaxScaler by hand'
+        source: |
+          def min_max(x):
+              """Map each value to [0, 1]; a constant feature gives 0.5."""
+              lo, hi = min(x), max(x)
+              return [0.5 if hi == lo else (xi - lo) / (hi - lo) for xi in x]
+      - title: 'MLlib: both scalers on a vector column (real code)'
+        source: |
+          from pyspark.ml.feature import StandardScaler, MinMaxScaler
+          two = VectorAssembler(inputCols=['trip_distance', 'fare_amount'],
+                                outputCol='features').transform(num)
+          scaler_model = StandardScaler(inputCol='features', outputCol='scaled').fit(two)
+          print('std :', scaler_model.std)
+          mm_model = MinMaxScaler(inputCol='features', outputCol='scaled').fit(two)
+          mm_model.transform(two).select('features', 'scaled').show(truncate=False)
+    links:
+      - { anchor: mean, label: 'the mean' }
+      - { anchor: sq, label: 'squared gaps' }
+      - { anchor: std, label: 'divide by n − 1' }
+      - { anchor: divide, label: 'the scaled value' }
+    trace: { fn: scaleTrace, in: {} }
+    examples: [std-scaler, std-distance, minmax-scaler, scale-trace]
+    pitfalls:
+      - 'Dividing by n: Spark''s standard deviation uses n − 1.'
+      - 'Subtracting the mean by default: only `withMean=True` does that.'
+      - 'Passing a plain number column: both scalers need a vector column.'
+    examTip: 'MinMaxScaler''s smallest row is all zeros, so `show()` prints it as a sparse `(2,[],[])`.'
+    tryIt: [std-numeric, minmax-numeric, scale-find-error]
+
+  # =================================================================== 8. tokenizing
+  - id: tokenize-filter
+    title: 'Tokens and stop words'
+    skills: [tokenizing]
+    summary: |
+      [[regex-tokenizer]] lower-cases the text and splits it at every match of the pattern; with `\W` that is every
+      space and punctuation mark, and empty pieces are dropped. StopWordsRemover then deletes the
+      [[stop-words]], including *not*.
+    keyFormula: '\text{tokens} = [\,w \in \text{split}_{\backslash W}(\text{lower}(s)) : w \ne \text{""} \text{ and } w \notin \text{STOP}\,]'
+    data: [reviews6]
+    derive:
+      - { fn: tokenSheet, in: { review: 6, upTo: 0 }, out: ts }
+      - { fn: realCell, in: { key: tx.stop }, out: rc }
+    live:
+      - id: sheet
+        widget: Matrix
+        props: { rows: '@ts.rows', cols: '@ts.cols', values: '@ts.values', rowHeader: position, title: 'Review 6: "It was OK, not great"' }
+      - id: out
+        widget: Text
+        props:
+          body: |
+            Real output of StopWordsRemover on the six reviews:
+            {=rc.out}
+    steps:
+      - tex: |
+          \anchor{lower}{s \to \text{lower}(s)}
+        say: Both tokenizers lower-case the text first.
+      - tex: |
+          \anchor{split}{\text{split at } \backslash W,\ \text{drop empty pieces}}
+        say: '`\W` matches any character that is not a letter, digit or underscore: spaces, commas, full stops.'
+      - tex: |
+          \anchor{test}{w \notin \text{STOP}} \;\Rightarrow\; \anchor{keep}{\text{keep } w}
+        say: '"It was OK, not great" → `[it, was, ok, not, great]` → `[ok, great]`. The negation is gone.'
+    code:
+      lang: python
+      title: RegexTokenizer and StopWordsRemover by hand
+      source: |
+        import re
+
+        def tokens(text, stop):
+            """Tokenize like RegexTokenizer(pattern='\\W'), then drop stop words.
+
+            Args:
+                text: one review.
+                stop: Spark's English stop-word list as a set (181 words).
+            Returns:
+                The kept tokens, in order.
+            Lecture: 'It was OK, not great' -> ['ok', 'great'].
+            """
+            text = text.lower()                                  # @a:lower
+            words = [w for w in re.split(r'\W', text) if w]      # @a:split
+            kept = []
+            for w in words:
+                if w not in stop:                                # @a:test
+                    kept.append(w)                               # @a:keep
+            return kept
+    extraCode:
+      - title: 'MLlib: the three text transformers (real code)'
+        source: |
+          from pyspark.ml.feature import Tokenizer, RegexTokenizer, StopWordsRemover
+          Tokenizer(inputCol='review_body', outputCol='words').transform(reviews)
+          words = RegexTokenizer(inputCol='review_body', outputCol='words',
+                                 pattern='\\W').transform(reviews)
+          filtered = StopWordsRemover(inputCol='words', outputCol='filtered').transform(words)
+          stop = StopWordsRemover.loadDefaultStopWords('english')   # 181 words
+    links:
+      - { anchor: lower, label: 'lower-case' }
+      - { anchor: split, label: 'split and drop empty pieces' }
+      - { anchor: test, label: 'stop-word test' }
+      - { anchor: keep, label: 'keep the token' }
+    trace: { fn: tokenTrace, in: { review: 6 } }
+    examples: [tokenizer, regex-tokenizer, stop-words, token-trace]
+    pitfalls:
+      - 'Using Tokenizer and keeping `book,` and `story!` as different words from `book` and `story`.'
+      - 'Forgetting that *not* is a stop word: "not great" becomes "great".'
+      - 'Giving StopWordsRemover the text column: it needs array<string>.'
+    examTip: 'Tokenizer splits only at whitespace; RegexTokenizer splits wherever its pattern matches.'
+    tryIt: [token-numeric, tokenizer-mcq]
+
+  # =================================================================== 9. TF-IDF
+  - id: tf-idf
+    title: 'Counts, hashing and IDF'
+    skills: [tf-idf]
+    summary: |
+      [[count-vectorizer]] learns a [[vocabulary]] and counts each review's words. [[idf]] weights a word by how few
+      documents contain it, $\ln\frac{m+1}{\text{df}+1}$; [[tf-idf]] multiplies count by weight. The
+      [[hashing-trick]] skips the vocabulary, at the cost of collisions.
+    keyFormula: '\text{idf}(t) = \ln\frac{m + 1}{\text{df}(t) + 1}, \qquad \text{tfidf}(t, d) = \text{tf}(t, d)\,\text{idf}(t)'
+    data: [reviews6]
+    derive:
+      - { fn: idfSheet, in: { upTo: 0 }, out: is }
+      - { fn: realCell, in: { key: tx.idf }, out: rc }
+    live:
+      - id: table
+        widget: Matrix
+        props: { rows: '@is.rows', cols: '@is.cols', values: '@is.values', format: 4, rowHeader: term, title: 'The 12-word vocabulary of the six filtered reviews' }
+      - id: out
+        widget: Text
+        props:
+          body: |
+            Real output of the IDF model:
+            {=rc.out}
+    steps:
+      - tex: |
+          \anchor{m}{m = \text{number of documents}} = 6
+        say: Each review is one document.
+      - tex: |
+          \anchor{df}{\text{df}(t) = \#\{d : t \in d\}}
+        say: '[[document-frequency|Document frequency]]: in how many reviews the word appears, however often.'
+      - tex: |
+          \anchor{idf}{\text{idf}(t) = \ln\frac{m + 1}{\text{df}(t) + 1}} : \quad \text{great: } \ln\tfrac{7}{5} = 0.3365
+        say: '*great* is in 4 of 6 reviews, so its weight is small. A word in 1 review gets $\ln(7/2) = 1.2528$.'
+    code:
+      lang: python
+      title: IDF weights by hand
+      source: |
+        from math import log
+
+        def idf(docs, vocab):
+            """Spark's IDF weights.
+
+            Args:
+                docs: one token list per document.
+                vocab: the CountVectorizer vocabulary, in order.
+            Returns:
+                One weight per vocabulary word, ln((m + 1) / (df + 1)).
+            Lecture: 'great' is in 4 of 6 reviews -> ln(7 / 5) = 0.3365.
+            """
+            m = len(docs)                                    # @a:m
+            weights = []
+            for term in vocab:
+                df = sum(1 for d in docs if term in d)       # @a:df
+                weights.append(log((m + 1) / (df + 1)))     # @a:idf
+            return weights
+    extraCode:
+      - title: 'MLlib: CountVectorizer, HashingTF and IDF (real code)'
+        source: |
+          from pyspark.ml.feature import CountVectorizer, HashingTF, IDF
+          cv_model = CountVectorizer(inputCol='filtered', outputCol='tf').fit(filtered)
+          print(cv_model.vocabulary)
+          tf = cv_model.transform(filtered)
+          idf_model = IDF(inputCol='tf', outputCol='tfidf').fit(tf)
+          print(idf_model.idf)
+
+          htf = HashingTF(inputCol='filtered', outputCol='tf', numFeatures=16)
+          htf.transform(filtered)       # no fit: a hash picks each word's slot
+    links:
+      - { anchor: m, label: 'number of documents' }
+      - { anchor: df, label: 'document frequency' }
+      - { anchor: idf, label: 'the IDF weight' }
+    trace: { fn: idfTrace, in: {} }
+    examples: [idf, idf-great, count-vectorizer, count-vectorizer-mindf, hashing-tf, hash-buckets, feature-hasher]
+    pitfalls:
+      - 'Leaving out the +1s, or using log base 10: Spark uses $\ln\frac{m+1}{\text{df}+1}$.'
+      - 'Counting occurrences for df: a word used twice in one review still counts once.'
+      - 'Fitting IDF on token lists: it needs the vector column from CountVectorizer or HashingTF.'
+    examTip: 'CountVectorizer''s order among words with equal counts is not promised; read it from `vocabulary`.'
+    tryIt: [idf-numeric, tfidf-handcalc, hashing-mcq, stage-match]
+
+  # =================================================================== 10. Word2Vec
+  - id: word2vec-average
+    title: 'A review''s Word2Vec vector'
+    skills: [word2vec]
+    summary: |
+      [[word2vec]] learns one [[word-vector]] per word seen at least [[min-count]] times. Its model turns a token
+      list into the sum of the known words' vectors divided by the number of **all** tokens.
+    keyFormula: '\text{vec}(d) = \frac{1}{|d|} \sum_{w \in d,\ w \in V} \text{vec}(w)'
+    data: [reviews6]
+    derive:
+      - { fn: w2vSheet, in: { review: 1, upTo: 0 }, out: ws }
+      - { fn: realCell, in: { key: w2v.show }, out: rc }
+    live:
+      - id: sheet
+        widget: Matrix
+        props: { rows: '@ws.rows', cols: '@ws.cols', values: '@ws.values', format: 4, rowHeader: token, title: 'Review 1: [great, book, great, story]' }
+      - id: out
+        widget: Text
+        props:
+          body: |
+            Real output of the Word2Vec model (vectorSize=3, minCount=2, seed=42):
+            {=rc.out}
+    steps:
+      - tex: |
+          \anchor{zero}{\text{sum} = [0, 0, 0]}
+        say: '$V$ is the vocabulary: words seen at least minCount times. $|d|$ is the number of tokens in review $d$.'
+      - tex: |
+          \text{for each token } \anchor{lookup}{w \in V?} \;\Rightarrow\; \anchor{add}{\text{sum} \mathrel{+}= \text{vec}(w)}
+        say: Known words add their vectors; unknown words add nothing.
+      - tex: |
+          \anchor{divide}{\text{vec}(d) = \text{sum} / |d|} : \quad \frac{2 \times (-0.0077) + (-0.0495)}{4} = -0.0163
+        say: 'Divide by all 4 tokens, *book* included, even though *book* has no vector.'
+    code:
+      lang: python
+      title: The Word2Vec model's average
+      source: |
+        def average_vector(tokens, vectors, size=3):
+            """A row's Word2Vec vector.
+
+            Args:
+                tokens: the row's token list.
+                vectors: word -> learned vector (only words with count >= minCount).
+                size: vectorSize.
+            Returns:
+                Sum of the known words' vectors divided by len(tokens).
+            Lecture: [great, book, great, story] -> first number -0.0163.
+            """
+            total = [0.0] * size                                    # @a:zero
+            for t in tokens:
+                v = vectors.get(t)                                  # @a:lookup
+                if v is not None:
+                    total = [a + b for a, b in zip(total, v)]       # @a:add
+            return [a / len(tokens) for a in total]                 # @a:divide
+    extraCode:
+      - title: 'MLlib: Word2Vec on the filtered reviews (real code)'
+        source: |
+          from pyspark.ml.feature import Word2Vec
+          w2v = Word2Vec(inputCol='filtered', outputCol='vec', vectorSize=3, minCount=2, seed=42)
+          w2v_model = w2v.fit(filtered)
+          w2v_model.getVectors().show(truncate=False)      # one row per kept word
+          w2v_model.transform(filtered).select('filtered', 'vec').show(truncate=False)
+    links:
+      - { anchor: zero, label: 'start at zero' }
+      - { anchor: lookup, label: 'is the word known?' }
+      - { anchor: add, label: 'add its vector' }
+      - { anchor: divide, label: 'divide by all tokens' }
+    trace: { fn: w2vTrace, in: { review: 1 } }
+    examples: [w2v-average, w2v-tokens, w2v-default-mincount, w2v-mincount-2, w2v-trace]
+    pitfalls:
+      - 'Dividing by the number of known words only: Spark divides by every token.'
+      - 'Keeping the default minCount=5 on a small corpus: almost no word gets a vector.'
+      - 'Giving Word2Vec a text column: it needs array<string>.'
+    examTip: 'The word vectors come from training, so you can''t compute them by hand; you can compute the average.'
+    beyondSlides: true
+    tryIt: [w2v-numeric, w2v-mincount-numeric, w2v-fill]
