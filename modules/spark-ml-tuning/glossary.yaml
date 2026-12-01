@@ -1,0 +1,264 @@
+terms:
+  # ---------------------------------------------------------------- clustering by hand
+  - id: cluster-analysis
+    term: Cluster analysis
+    aka: [clustering]
+    short: Sorting rows into groups of similar rows when nobody has told us the right group for any row.
+    long: |
+      There is no answer column to learn from: the groups come from the data alone. Each group is a
+      [[point-cluster]]; [[kmeans]] is the method Spark's notebook uses.
+    related: [point-cluster, kmeans, feature]
+    skills: [kmeans-steps]
+  - id: feature
+    term: Feature
+    aka: [features, column]
+    short: One piece of information the model reads about each row, such as a pickup's east and north position.
+    long: |
+      Spark ML wants all of a row's features packed into one vector column, usually called `features`; a
+      [[vector-assembler]] builds it.
+    related: [vector-assembler, model]
+    skills: [kmeans-api]
+  - id: point-cluster
+    term: Cluster of points
+    aka: [cluster, group]
+    short: A group of rows that lie close to each other and far from the rows of other groups.
+    long: |
+      Not the same as a Spark cluster of computers. In [[kmeans]] every cluster has a [[cluster-center]], and
+      Spark names the clusters 0, 1, 2, … in the `prediction` column.
+    related: [cluster-center, kmeans]
+    skills: [kmeans-steps]
+  - id: kmeans
+    term: K-means
+    aka: [k-means, KMeans]
+    short: A clustering method that splits the rows into k groups, each around a center, so rows sit close to their own center.
+    long: |
+      It repeats two moves until nothing changes: the [[assignment-step]] and the [[kmeans-update]]. The
+      number of groups k is a [[hyperparameter]]: you choose it; the centers are learned.
+    formula: '\min \sum_i d^2(x_i, c_{\text{cluster}(x_i)})'
+    related: [assignment-step, kmeans-update, cluster-center, training-cost]
+    skills: [kmeans-steps, kmeans-api]
+  - id: cluster-center
+    term: Cluster center
+    aka: [centroid, center, clusterCenters]
+    short: The average position of the rows in one group; k-means keeps one for each group.
+    long: |
+      `model.clusterCenters()` lists them, one array per cluster, in cluster-number order. The
+      [[kmeans-update]] moves each center to the mean of its rows.
+    formula: 'c_j = \frac{1}{|C_j|}\sum_{x \in C_j} x'
+    related: [kmeans-update, squared-distance]
+    skills: [kmeans-steps, kmeans-api]
+  - id: squared-distance
+    term: Squared distance
+    aka: [squared Euclidean distance, squaredEuclidean, d²]
+    short: Square the gap in each coordinate and add them up, without taking the square root at the end.
+    long: |
+      K-means compares rows with it, the [[training-cost]] adds it up, and Spark's [[silhouette]] uses it by
+      default (`distanceMeasure='squaredEuclidean'`).
+    formula: 'd^2(x, c) = (x_1 - c_1)^2 + (x_2 - c_2)^2'
+    related: [assignment-step, training-cost, silhouette]
+    skills: [kmeans-steps, silhouette]
+  - id: assignment-step
+    term: Assignment step
+    aka: [assign]
+    short: The k-means move that sends every row to its nearest center.
+    long: |
+      Nearest means the smallest [[squared-distance]]. A tie goes to the lower cluster number.
+    formula: '\text{cluster}(x) = \arg\min_j d^2(x, c_j)'
+    related: [kmeans-update, squared-distance]
+    skills: [kmeans-steps]
+  - id: kmeans-update
+    term: Update step (k-means)
+    aka: [update step, move the centers]
+    short: The k-means move that shifts every center to the average of the rows now assigned to it.
+    long: |
+      After the update, some rows may be nearer another center, so the [[assignment-step]] runs again. A
+      center with no rows stays where it is.
+    related: [assignment-step, cluster-center]
+    skills: [kmeans-steps]
+  # ---------------------------------------------------------------- KMeans in Spark
+  - id: vector-assembler
+    term: VectorAssembler
+    aka: [assembler]
+    short: A Spark step that packs several number columns of a row into one vector column, such as features.
+    long: |
+      [[kmeans]] and every other Spark ML model read one vector column of [[feature|features]], so the
+      assembler comes first in the [[pipeline]].
+    related: [feature, pipeline]
+    skills: [kmeans-api]
+  - id: estimator
+    term: Estimator
+    aka: [estimators]
+    short: A Spark ML object that learns from a DataFrame when you call fit, and hands back a fitted model.
+    long: |
+      `KMeans`, a [[pipeline]] and even `CrossValidator` are estimators. The [[model]] that `fit` returns
+      has `transform`, which adds a column such as `prediction`.
+    related: [model, pipeline]
+    skills: [kmeans-api]
+  - id: model
+    term: model
+    short: A recipe with adjustable numbers that turns the facts we know about a row into a guess about what we want to know.
+    long: |
+      In Spark ML, `fit` on an [[estimator]] returns the model; for k-means it holds the
+      [[cluster-center|centers]], and its `transform` adds a [[prediction]] column.
+    related: [estimator, prediction]
+    skills: [kmeans-api]
+  - id: prediction
+    term: prediction
+    aka: [prediction column, label]
+    short: The value the model gives back for a row; for k-means, the number of the cluster the row joins.
+    long: |
+      The cluster numbers are only names: another run can number the same groups differently. A
+      [[model]]'s `transform` writes it to the column named by `predictionCol`.
+    related: [model, point-cluster]
+    skills: [kmeans-api]
+  - id: training-cost
+    term: Training cost
+    aka: [trainingCost, WSSSE, within-cluster sum of squares]
+    short: The total of every row's squared distance to its own cluster's center; smaller means tighter clusters.
+    long: |
+      Read it as `model.summary.trainingCost`. It always falls as k grows, so it cannot pick k alone; the
+      [[silhouette]] can.
+    formula: '\text{cost} = \sum_i d^2(x_i, c_{\text{cluster}(x_i)})'
+    related: [squared-distance, silhouette, local-optimum]
+    skills: [training-cost]
+  - id: init-mode
+    term: initMode
+    aka: ['k-means||', initialization]
+    short: How KMeans picks its starting centers; the default 'k-means||' spreads them out, 'random' just picks rows.
+    long: |
+      A poor start can end in a [[local-optimum]]. `seed` fixes the random choices so a run can be repeated.
+    related: [local-optimum, kmeans]
+    skills: [kmeans-api]
+  - id: local-optimum
+    term: Local optimum
+    aka: [stuck, bad start]
+    short: A clustering that k-means cannot improve by its two moves, even though a better clustering exists.
+    long: |
+      Spark's `initMode='random'` run on the lesson pickups stopped at a [[training-cost]] of 62 with one empty
+      cluster, while the default start reached 14. See [[init-mode]].
+    related: [init-mode, training-cost]
+    skills: [kmeans-api, training-cost]
+  - id: pipeline
+    term: Pipeline
+    aka: [Pipeline stages, PipelineModel]
+    short: A list of Spark ML steps run in order as one estimator, such as an assembler followed by KMeans.
+    long: |
+      `pipe.fit(df)` fits each [[estimator]] stage in turn and returns a `PipelineModel`; its last stage is the
+      fitted KMeans model. A [[param-grid]] can change parameters of any stage inside it.
+    related: [estimator, vector-assembler, param-grid]
+    skills: [kmeans-api, param-grid]
+  # ---------------------------------------------------------------- silhouette and k
+  - id: silhouette
+    term: Silhouette
+    aka: [silhouette score, silhouette coefficient]
+    short: A score from −1 to 1 of how much closer each row is to its own cluster than to the next nearest one.
+    long: |
+      For each row, a is the mean [[squared-distance]] to the rest of its cluster and b the mean to the
+      nearest other cluster; the row scores (b − a) / max(a, b). Spark's [[evaluator]] averages the rows.
+      Larger is better ([[is-larger-better]]).
+    formula: 's(i) = \frac{b(i) - a(i)}{\max(a(i), b(i))}'
+    related: [evaluator, squared-distance, point-cluster]
+    skills: [silhouette, choose-k]
+  - id: evaluator
+    term: Evaluator
+    aka: [ClusteringEvaluator, RegressionEvaluator]
+    short: A Spark object that scores a DataFrame of predictions with one number, such as the silhouette or RMSE.
+    long: |
+      `evaluator.evaluate(df)` returns the number; tuners call it on every candidate. `ClusteringEvaluator`
+      gives the [[silhouette]], `RegressionEvaluator` the [[rmse]] and others; [[is-larger-better]] says which
+      direction wins.
+    related: [silhouette, is-larger-better, rmse]
+    skills: [silhouette, evaluator-choice]
+  - id: hyperparameter
+    term: hyperparameter
+    aka: [hyperparameters, setting, param]
+    short: A setting we choose before training, such as k for k-means, rather than a number training learns.
+    long: |
+      The centers are learned; k is not. Tuning tries several values with a [[param-grid]] and keeps the one
+      the [[evaluator]] likes best.
+    related: [param-grid, kmeans]
+    skills: [choose-k, param-grid]
+  # ---------------------------------------------------------------- tuning
+  - id: param-grid
+    term: Parameter grid
+    aka: [ParamGridBuilder, estimatorParamMaps, param maps]
+    short: Every combination of the hyperparameter values you list, built by ParamGridBuilder as a list of parameter maps.
+    long: |
+      Its size is the product of the value counts: 3 values of k × 2 of maxIter = 6 maps. Each `addGrid`
+      must use the parameter of the very stage the [[pipeline]] holds.
+    formula: 'G = \prod_p n_p'
+    related: [hyperparameter, cross-validation, train-validation-split]
+    skills: [param-grid]
+  - id: training-set
+    term: Training set
+    aka: [training data, training split]
+    short: The part of the data the model learns from.
+    related: [validation-set, fold]
+    skills: [cross-validator]
+  - id: validation-set
+    term: validation set
+    aka: [validation data, held-out part]
+    short: Data held back from fitting and used to score a model, so the score shows how it does on rows it never saw.
+    related: [training-set, fold, train-validation-split]
+    skills: [cross-validator, train-validation-split]
+  - id: fold
+    term: Fold
+    aka: [folds, numFolds]
+    short: One of the equal-ish slices cross-validation cuts the rows into; each slice takes one turn as the validation set.
+    related: [cross-validation, validation-set]
+    skills: [cross-validator]
+  - id: cross-validation
+    term: Cross-validation
+    aka: [CrossValidator, k-fold cross-validation]
+    short: Scoring each setting several times, each time training on all folds but one and scoring on the one left out.
+    long: |
+      With F [[fold|folds]] and a grid of G maps, Spark's `CrossValidator` fits F × G models, averages each
+      map's scores into [[avg-metrics]], then fits the best map once more on all rows: F × G + 1 fits.
+    formula: '\text{fits} = F \cdot G + 1'
+    related: [fold, avg-metrics, best-model, param-grid]
+    skills: [cross-validator]
+  - id: avg-metrics
+    term: avgMetrics
+    aka: [average metrics, stdMetrics]
+    short: The list of average validation scores, one per parameter map in grid order, that CrossValidator keeps.
+    long: |
+      The best entry is the largest or the smallest, as [[is-larger-better]] says. `stdMetrics` holds the
+      spread of the fold scores.
+    related: [cross-validation, best-model, is-larger-better]
+    skills: [cross-validator]
+  - id: best-model
+    term: bestModel
+    aka: [best model, refit]
+    short: The model CrossValidator or TrainValidationSplit fits again on all the rows with the best-scoring parameters.
+    long: |
+      It is a fresh fit, not one of the fold models. For a [[pipeline]] it is a `PipelineModel`; calling
+      `transform` on the tuned model uses it.
+    related: [avg-metrics, cross-validation]
+    skills: [cross-validator, train-validation-split]
+  - id: train-validation-split
+    term: TrainValidationSplit
+    aka: [train-validation split, trainRatio, validationMetrics]
+    short: Tuning with one random split, trainRatio for training and the rest for validation, instead of several folds.
+    long: |
+      It fits G models plus one refit: G + 1 fits, against F × G + 1 for [[cross-validation]]. Cheaper, but a
+      single split can be lucky or unlucky, so its pick can change with the seed.
+    formula: '\text{fits} = G + 1'
+    related: [cross-validation, validation-set, best-model]
+    skills: [train-validation-split]
+  - id: is-larger-better
+    term: isLargerBetter
+    aka: [larger is better, metric direction]
+    short: An evaluator's answer to whether a bigger score means a better model; tuners use it to pick the max or the min.
+    long: |
+      True for the [[silhouette]], R² and area under ROC; False for the [[rmse]] and MAE, which measure errors.
+    related: [evaluator, silhouette, rmse, avg-metrics]
+    skills: [evaluator-choice]
+  - id: rmse
+    term: RMSE
+    aka: [root mean squared error]
+    short: Square each miss, average, then take the square root. Big misses count more than in MAE.
+    long: |
+      An error, so smaller is better: `RegressionEvaluator(metricName='rmse').isLargerBetter()` is False
+      ([[is-larger-better]]).
+    related: [evaluator, is-larger-better]
+    skills: [evaluator-choice]

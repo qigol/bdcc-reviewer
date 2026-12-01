@@ -1,0 +1,186 @@
+examples:
+  # ---------------------------------------------------------------- k-means on pickups8 (real run km.*)
+  - id: centers3
+    source: 'Real run km.centers3 (PySpark 4.0.5): KMeans(k=3, seed=1) on pickups8'
+    fn: crossCheck
+    in: { name: centers3, points: '@pickups8' }
+    expect: { diff: 0, logic.0: [3, 9], logic.1: [2, 2], logic.2: [9, 7] }
+    tol: 0.000001
+    note: Lloyd's algorithm in logic.js from trips 3, 1, 4 ends on Spark's three centres, in Spark's numbering.
+  - id: labels3
+    source: 'Real run km.predict3'
+    fn: crossCheck
+    in: { name: labels3, points: '@pickups8' }
+    expect: { diff: 0, spark: [1, 1, 1, 2, 2, 2, 0, 0] }
+  - id: cost3
+    source: 'Real run km.summary3 (trainingCost = 14.0)'
+    fn: crossCheck
+    in: { name: cost3, points: '@pickups8' }
+    expect: { diff: 0, logic: 14 }
+  - id: lloyd-passes
+    source: 'Lesson start (trips 3, 1, 4); checked against km.centers3'
+    fn: lloyd
+    in: { points: '@pickups8', init: [[2, 4], [1, 1], [8, 6]] }
+    expect: { passes: 4, labels: [1, 1, 1, 2, 2, 2, 0, 0], sizes: [2, 3, 3], history.1.switched: [8], history.2.switched: [3], history.0.after.0: [2, 6.5], history.0.after.2: [7.75, 7.5] }
+    note: Trip 8 changes cluster in pass 2 and trip 3 in pass 3; pass 4 moves nothing.
+  - id: lloyd-cost
+    source: 'Lesson start; trainingCost of the real run'
+    fn: lloyd
+    in: { points: '@pickups8', init: [[2, 4], [1, 1], [8, 6]] }
+    expect: { cost: 14 }
+  - id: lloyd-walk-steps
+    source: 'Count-along walk (Intuition)'
+    fn: lloydWalk
+    in: { points: '@pickups8', init: [[2, 4], [1, 1], [8, 6]] }
+    expect: { steps: 44, passes: 4, cost: 14 }
+    note: 4 passes × (8 trips + 3 centres) = 44 steps, so a later edit can't shorten the count-along.
+  - id: cost-walk
+    source: 'Real run km.summary3; the cost trace sums 8 squared distances'
+    fn: kmeansCost
+    in: { points: '@pickups8', centers: [[3, 9], [2, 2], [9, 7]] }
+    expect: { cost: 14, per: [2, 2, 4, 2, 1, 1, 1, 1], labels: [1, 1, 1, 2, 2, 2, 0, 0] }
+  - id: cost2
+    source: 'Real run km.fit2: KMeans(k=2, seed=1), trainingCost = 70.5'
+    fn: crossCheck
+    in: { name: cost2, points: '@pickups8' }
+    expect: { diff: 0, logic: 70.5 }
+  - id: random-cost
+    source: 'Real run km.random_init: initMode random, centres (5,5) (2,2) (6.6,7.8), cost 62.0'
+    fn: crossCheck
+    in: { name: random, points: '@pickups8' }
+    expect: { diff: 0, logic: 62 }
+    tol: 0.000001
+  # ---------------------------------------------------------------- silhouette (real run ev.*)
+  - id: sil3
+    source: 'Real run ev.silhouette3: ClusteringEvaluator().evaluate(pred) = 0.8639279173797884'
+    fn: crossCheck
+    in: { name: sil3, points: '@pickups8' }
+    expect: { diff: 0, spark: 0.8639279173797884 }
+    tol: 0.000000001
+  - id: sil3-trip1
+    source: 'Real run ev.by_hand (0.8986 for trip 1)'
+    fn: silhouetteDetail
+    in: { points: '@pickups8', labels: [1, 1, 1, 2, 2, 2, 0, 0], trip: 1 }
+    expect: { a: 7, b: 69, s: 0.8986, nearest: 0 }
+    tol: 0.00005
+  - id: sil3-lowest
+    source: 'Real run ev.by_hand: per-trip scores'
+    fn: silhouette
+    in: { points: '@pickups8', labels: [1, 1, 1, 2, 2, 2, 0, 0] }
+    expect: { s: [0.8986, 0.8923, 0.6296, 0.8571, 0.9352, 0.9079, 0.9226, 0.8681], lowest: 3, mean: 0.8639 }
+    tol: 0.00005
+  - id: sil3-euclid
+    source: 'Real run ev.sklearn: silhouette_score(metric=euclidean) = 0.6472752956107206'
+    fn: crossCheck
+    in: { name: sil3-euclid, points: '@pickups8' }
+    expect: { diff: 0 }
+    tol: 0.000000001
+    note: Plain distances give a different score; Spark's default is squaredEuclidean.
+  - id: sil2
+    source: 'Real run ev.silhouette2 (k = 2): 0.5766382703634945'
+    fn: crossCheck
+    in: { name: sil2, points: '@pickups8' }
+    expect: { diff: 0 }
+    tol: 0.000000001
+  - id: sil-walk-steps
+    source: 'Count-along walk (Intuition), from trip 2 on'
+    fn: silWalk
+    in: { points: '@pickups8', labels: [1, 1, 1, 2, 2, 2, 0, 0], from: 1 }
+    expect: { steps: 8, mean: 0.8639 }
+    tol: 0.00005
+  - id: ksweep-best
+    source: 'Real run ev.choose_k: k = 2..5'
+    fn: kSweep
+    in: {}
+    expect: { bestK: 3, sil: [0.5766, 0.8639, 0.6674, 0.5174], cost: [70.5, 14, 11, 10] }
+  # ---------------------------------------------------------------- tuning (real runs cv.*, tvs.*, reg.*)
+  - id: grid-6
+    source: 'Real run cv.grid2: 3 values of k × 2 of maxIter'
+    fn: gridEnumerate
+    in: { params: [{ name: k, values: [2, 4, 8] }, { name: maxIter, values: [5, 20] }] }
+    expect: { size: 6, text.0: '{k: 2, maxIter: 5}', text.1: '{k: 2, maxIter: 20}', text.5: '{k: 8, maxIter: 20}' }
+  - id: fits-cv
+    source: 'Real run cv.count: fits 10'
+    fn: realFits
+    in: { key: cv.count }
+    expect: { fits: 10 }
+  - id: fits-cv-logic
+    source: 'tuneCount for the notebook''s grid (3 folds, 3 values); agrees with cv.count'
+    fn: tuneCount
+    in: { method: cv, folds: 3, gridSize: 3 }
+    expect: { fits: 10, evals: 9 }
+  - id: fits-cv-grid2
+    source: 'Real run cv.grid2_count: fits 19'
+    fn: tuneCount
+    in: { method: cv, folds: 3, gridSize: 6 }
+    expect: { fits: 19 }
+  - id: fits-cv-grid2-real
+    source: 'Real run cv.grid2_count'
+    fn: realFits
+    in: { key: cv.grid2_count }
+    expect: { fits: 19 }
+  - id: fits-tvs
+    source: 'Real run tvs.count_reg: fits 4'
+    fn: tuneCount
+    in: { method: tvs, gridSize: 3 }
+    expect: { fits: 4, evals: 3 }
+  - id: fits-tvs-real
+    source: 'Real run tvs.count_reg'
+    fn: realFits
+    in: { key: tvs.count_reg }
+    expect: { fits: 4 }
+  - id: fits-cv5
+    source: 'Real run cv.count_reg5: 5 folds × 3 + 1 = 16'
+    fn: tuneCount
+    in: { method: cv, folds: 5, gridSize: 3 }
+    expect: { fits: 16 }
+  - id: fits-cv5-real
+    source: 'Real run cv.count_reg5'
+    fn: realFits
+    in: { key: cv.count_reg5 }
+    expect: { fits: 16 }
+  - id: fit-order
+    source: 'Real run cv.count: k of each fit [2, 4, 8, 2, 4, 8, 2, 4, 8, 4]'
+    fn: fitOrder
+    in: { folds: 3, values: [2, 4, 8], bestIndex: 1 }
+    expect: { order: [2, 4, 8, 2, 4, 8, 2, 4, 8, 4], fits: 10 }
+  - id: cv-walk-steps
+    source: 'Count-along walk (Intuition): 9 fold fits + the refit'
+    fn: cvWalk
+    in: { folds: 3, values: [2, 4, 8], bestIndex: 1 }
+    expect: { steps: 10, fits: 10 }
+  - id: cv-best
+    source: 'Real runs cv.avg and cv.best (best k = 4)'
+    fn: realTune
+    in: { key: cv.avg, values: [2, 4, 8], largerBetter: true }
+    expect: { bestValue: 4, metrics: [0.7022, 0.9492, 0.5485] }
+    tol: 0.00005
+  - id: wrong-parent
+    source: 'Real run cv.wrong_parent: three equal averages, best k = 8'
+    fn: realMetrics
+    in: { key: cv.wrong_parent, line: 0 }
+    expect: { metrics: [0.5485, 0.5485, 0.5485] }
+    tol: 0.00005
+  - id: reg-best
+    source: 'Real run reg.cv: RMSE, best regParam = 0.0'
+    fn: realTune
+    in: { key: reg.cv, values: ['0.0', '1.0', '10.0'], largerBetter: false, line: 0 }
+    expect: { bestIndex: 0, metrics: [1.6257, 1.9899, 5.6584] }
+    tol: 0.00005
+  - id: r2-best
+    source: 'Real run reg.r2: R², best regParam = 0.0'
+    fn: realTune
+    in: { key: reg.r2, values: ['0.0', '1.0', '10.0'], largerBetter: true, line: 0 }
+    expect: { bestIndex: 0, metrics: [0.8178, 0.5413, -2.587] }
+    tol: 0.00005
+  - id: tvs-best
+    source: 'Real run tvs.reg: TrainValidationSplit, RMSE, best regParam = 1.0'
+    fn: realTune
+    in: { key: tvs.reg, values: ['0.0', '1.0', '10.0'], largerBetter: false, line: 0 }
+    expect: { bestIndex: 1, metrics: [2.1356, 1.6014, 5.2888] }
+    tol: 0.00005
+  - id: pick-rmse-wrong-way
+    source: 'reg.cv metrics picked with the wrong direction (what a larger-is-better rule would choose)'
+    fn: pickBest
+    in: { metrics: [1.6257451516905406, 1.9898547779410052, 5.658355330416388], largerBetter: true, values: ['0.0', '1.0', '10.0'] }
+    expect: { bestIndex: 2, bestValue: '10.0' }

@@ -1,0 +1,716 @@
+scenes:
+  # =================================================================== 1. k-means by hand
+  - id: groups-by-hand
+    title: Finding groups nobody labelled
+    goal: Eight taxi pickups sit on a map. How can a computer split them into groups when nobody says what the groups are?
+    skills: [kmeans-steps]
+    data: [pickups8]
+    state: { lloydUpTo: 0 }
+    derive:
+      - { fn: pointsView, in: { points: '@pickups8' }, out: pv }
+      - { fn: scatter, in: { points: '@pickups8' }, out: sc0 }
+      - { fn: lloydSheet, in: { points: '@pickups8', init: [[2, 4], [1, 1], [8, 6]], upTo: '@lloydUpTo' }, out: sh }
+    stage:
+      - id: plain
+        widget: Chart
+        props: { kind: scatter, series: '@sc0.series', xLabel: km east, yLabel: km north, title: 'Eight pickups' }
+      - id: walkmap
+        widget: Chart
+        hidden: true
+        props: { kind: scatter, series: '@sh.series', xLabel: km east, yLabel: km north, title: 'Pass {=sh.pass}' }
+      - id: pts
+        widget: Matrix
+        region: side
+        props: { rows: '@pv.rows', cols: '@pv.cols', values: '@pv.values', rowHeader: trip, format: 0, title: 'pickups8' }
+      - id: centers
+        widget: Matrix
+        region: side
+        hidden: true
+        props: { rows: '@sh.centerRows', cols: '@sh.centerCols', values: '@sh.centerValues', rowHeader: center, format: 2, title: 'Centers now' }
+      - id: sheet
+        widget: Matrix
+        hidden: true
+        props: { rows: '@sh.rows', cols: '@sh.cols', values: '@sh.values', rowHeader: trip, format: 2, emptyLabel: '', title: 'Squared distance to each center, this pass' }
+      - id: player
+        widget: StepPlayer
+        region: bottom
+        hidden: true
+        props: { fn: lloydWalk, in: { points: '@pickups8', init: [[2, 4], [1, 1], [8, 6]] }, roles: { sheet: sheet, centers: centers }, speed: 1.5 }
+    beats:
+      - say: |
+          These are eight taxi pickups on a map. Nobody has labelled them. Sorting rows into groups of similar rows,
+          with no right answers given, is **cluster analysis**, or clustering.
+        define: [cluster-analysis]
+      - say: |
+          Each pickup is described by two numbers: how many km east and how many km north it is. Each such number is a
+          **feature**. Clustering looks at the features only.
+        define: [feature]
+      - say: |
+          A group of rows that sit close together, and far from other groups, is a **cluster**. Look at the map.
+        define: [point-cluster]
+        gate:
+          type: predict
+          question: How many clusters do you see?
+          answer: { value: 3 }
+          explain: 'Three: trips 1–3 at the bottom left, trips 4–6 on the right, trips 7–8 at the top left.'
+      - say: |
+          **K-means** finds clusters with arithmetic. You choose k, the number of clusters. It keeps one
+          **center** per cluster. Here k = 3, and the centers start on trips 3, 1 and 4, named c0, c1, c2.
+        define: [kmeans, cluster-center]
+        hide: [plain]
+        show: [walkmap, centers]
+      - say: |
+          To compare a pickup with a center, k-means uses the **squared distance**: square the east gap, square the
+          north gap, add. Trip 8 at (4, 9) and c0 at (2, 4): $(4-2)^2 + (9-4)^2 = 4 + 25 = 29$.
+        define: [squared-distance]
+        gate:
+          type: predict
+          question: What is the squared distance from trip 8 at (4, 9) to c2 at (8, 6)?
+          answer: { value: 25 }
+          explain: '$(4-8)^2 + (9-6)^2 = 16 + 9 = 25$. Smaller than 29, so c2 is nearer.'
+      - say: |
+          So trip 8 joins c2, even though it looks like a top-left pickup. Sending every pickup to its nearest
+          center is the **assignment step**. A tie goes to the lower number.
+        define: [assignment-step]
+      - say: |
+          Then every center moves to the average of its pickups: the **update step**. Then assign again, update
+          again, until a pass moves nothing. Press play to watch every distance of every pass.
+        define: [kmeans-update]
+        show: [sheet, player]
+        gate:
+          type: event
+          prompt: Play the walk to the end.
+          target: player
+          event: done
+      - say: |
+          In pass 2 trip 8 switched to cluster 0; in pass 3 trip 3 switched to cluster 1. Pass 4 moved nothing, so
+          k-means stopped at (3, 9), (2, 2) and (9, 7). Now one on your own.
+        gate:
+          type: practice
+          template: d2-numeric
+      - say: Why not stop after one assignment and one update?
+        gate:
+          type: reflect
+          prompt: Why does k-means need several passes instead of stopping after one assignment and one update?
+          model: |
+            Moving the centers changes which center is nearest to some pickups. Trip 8 was nearest c2 at the start,
+            but once c0 moved up it was nearer c0. So k-means assigns again and updates again until a whole pass
+            changes nothing; only then are the centers settled.
+    takeaway: K-means repeats two moves, assign each row to its nearest center and move each center to the mean, until nothing changes.
+
+  # =================================================================== 2. KMeans in Spark
+  - id: kmeans-in-spark
+    title: Asking Spark to do it
+    goal: How do you ask Spark to find the groups, and how do you read what it hands back?
+    skills: [kmeans-api, training-cost]
+    data: [pickups8]
+    derive:
+      - { fn: pointsView, in: { points: '@pickups8' }, out: pv }
+      - { fn: realCells, in: { keys: [km.read, km.assemble] }, out: asm }
+      - { fn: realCells, in: { keys: [km.defaults] }, out: dfl }
+      - { fn: realCells, in: { keys: [km.fit3, km.centers3] }, out: fit }
+      - { fn: realCells, in: { keys: [km.predict3] }, out: prd }
+      - { fn: realCells, in: { keys: [km.seeds] }, out: sds }
+      - { fn: realCells, in: { keys: [km.summary3] }, out: sm }
+      - { fn: realCells, in: { keys: [km.random_init] }, out: rnd }
+      - { fn: realCell, in: { key: nb.cluster }, out: nb }
+    stage:
+      - id: pts
+        widget: Matrix
+        region: side
+        props: { rows: '@pv.rows', cols: '@pv.cols', values: '@pv.values', rowHeader: trip, format: 0, title: 'pickups8' }
+      - id: asm-cell
+        widget: Text
+        hidden: true
+        props: { body: '@asm.md' }
+      - id: dfl-cell
+        widget: Text
+        hidden: true
+        props: { body: '@dfl.md' }
+      - id: fit-cell
+        widget: Text
+        hidden: true
+        props: { body: '@fit.md' }
+      - id: prd-cell
+        widget: Text
+        hidden: true
+        props: { body: '@prd.md' }
+      - id: sds-cell
+        widget: Text
+        hidden: true
+        props: { body: '@sds.md' }
+      - id: sm-cell
+        widget: Text
+        hidden: true
+        props: { body: '@sm.md' }
+      - id: rnd-cell
+        widget: Text
+        hidden: true
+        props: { body: '@rnd.md' }
+      - id: nb-code
+        widget: Code
+        hidden: true
+        props: { source: '@nb.code', lang: python, title: "The notebook's cell (on the 24 pickups)" }
+    beats:
+      - say: |
+          Spark models read one column that holds all of a row's features as a list of numbers, a vector. A
+          **VectorAssembler** builds it: `east_km` and `north_km` become `features` such as `[1.0,1.0]`.
+        define: [vector-assembler]
+        show: [asm-cell]
+      - say: |
+          `KMeans()` is an **estimator**: an object that learns from a DataFrame when you call `fit`. Its defaults:
+          k = 2, at most 20 passes (`maxIter`), and a start called 'k-means||'.
+        define: [estimator]
+        hide: [asm-cell]
+        show: [dfl-cell]
+      - say: |
+          `fit` runs k-means and returns a **model**, a `KMeansModel`. Its `clusterCenters()` lists the centers, in
+          cluster order: cluster 0 first.
+        define: [model]
+        hide: [dfl-cell]
+        show: [fit-cell]
+        gate:
+          type: predict
+          question: Which cluster number will Spark give trip 7, at (2, 9)?
+          options: ['cluster 0', 'cluster 1', 'cluster 2']
+          shuffle: false
+          answer: 0
+          optionFeedback:
+            '1': 'Cluster 1 is the center (2, 2): squared distance 49. Center (3, 9) is only 1 away.'
+            '2': 'Cluster 2 is the center (9, 7): squared distance 53.'
+          explain: The first center printed, (3, 9), is cluster 0, and trip 7 is 1 away from it.
+      - say: |
+          `model.transform(points)` adds a **prediction** column: each row's cluster number. Trips 7 and 8 are 0,
+          trips 1–3 are 1, trips 4–6 are 2.
+        define: [prediction]
+        show: [prd-cell]
+      - say: |
+          Seeds 1, 2 and 3 find the same three groups but number them differently. A cluster number is a name, not a
+          rank.
+        hide: [fit-cell]
+        show: [sds-cell]
+      - say: |
+          How tight are the clusters? The **training cost** adds every row's squared distance to its own center.
+          Use the pickups on the side and the centers (3, 9), (2, 2), (9, 7).
+        define: [training-cost]
+        hide: [sds-cell]
+        gate:
+          type: predict
+          question: What is the training cost of Spark's three clusters?
+          answer: { value: 14, tol: 0.01 }
+          explain: 'Cluster 1: 2 + 2 + 4; cluster 2: 2 + 1 + 1; cluster 0: 1 + 1. Total 14.'
+      - say: |
+          Spark agrees: `trainingCost = 14.0`, after 1 pass, because its 'k-means||' start was already close. Try
+          one yourself.
+        show: [sm-cell]
+        gate:
+          type: practice
+          template: cost-numeric
+      - say: |
+          The start matters. With `initMode='random'` Spark got stuck at cost 62 with one empty cluster. **initMode**
+          picks the start; a clustering the two moves cannot improve, though a better one exists, is a **local optimum**.
+        define: [init-mode, local-optimum]
+        hide: [prd-cell, sm-cell]
+        show: [rnd-cell]
+      - say: |
+          The notebook puts the assembler and KMeans in one **Pipeline**, so one `fit` runs both, in order.
+        define: [pipeline]
+        hide: [rnd-cell]
+        show: [nb-code]
+        gate:
+          type: reflect
+          prompt: Seed 1 calls trips 4–6 cluster 2; seed 2 calls them cluster 0. Why is neither run wrong?
+          model: |
+            The cluster number is only a name for a group. What matters is which rows end up together and how tight
+            the groups are. Both runs put the same trips together and both have training cost 14, so they found the
+            same clustering and just named the groups in a different order.
+    takeaway: fit returns a model with clusterCenters() and transform; trainingCost measures tightness; cluster numbers are only names.
+
+  # =================================================================== 3. silhouette
+  - id: silhouette
+    title: A score for how cleanly they split
+    goal: Tight groups are good, but groups should also be far apart. How can one number say both?
+    skills: [silhouette]
+    data: [pickups8]
+    state: { silBeat: 0, silUpTo: 0, fstep: 0 }
+    derive:
+      - { fn: sparkRun, in: { which: k3 }, out: sk }
+      - { fn: pointsView, in: { points: '@pickups8', labels: '@sk.labels' }, out: pv }
+      - { fn: silhouetteDetail, in: { points: '@pickups8', labels: '@sk.labels', trip: 1 }, out: d1 }
+      - { fn: silSheet, in: { points: '@pickups8', labels: '@sk.labels', upTo: '@silBeat', upTo2: '@silUpTo' }, out: ss }
+      - { fn: realCells, in: { keys: [ev.silhouette3, ev.params] }, out: ev }
+      - { fn: realCells, in: { keys: [ev.sklearn] }, out: skl }
+    stage:
+      - id: pts
+        widget: Matrix
+        region: side
+        props: { rows: '@pv.rows', cols: '@pv.cols', values: '@pv.values', rowHeader: trip, format: 0, title: "Spark's clusters" }
+      - id: f
+        widget: Formula
+        props: { steps: ['@d1.aTex', '@d1.bTex', '@d1.sTex'], step: '@fstep' }
+      - id: sheet
+        widget: Matrix
+        props: { rows: '@ss.rows', cols: '@ss.cols', values: '@ss.values', rowHeader: trip, format: 4, emptyLabel: '', title: 'a, b and s per trip' }
+      - id: player
+        widget: StepPlayer
+        region: bottom
+        hidden: true
+        props: { fn: silWalk, in: { points: '@pickups8', labels: '@sk.labels', from: 1 }, roles: { sheet: sheet }, speed: 1 }
+      - id: mean
+        widget: Readout
+        region: side
+        hidden: true
+        props: { items: [{ label: 'Average s', value: '{=ss.meanText}', tone: good }] }
+      - id: ev-cell
+        widget: Text
+        hidden: true
+        props: { body: '@ev.md' }
+      - id: skl-cell
+        widget: Text
+        hidden: true
+        props: { body: '@skl.md' }
+    beats:
+      - say: |
+          The [[training-cost]] only rewards tight clusters. Take trip 1, in cluster 1 with trips 2 and 3. First
+          **a**: its average squared distance to the other members of its own cluster: $(4 + 10)/2 = 7$.
+      - say: |
+          Then **b**: its average squared distance to each other cluster, keeping the smallest. Cluster 0 gives 69,
+          cluster 2 gives 101.33, so b = 69. The row's **silhouette** is $s = (b - a)/\max(a, b)$.
+        set: { fstep: 1 }
+        define: [silhouette]
+        gate:
+          type: predict
+          question: What is trip 1's silhouette? (2 decimal places)
+          answer: { value: 0.8986, tol: 0.006 }
+          explain: '$s = (69 - 7)/69 = 0.90$.'
+      - say: |
+          $s = (69 - 7)/69 = 0.90$. Close to 1: trip 1 sits deep inside its own cluster. Near 0 would mean a border;
+          below 0, closer to another cluster.
+        set: { fstep: 2, silBeat: 1 }
+      - say: Before you work through the others, guess.
+        gate:
+          type: predict
+          question: Which trip will have the lowest silhouette?
+          options: ['Trip 3, at (2, 4)', 'Trip 5, at (10, 7)', 'Trip 8, at (4, 9)', 'Trip 1, at (1, 1)']
+          answer: 0
+          optionFeedback:
+            '1': 'Trip 5 is far from its own center, but even farther from every other cluster: s = 0.94.'
+            '2': 'Trip 8 is close to trip 7, its only partner: s = 0.87.'
+            '3': 'You just computed 0.90 for trip 1.'
+          explain: Trip 3 lies between its own group and the top-left group, so a is large next to b.
+      - say: Press play to work out a, b and s for trips 2 to 8.
+        show: [player]
+        gate:
+          type: event
+          prompt: Play the walk to the end.
+          target: player
+          event: done
+      - say: |
+          Trip 3 scores lowest, 0.63. The clustering's score is the average, 0.8639. Spark's **evaluator**, an
+          object that turns predictions into one score, prints exactly that.
+        define: [evaluator]
+        show: [mean, ev-cell]
+      - say: |
+          Note `distanceMeasure = squaredEuclidean`: Spark squares the distances, as we did. With plain distances the
+          score would be 0.6473. Now one by hand.
+        hide: [ev-cell]
+        show: [skl-cell]
+        gate:
+          type: practice
+          template: sil-handcalc
+      - say: Why did trip 3 score lower than the rest?
+        gate:
+          type: reflect
+          prompt: Why does the silhouette fall for a row that sits between two clusters?
+          model: |
+            Its average distance to its own cluster, a, grows because it is on the edge, and its average distance to
+            the nearest other cluster, b, shrinks because that cluster is close. s = (b − a)/max(a, b) compares the
+            two, so as a approaches b the score falls toward 0.
+    takeaway: The silhouette compares a row's distance to its own cluster with the nearest other one; Spark averages it with squared distances.
+
+  # =================================================================== 4. choosing k
+  - id: choosing-k
+    title: How many groups?
+    goal: Three groups looked right on the map. How would you choose the number of groups if you could not see a map?
+    skills: [choose-k]
+    state: { k: 2 }
+    derive:
+      - { fn: kSweep, in: {}, out: ks }
+      - { fn: kAt, in: { k: '@k' }, out: at }
+      - { fn: realCells, in: { keys: [ev.choose_k] }, out: sw }
+      - { fn: realCells, in: { keys: [ev.one_cluster] }, out: oc }
+    stage:
+      - id: cost-chart
+        widget: Chart
+        hidden: true
+        props: { kind: line, series: '@ks.costSeries', xLabel: k, yLabel: training cost }
+      - id: slider
+        widget: Slider
+        region: side
+        hidden: true
+        props: { label: k, min: 2, max: 5, step: 1 }
+        bind: { value: k }
+      - id: read
+        widget: Readout
+        region: side
+        hidden: true
+        props: { items: [{ label: k, value: '@at.k' }, { label: silhouette, value: '@at.sil', format: 4, tone: accent }, { label: training cost, value: '@at.cost' }] }
+      - id: sw-cell
+        widget: Text
+        hidden: true
+        props: { body: '@sw.md' }
+      - id: oc-cell
+        widget: Text
+        hidden: true
+        props: { body: '@oc.md' }
+    beats:
+      - say: |
+          The centers are learned from the data; k is not. You choose it before training. A setting you choose
+          rather than learn is a **hyperparameter**.
+        define: [hyperparameter]
+      - say: |
+          Try the [[training-cost]] first. Spark fitted k = 2, 3, 4 and 5 on the eight pickups: the cost fell from
+          70.5 to 14, 11 and 10.
+        show: [cost-chart]
+        gate:
+          type: predict
+          question: With k = 8, one center on every pickup, what would the training cost be?
+          options: ['0', '10', '14', '70.5']
+          shuffle: false
+          answer: 0
+          optionFeedback:
+            '1': 'Each pickup would sit on its own center, so every squared distance is 0.'
+            '2': 'More centers never raise the cost; with one center per pickup it drops to 0.'
+            '3': 'That is k = 2. The cost only falls as k grows.'
+          explain: Every pickup is its own center, so the cost is 0. The smallest cost always rewards the largest k.
+      - say: |
+          So the cost cannot choose k. The [[silhouette]] can: splitting a real group puts close rows in different
+          clusters, which lowers b.
+        gate:
+          type: predict
+          question: Which k will have the highest silhouette?
+          options: ['k = 2', 'k = 3', 'k = 4', 'k = 5']
+          shuffle: false
+          answer: 1
+          optionFeedback:
+            '0': 'k = 2 forces two real groups together, so some rows have a large a.'
+            '2': 'k = 4 splits one real group, so b drops for its rows.'
+            '3': 'k = 5 splits even more.'
+          explain: Three real groups, so k = 3 should score best. Check it with the slider.
+      - say: Now look at the real numbers. Move k and watch both scores.
+        show: [slider, read]
+        gate:
+          type: when
+          prompt: Find the k with the highest silhouette.
+          when: 'k == 3'
+          hint: The silhouette is larger-is-better; the cost is not the one to watch.
+      - say: |
+          k = 3 wins with 0.8639; k = 4 drops to 0.6674. Here is the real sweep. Your turn on another one.
+        set: { k: 3 }
+        show: [sw-cell]
+        gate:
+          type: practice
+          template: choose-k-mcq
+      - say: |
+          One limit: the silhouette needs at least two clusters. Give every row the same cluster and the evaluator
+          fails.
+        hide: [sw-cell]
+        show: [oc-cell]
+      - say: Why not just keep the smallest cost?
+        gate:
+          type: reflect
+          prompt: Why can't the training cost choose k on its own?
+          model: |
+            Every extra center can only bring rows closer to a center, so the cost keeps falling until it reaches 0
+            with one center per row. The silhouette also measures how far each row is from the nearest other
+            cluster, so it drops when a real group is split, and its peak marks a sensible k.
+    takeaway: k is a hyperparameter; pick it with the silhouette, which peaks at the real groups, not with the cost, which always falls.
+
+  # =================================================================== 5. parameter grid
+  - id: param-grid
+    title: A list of settings to try
+    goal: Trying several values of k by hand means one fit and one score per value. How do you give Spark the whole list at once?
+    skills: [param-grid]
+    data: [pickups24]
+    derive:
+      - { fn: realCell, in: { key: nb.cluster }, out: nb }
+      - { fn: realCells, in: { keys: [cv.grid_len, cv.grid_show] }, out: gl }
+      - { fn: gridEnumerate, in: { params: [{ name: k, values: [2, 4, 8] }, { name: maxIter, values: [5, 20] }] }, out: g2 }
+      - { fn: realCells, in: { keys: [cv.grid2] }, out: g2c }
+      - { fn: realCells, in: { keys: [cv.wrong_parent] }, out: wp }
+      - { fn: realCells, in: { keys: [cv.nobuild] }, out: nbld }
+    stage:
+      - id: nb-code
+        widget: Code
+        props: { source: '@nb.code', lang: python, title: "The notebook's clustering cell" }
+      - id: nb-out
+        widget: Text
+        props:
+          body: |
+            Real output on the 24 pickups:
+            {=nb.out}
+      - id: gl-cell
+        widget: Text
+        hidden: true
+        props: { body: '@gl.md' }
+      - id: maps
+        widget: Matrix
+        region: side
+        hidden: true
+        props: { rows: '@g2.rows', cols: '@g2.cols', values: '@g2.values', rowHeader: map, format: 0, title: 'k × maxIter' }
+      - id: g2-cell
+        widget: Text
+        hidden: true
+        props: { body: '@g2c.md' }
+      - id: wp-cell
+        widget: Text
+        hidden: true
+        props: { body: '@wp.md' }
+      - id: nbld-cell
+        widget: Text
+        hidden: true
+        props: { body: '@nbld.md' }
+    beats:
+      - say: |
+          Back to the notebook. It clusters 24 pickups around four New York hubs (Midtown, Lower Manhattan, JFK,
+          LaGuardia) with k = 8. The real [[silhouette]] is 0.548. Would another k do better?
+      - say: |
+          To try several values, list them in a **parameter grid**. `addGrid(kmeans.k, [2, 4, 8])` names the setting
+          and its values; `build()` returns the list of settings, one parameter map each.
+        define: [param-grid]
+        hide: [nb-out]
+        show: [gl-cell]
+        gate:
+          type: predict
+          question: 'Add `.addGrid(kmeans.maxIter, [5, 20])` before `build()`. How many parameter maps now?'
+          answer: { value: 6 }
+          explain: Every k is tried with every maxIter, so 3 × 2 = 6.
+      - say: |
+          Six maps: each k with each maxIter, the first parameter changing slowest. The grid size is the product of
+          the value counts. Try one.
+        show: [maps, g2-cell]
+        gate:
+          type: practice
+          template: grid-size
+      - say: |
+          First trap. A student writes `addGrid(KMeans().k, [2, 4, 8])`, a brand-new KMeans, not the stage inside
+          `pipe`, and tunes `pipe`.
+        hide: [gl-cell, g2-cell, maps]
+        gate:
+          type: predict
+          question: What do the three average scores look like?
+          options: ['Three equal numbers', 'Three different numbers, best at k = 4', 'An error: unknown parameter', 'An empty list']
+          answer: 0
+          optionFeedback:
+            '1': 'That needs the models to differ. Here Spark never changed the stage''s k.'
+            '2': 'No error: Spark silently ignores a parameter that belongs to another object.'
+            '3': 'The grid has three maps, so there are three scores.'
+          explain: The maps change a KMeans that is not in the pipeline, so all three fits use the stage's k = 8.
+      - say: |
+          Three times 0.5485: every fit used k = 8. A grid must use the parameter of the very stage the
+          [[pipeline]] holds: `kmeans.k`.
+        show: [wp-cell]
+      - say: |
+          Second trap: forget `.build()`. CrossValidator then gets the builder instead of a list and stops with a
+          TypeError.
+        hide: [wp-cell]
+        show: [nbld-cell]
+    takeaway: ParamGridBuilder lists every combination (product of the value counts); use the pipeline stage's own params and finish with build().
+
+  # =================================================================== 6. cross-validation
+  - id: cross-validation
+    title: Scoring every setting fairly
+    goal: A single test could be lucky. How can you score each setting several times on rows it never learned from?
+    skills: [cross-validator]
+    data: [pickups24]
+    state: { cvUpTo: 0 }
+    derive:
+      - { fn: cvSheet, in: { folds: 3, values: [2, 4, 8], upTo: '@cvUpTo', bestIndex: 1 }, out: cs }
+      - { fn: realCells, in: { keys: [cv.count] }, out: cc }
+      - { fn: realCells, in: { keys: [cv.avg, cv.std] }, out: av }
+      - { fn: realCells, in: { keys: [cv.best, cv.submodels] }, out: bm }
+      - { fn: realCell, in: { key: nb.cv }, out: nbcv }
+    stage:
+      - id: nbcv-code
+        widget: Code
+        props: { source: '@nbcv.code', lang: python, title: "The notebook's tuning cell" }
+      - id: folds
+        widget: Matrix
+        hidden: true
+        props: { rows: '@cs.rows', cols: '@cs.cols', values: '@cs.values', rowHeader: held out, title: 'Fits so far: {=cs.fits}' }
+      - id: player
+        widget: StepPlayer
+        region: bottom
+        hidden: true
+        props: { fn: cvWalk, in: { folds: 3, values: [2, 4, 8], bestIndex: 1 }, roles: { sheet: folds }, speed: 1 }
+      - id: cc-cell
+        widget: Text
+        hidden: true
+        props: { body: '@cc.md' }
+      - id: av-cell
+        widget: Text
+        hidden: true
+        props: { body: '@av.md' }
+      - id: bm-cell
+        widget: Text
+        hidden: true
+        props: { body: '@bm.md' }
+    beats:
+      - say: |
+          To score a setting fairly, score it on rows it did not learn from. Rows used to fit are the
+          [[training-set]]; rows held back to score are the **validation set**.
+        define: [training-set, validation-set]
+      - say: |
+          One split might be lucky. **Cross-validation** cuts the rows into **folds**, 3 by default. Each fold takes
+          one turn as the validation set while the other two train. That is the notebook's `CrossValidator`.
+        define: [cross-validation, fold]
+        show: [folds]
+        gate:
+          type: predict
+          question: With 3 folds and k in [2, 4, 8], how many times will KMeans be fitted in total?
+          answer: { value: 10 }
+          explain: 3 folds × 3 values = 9 fold fits, plus 1 more. Watch for the extra one.
+      - say: 'Press play: one tick per fit, fold by fold.'
+        show: [player]
+        gate:
+          type: event
+          prompt: Play the walk to the end.
+          target: player
+          event: done
+      - say: |
+          Nine fold fits, then one more: the best k refit on all 24 rows. A KMeans that counts its own fits proves
+          it: 10, the last one with k = 4.
+        show: [cc-cell]
+      - say: |
+          Each k's three fold scores are averaged into **avgMetrics**, in grid order. The silhouette is
+          larger-is-better, so k = 4 wins: the four hubs.
+        define: [avg-metrics]
+        hide: [cc-cell]
+        show: [av-cell]
+      - say: |
+          That final refit is the **bestModel**: a PipelineModel with k = 4 and six pickups per cluster. It is a
+          fresh fit, not one of the fold models. Count one yourself.
+        define: [best-model]
+        hide: [av-cell]
+        show: [bm-cell]
+        gate:
+          type: practice
+          template: cv-fits
+      - say: Why the extra fit?
+        gate:
+          type: reflect
+          prompt: Why does CrossValidator fit one more model after scoring every fold?
+          model: |
+            Every fold model learned from only two thirds of the rows; the folds were just a fair way to compare
+            settings. Once the best setting is known, Spark fits it once more on all rows and keeps that as
+            bestModel. That is the +1 in folds × grid + 1.
+    takeaway: CrossValidator fits every map once per fold, averages the scores into avgMetrics, then refits the best on all rows (F × G + 1 fits).
+
+  # =================================================================== 7. one split, and which way is better
+  - id: split-once
+    title: One split, and which way is better
+    goal: Cross-validation fits many models. Is there a cheaper way, and how does Spark know whether a bigger score is better?
+    skills: [train-validation-split, evaluator-choice]
+    data: [taxi12]
+    state: { dir: 'yes' }
+    derive:
+      - { fn: realCells, in: { keys: [tvs.count_reg] }, out: tc }
+      - { fn: realCells, in: { keys: [tvs.seed_search] }, out: sd }
+      - { fn: realCells, in: { keys: [reg.cv] }, out: rg }
+      - { fn: realCells, in: { keys: [reg.larger, reg.r2] }, out: lb }
+      - { fn: realMetrics, in: { key: reg.cv, line: 0 }, out: rm }
+      - { fn: pickBest, in: { metrics: '@rm.metrics', largerBetter: '@dir', values: ['0.0', '1.0', '10.0'], labels: [reg0, reg1, reg10] }, out: pb }
+    stage:
+      - id: tc-cell
+        widget: Text
+        hidden: true
+        props: { body: '@tc.md' }
+      - id: sd-cell
+        widget: Text
+        hidden: true
+        props: { body: '@sd.md' }
+      - id: rg-cell
+        widget: Text
+        hidden: true
+        props: { body: '@rg.md' }
+      - id: metrics
+        widget: Matrix
+        region: side
+        hidden: true
+        props: { rows: '@pb.rows', cols: [rmse], values: '@pb.values', format: 4, rowHeader: regParam, title: 'avgMetrics (reg0 = 0.0, reg1 = 1.0, reg10 = 10.0)' }
+      - id: dir-pick
+        widget: Choice
+        region: side
+        hidden: true
+        props: { label: 'isLargerBetter', options: [{ value: 'yes', label: 'True' }, { value: 'no', label: 'False' }] }
+        bind: { value: dir }
+      - id: pick
+        widget: Readout
+        region: side
+        hidden: true
+        props: { items: [{ label: 'CV keeps regParam', value: '{=pb.bestValue}', tone: accent }] }
+      - id: lb-cell
+        widget: Text
+        hidden: true
+        props: { body: '@lb.md' }
+    beats:
+      - say: |
+          **TrainValidationSplit** cuts the rows once: a share `trainRatio` (0.75 by default) to train, the rest to
+          validate. Each parameter map is fitted and scored once, then the best is refit on all rows.
+        define: [train-validation-split]
+        gate:
+          type: predict
+          question: With 3 parameter maps, how many fits does TrainValidationSplit run?
+          answer: { value: 4 }
+          explain: 3 fits, one per map, plus the refit of the best one.
+      - say: |
+          A counting model confirms 4 fits, the last one the winner. Against 10 for 3-fold cross-validation.
+        show: [tc-cell]
+      - say: |
+          Cheaper, but one split can mislead. On the 24 pickups the split's seed alone changed the pick to k = 2,
+          4 or 8, and four seeds failed: a small validation part got only one cluster.
+        hide: [tc-cell]
+        show: [sd-cell]
+      - say: |
+          Now a different model: guessing the fare from the distance on 12 real trips, scored by **RMSE**, the
+          typical size of a miss. Here are the three average RMSEs for regParam 0.0, 1.0 and 10.0.
+        define: [rmse]
+        hide: [sd-cell]
+        show: [rg-cell]
+        gate:
+          type: predict
+          question: Which regParam should CrossValidator keep?
+          options: ['0.0', '1.0', '10.0']
+          shuffle: false
+          answer: 0
+          optionFeedback:
+            '1': '1.0 has an average RMSE of 1.99, larger than 1.63.'
+            '2': '10.0 misses by 5.66 on average: the worst.'
+          explain: RMSE is an error, so the smallest average, 1.63 at regParam 0.0, is best.
+      - say: |
+          Spark does not guess the direction. It asks the [[evaluator]]: **isLargerBetter**. Set it to what an RMSE
+          evaluator really answers, and watch the pick.
+        define: [is-larger-better]
+        show: [metrics, dir-pick, pick]
+        gate:
+          type: when
+          prompt: Set isLargerBetter to the right value for RMSE.
+          when: "dir == 'no'"
+          hint: Is a bigger miss better or worse?
+      - say: |
+          False for RMSE, so CV keeps the smallest: regParam 0.0, as the real bestModel shows. R² and the silhouette
+          answer True. Try one.
+        set: { dir: 'no' }
+        show: [lb-cell]
+        gate:
+          type: practice
+          template: pick-best
+      - say: When is one split enough?
+        gate:
+          type: reflect
+          prompt: When would you choose TrainValidationSplit over CrossValidator?
+          model: |
+            When data is large and each fit is expensive: one split fits G + 1 models instead of F × G + 1, and a big
+            validation part gives a steady score. On small data a single split is noisy, as the pickups showed, so
+            cross-validation's average over folds is safer.
+    takeaway: TrainValidationSplit fits G + 1 models on one split; every tuner keeps the max or the min as the evaluator's isLargerBetter says.
