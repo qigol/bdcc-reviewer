@@ -1,0 +1,1017 @@
+templates:
+  # =================================================================== split-data
+  - id: split-expect-numeric
+    type: numeric
+    skills: [split-data]
+    difficulty: 1
+    tags: [math]
+    generator: splitQ
+    lessonRef: { tab: math-code, id: split-sizes }
+    prompt: |
+      A DataFrame has {=n} rows. You run `train, test = df.randomSplit({=weights}, seed=7)`.
+      How many rows do you **expect** in the last DataFrame of the list? Give the expected count, not a guess of the
+      exact count.
+    answer: { var: expectedTest, tol: 0.05 }
+    hints:
+      - Spark first turns the weights into shares that add up to 1.
+      - Divide the last weight by the sum of all weights, then multiply by the number of rows.
+    explanation: |
+      The weights add up to {=total}, so the last part's share is {=pLast|4}. Expected rows: $ {=n} \times {=pLast|4} = {=expectedTest|2}$.
+      The real count is usually a few rows off, give or take about {=sdTest|1}.
+
+  - id: split-expect-big
+    type: numeric
+    skills: [split-data]
+    difficulty: 2
+    tags: [math]
+    generator: splitQ
+    lessonRef: { tab: math-code, id: split-sizes }
+    prompt: |
+      A DataFrame has {=n} rows. `parts = df.randomSplit({=weights}, seed=1)` returns {=parts} DataFrames.
+      How many rows do you expect in the **last** one?
+    answer: { var: expectedTest, tol: 0.05 }
+    hints:
+      - The weights do not have to add up to 1; Spark divides each by their sum.
+      - Last share = last weight / sum of weights. Multiply by the row count.
+    explanation: |
+      Sum of weights {=total}; last share {=pLast|4}; expected $ {=n} \times {=pLast|4} = {=expectedTest|2}$ rows
+      (give or take {=sdTest|1}).
+
+  - id: split-seed-mcq
+    type: mcq
+    skills: [split-data]
+    difficulty: 1
+    tags: [intuition]
+    lessonRef: { tab: intuition, id: hold-out }
+    prompt: |
+      You run `train, test = rides.randomSplit([0.7, 0.3], seed=143)` twice on the same DataFrame, without
+      changing anything in between. What do you get?
+    options:
+      - The same rows in `test` both times
+      - Different rows each time, because the split is random
+      - Exactly 30% of the rows in `test` both times
+      - The same number of test rows, but different rows
+    answer: 0
+    optionFeedback:
+      '1': 'With a fixed seed the random numbers repeat, so the split repeats too.'
+      '2': 'The 0.3 is a probability per row, not an exact share. On 40 rows the real run gave 15 test rows, not 12.'
+      '3': 'The seed fixes which rows, not only how many.'
+    variants:
+      - prompt: |
+          You call `rides.repartition(3)` and then `randomSplit([0.7, 0.3], seed=143)`. Before, the same call on
+          `rides` (one partition) put 15 trips in `test`. What happens now?
+        options:
+          - The test rows can change, because the random numbers are drawn chunk by chunk
+          - The same 15 test trips, because the seed is the same
+          - An error, because randomSplit needs a single partition
+          - The same 15 trips, but listed in a different order
+        answer: 0
+        optionFeedback:
+          '1': 'The seed is per run of the same layout. The real run after repartition(3) gave 14 test trips, mostly different ones.'
+          '2': 'randomSplit works on any number of partitions.'
+          '3': 'The rows themselves changed: the real run gave 26 / 14 instead of 25 / 15.'
+      - prompt: 'Which call splits `rides` into the same two parts as `randomSplit([0.7, 0.3], seed=143)`?'
+        options:
+          - '`randomSplit([7.0, 3.0], seed=143)`'
+          - '`randomSplit([0.3, 0.7], seed=143)`'
+          - '`randomSplit([0.7, 0.3], seed=2020)`'
+          - '`randomSplit([0.7, 0.3])`'
+        answer: 0
+        optionFeedback:
+          '1': 'The order matters: this puts about 30% in the first DataFrame.'
+          '2': 'A different seed draws different random numbers; the real run gave 29 / 11.'
+          '3': 'Without a seed Spark picks a new one each time, so the split can change.'
+    explanation: |
+      [[random-split|randomSplit]] gives every row a random number and compares it with the weights' shares. A fixed
+      [[random-seed]] repeats the numbers on the same rows in the same [[partition|partitions]]; weights are
+      divided by their sum.
+
+  - id: split-two-tier
+    type: two-tier
+    skills: [split-data]
+    difficulty: 2
+    tags: [intuition]
+    lessonRef: { tab: intuition, id: hold-out }
+    prompt: '`rides` has 40 rows. `randomSplit([0.7, 0.3], seed=143)` gave a test DataFrame of 15 rows. Is something wrong?'
+    options:
+      - 'No, nothing is wrong'
+      - 'Yes: the test DataFrame should have exactly 12 rows'
+      - 'Yes: some rows were put in both parts'
+    answer: 0
+    reasonPrompt: Why?
+    reasons:
+      - Each row is placed by its own random draw, so the sizes only come out near 70% and 30%
+      - Spark rounds 0.3 × 40 up to the next multiple of 5
+      - The seed sets the number of test rows
+      - Spark moves rows from train to test until the test set has every label
+    reasonAnswer: 0
+    optionFeedback:
+      '1': 'Only the expected size is 12. The usual spread is about ±3 rows on 40 rows.'
+      '2': 'randomSplit never puts a row in two parts; the real check `intersect(...).count()` gave 0.'
+    reasonFeedback:
+      '1': 'There is no rounding rule; every row is a separate random draw.'
+      '2': 'The seed fixes the draws, not a target count.'
+      '3': 'randomSplit knows nothing about labels; it is not stratified.'
+    explanation: |
+      Expected test rows $40 \times 0.3 = 12$, give or take $\sqrt{40 \cdot 0.3 \cdot 0.7} \approx 2.9$. Fifteen is
+      about one spread above, a normal outcome.
+
+  - id: split-fill
+    type: code-fill
+    skills: [split-data]
+    difficulty: 1
+    tags: [code]
+    lessonRef: { tab: math-code, id: split-sizes }
+    prompt: Split `rides` into about 70% training and 30% test rows so that the split repeats on every run.
+    code: |
+      train, test = rides.__BLANK_1__([0.7, 0.3], __BLANK_2__=143)
+    blanks:
+      '1': { accept: [randomSplit], hint: 'A DataFrame method whose name says it splits at random.' }
+      '2': { accept: [seed], hint: 'The keyword that fixes the random numbers.' }
+    hints: ['It returns a list of DataFrames, one per weight.']
+    explanation: '`randomSplit([0.7, 0.3], seed=143)` returns `[train, test]`; the seed makes the split repeat.'
+
+  # =================================================================== fit-transform
+  - id: transform-columns-multi
+    type: multi
+    skills: [fit-transform]
+    difficulty: 1
+    tags: [intuition]
+    lessonRef: { tab: intuition, id: ask-a-model }
+    prompt: '`pred = lr_model.transform(test_v)` for a fitted `LogisticRegressionModel`. Which columns are in `pred` but not in `test_v`?'
+    options: ['`rawPrediction`', '`probability`', '`prediction`', '`features`', '`label`']
+    answer: [0, 1, 2]
+    optionFeedback:
+      '3': '`features` was already in `test_v`; the VectorAssembler made it.'
+      '4': 'There is no `label` column; the label here is `tip_level`, and it was already there.'
+    explanation: |
+      A fitted classifier is an [[ml-transformer]]: `transform` keeps every column and adds `rawPrediction`,
+      `probability` and `prediction`. The real run listed exactly those three new names.
+
+  - id: fit-transform-fill
+    type: code-fill
+    skills: [fit-transform]
+    difficulty: 1
+    tags: [code]
+    lessonRef: { tab: intuition, id: ask-a-model }
+    prompt: Train the classifier on the training rows, then get predictions for the test rows.
+    code: |
+      lr = LogisticRegression(featuresCol='features', labelCol='tip_level')
+      lr_model = lr.__BLANK_1__(train_v)
+      pred = lr_model.__BLANK_2__(test_v)
+    blanks:
+      '1': { accept: [fit], hint: 'The estimator method that learns.' }
+      '2': { accept: [transform], hint: 'The method that scores a whole DataFrame.' }
+    hints: ['An estimator learns with one method and returns a model; the model adds columns with another.']
+    explanation: '`fit` returns a new `LogisticRegressionModel`; its `transform` adds the prediction columns. `lr.predict(...)` fails with AttributeError.'
+
+  - id: workflow-order
+    type: order
+    skills: [fit-transform, split-data]
+    difficulty: 1
+    tags: [code]
+    lessonRef: { tab: intuition, id: ask-a-model }
+    prompt: Put the steps of training and checking a Spark classifier in order.
+    items:
+      - 'Read the CSV into a DataFrame'
+      - 'Split it with `randomSplit([0.7, 0.3], seed=143)`'
+      - 'Call `fit` on the training rows'
+      - 'Call `transform` on the test rows'
+      - 'Score the predictions with an evaluator'
+    explanation: Split before fitting, fit on training rows only, then transform and score the unseen test rows. (Building the features column with `VectorAssembler` can go before or after the split, because it learns nothing.)
+
+  # =================================================================== prob-columns
+  - id: softmax-numeric
+    type: numeric
+    skills: [prob-columns]
+    difficulty: 2
+    tags: [math]
+    generator: softmaxQ
+    lessonRef: { tab: math-code, id: softmax-columns }
+    prompt: |
+      A logistic regression row has `rawPrediction` $= [{=z0}, {=z1}, {=z2}]$ for classes 0, 1, 2.
+      What is its `probability` for class {=k}? Give it to 2 decimal places.
+    answer: { var: pk, tol: 0.006 }
+    hints:
+      - The probability column is the softmax of the raw scores.
+      - Raise e to each score, add the three results, and divide the class's own result by that sum.
+    explanation: |
+      $e^{z}$: {=e0|4}, {=e1|4}, {=e2|4}; sum {=expSum|4}. Probability of class {=k}: ${=expK|4} / {=expSum|4} = {=pk|4}$.
+
+  - id: softmax-handcalc
+    type: hand-calc
+    skills: [prob-columns]
+    difficulty: 2
+    tags: [math]
+    generator: softmaxQ
+    lessonRef: { tab: math-code, id: softmax-columns }
+    prompt: |
+      Turn the raw scores $z = [{=z0}, {=z1}, {=z2}]$ into the probability of class {=k}, one step at a time.
+      Give each answer to 4 decimal places.
+    steps:
+      - prompt: '$e^{z_0}$'
+        answer: { var: e0, tol: 0.0006 }
+        hint: 'Use the e^x key; e is about 2.7183.'
+      - prompt: '$e^{z_1}$'
+        answer: { var: e1, tol: 0.0006 }
+      - prompt: '$e^{z_2}$'
+        answer: { var: e2, tol: 0.0006 }
+      - prompt: 'The sum of the three'
+        answer: { var: expSum, tol: 0.002 }
+      - prompt: 'The probability of class {=k}'
+        answer: { var: pk, tol: 0.0006 }
+        hint: 'Divide that class''s exponential by the sum.'
+    hints: ['Softmax: exponentiate every score, then divide by the total.']
+    explanation: |
+      ${=e0|4} + {=e1|4} + {=e2|4} = {=expSum|4}$, and ${=expK|4} / {=expSum|4} = {=pk|4}$. The prediction is
+      class {=pred}, the biggest score.
+
+  - id: columns-match
+    type: match
+    skills: [prob-columns, tree-models]
+    difficulty: 1
+    tags: [term]
+    lessonRef: { tab: intuition, id: three-scores }
+    prompt: Match each column of a Spark classifier's output with what it holds.
+    pairs:
+      - ['`rawPrediction` of logistic regression', 'One score per class, any size, positive or negative']
+      - ['`probability`', 'One chance per class, adding up to 1']
+      - ['`prediction`', 'The class number with the biggest score, as a decimal such as 1.0']
+      - ['`rawPrediction` of a random forest', 'The class shares added up over all trees']
+      - ['`features`', 'The vector of inputs the model reads']
+    explanation: Raw scores come first, softmax (or a division) gives the probabilities, and the prediction is the top class.
+
+  # =================================================================== tree-models
+  - id: rf-prob-numeric
+    type: numeric
+    skills: [tree-models]
+    difficulty: 1
+    tags: [math]
+    generator: rfQ
+    lessonRef: { tab: math-code, id: tree-walk }
+    prompt: |
+      A `RandomForestClassifier` with `numTrees={=T}` gives a row `rawPrediction` $= [{=r0}, {=r1}, {=r2}]$.
+      What is the `probability` of the predicted class? Give it to 2 decimal places.
+    answer: { var: p, tol: 0.006 }
+    hints:
+      - The predicted class has the biggest raw value.
+      - The raw values add up to the number of trees; divide by it.
+    explanation: 'Class {=pred} has the most: ${=rawTop} / {=T} = {=p|2}$.'
+
+  - id: tree-read-mcq
+    type: mcq
+    skills: [tree-models]
+    difficulty: 1
+    tags: [intuition]
+    lessonRef: { tab: math-code, id: tree-walk }
+    prompt: |
+      The fitted tree's questions are: `distance <= 3.35`? If yes: `hour <= 20.5`? (yes → 0.0, no → 1.0).
+      If no: `distance <= 6.25`? (no → 2.0; yes → `distance <= 3.7`? yes → 2.0, no → 1.0).
+      What does it predict for a trip of 5.0 miles at hour 22?
+    options: ['`1.0`', '`2.0`', '`0.0`', 'It cannot say, because hour 22 is not in the training rows']
+    answer: 0
+    optionFeedback:
+      '1': '5.0 is more than 3.35 and at most 6.25, then more than 3.7: the leaf says 1.0.'
+      '2': 'The hour question only matters on the short-trip side (distance ≤ 3.35).'
+      '3': 'A tree answers for any numbers; it only compares them with its thresholds.'
+    variants:
+      - prompt: |
+          Same tree. What does it predict for a trip of 2.0 miles at hour 22?
+          (`distance <= 3.35`? yes → `hour <= 20.5`? yes → 0.0, no → 1.0.)
+        options: ['`1.0`', '`0.0`', '`2.0`', '`0.5`']
+        answer: 0
+        optionFeedback:
+          '1': '22 is more than 20.5, so it goes to the "no" leaf.'
+          '2': 'That leaf is on the long-trip side.'
+          '3': 'A classification tree predicts a class, never a blend.'
+      - prompt: |
+          Same tree. What does it predict for a trip of 3.5 miles at hour 9?
+          (`distance <= 3.35`? no → `distance <= 6.25`? yes → `distance <= 3.7`? yes → 2.0.)
+        options: ['`2.0`', '`0.0`', '`1.0`', 'An error: 3.5 is between two thresholds']
+        answer: 0
+        optionFeedback:
+          '1': '3.5 is more than 3.35, so the trip goes right at the top.'
+          '2': '3.5 is at most 3.7, so it takes the "yes" leaf, 2.0.'
+          '3': 'Every number lands in exactly one leaf.'
+    explanation: Start at the top, answer each yes/no question with the trip's numbers, and read the leaf.
+
+  - id: gbt-mcq
+    type: mcq
+    skills: [tree-models]
+    difficulty: 2
+    tags: [code]
+    lessonRef: { tab: intuition, id: trees-vote }
+    prompt: '`GBTClassifier(labelCol=''tip_level'').fit(train_v)` stops with `Labels MUST be in {0, 1}, but got 2.0`. Why?'
+    options:
+      - Spark's GBTClassifier only handles two classes, and tip_level has three
+      - The labels must be text, not numbers
+      - The seed is missing
+      - The features column must be named label
+    answer: 0
+    optionFeedback:
+      '1': 'Numbers are fine; 0 and 1 work.'
+      '2': 'The seed only fixes randomness; it never causes this error.'
+      '3': 'The message is about the label values, not the column names.'
+    variants:
+      - prompt: 'A decision tree row shows `rawPrediction` `[11.0, 1.0, 0.0]` and `probability` `[0.9167, 0.0833, 0.0]`. What is in `rawPrediction`?'
+        options:
+          - How many training rows of each class ended in that leaf
+          - Three logistic scores
+          - The votes of 12 trees
+          - The row's three feature values
+        answer: 0
+        optionFeedback:
+          '1': 'Trees do not compute logistic scores.'
+          '2': 'A single decision tree has one leaf per row, not votes.'
+          '3': 'The features are distance, passengers and hour; these numbers are class counts.'
+      - prompt: 'A forest of 20 trees shows `rawPrediction` `[13.0, 7.0, 0.0]`. What is its `probability`?'
+        options: ['`[0.65, 0.35, 0.0]`', '`[13.0, 7.0, 0.0]`', '`[0.5, 0.5, 0.0]`', '`[1.0, 0.0, 0.0]`']
+        answer: 0
+        optionFeedback:
+          '1': 'That is the raw column itself; probability divides by the 20 trees.'
+          '2': 'The votes are not split evenly.'
+          '3': 'That would be the prediction as one class, not the probability.'
+    explanation: |
+      [[gradient-boosted-trees|GBTClassifier]] is binary only. A tree's raw column counts training rows in the leaf;
+      a forest's raw column sums the trees' shares, and probability divides by the number of trees.
+
+  # =================================================================== class-metrics
+  - id: accuracy-numeric
+    type: numeric
+    skills: [class-metrics]
+    difficulty: 1
+    tags: [math]
+    generator: confQ
+    lessonRef: { tab: math-code, id: confusion-f1 }
+    prompt: |
+      A 3-class model's test predictions give this [[confusion-matrix]] (rows = true class, columns = prediction):
+
+      {=cmMd}
+
+      What is its [[accuracy]]? Give it as a decimal to 3 decimal places.
+    answer: { var: acc, tol: 0.001 }
+    hints:
+      - The right guesses sit on the diagonal.
+      - Add the diagonal, then divide by the total of all boxes.
+    explanation: 'Diagonal {=correct} of {=n} rows: ${=correct} / {=n} = {=acc|3}$.'
+
+  - id: f1-handcalc
+    type: hand-calc
+    skills: [class-metrics]
+    difficulty: 3
+    tags: [math]
+    generator: confQ
+    lessonRef: { tab: math-code, id: confusion-f1 }
+    prompt: |
+      Compute the default score of `MulticlassClassificationEvaluator`, the [[weighted-f1]], for this
+      [[confusion-matrix]] (rows = true class, columns = prediction). Answer each step to 3 decimal places.
+
+      {=cmMd}
+    steps:
+      - prompt: 'F1 of class 0'
+        answer: { var: f1a, tol: 0.002 }
+        hint: 'Precision = diagonal / column total; recall = diagonal / row total; F1 = 2PR / (P + R).'
+      - prompt: 'F1 of class 1'
+        answer: { var: f1b, tol: 0.002 }
+      - prompt: 'F1 of class 2'
+        answer: { var: f1c, tol: 0.002 }
+      - prompt: 'Weighted F1'
+        answer: { var: wf1, tol: 0.002 }
+        hint: 'Weight each F1 by its row total (true count), then divide by all rows.'
+        misconceptions:
+          - { var: macro, feedback: 'That is the plain average. Spark weights each class by its true count.' }
+          - { var: acc, feedback: 'That is accuracy, a different metric.' }
+    hints:
+      - Work one class at a time from its row and its column.
+      - A class that is never predicted correctly has F1 = 0.
+    explanation: |
+      F1s: {=f1a|3}, {=f1b|3}, {=f1c|3}; true counts {=s0}, {=s1}, {=s2}. Weighted F1
+      $= ({=s0} \cdot {=f1a|3} + {=s1} \cdot {=f1b|3} + {=s2} \cdot {=f1c|3}) / {=n} = {=wf1|3}$ (plain average {=macro|3}).
+
+  - id: auc-numeric
+    type: numeric
+    skills: [class-metrics]
+    difficulty: 2
+    tags: [math]
+    generator: aucQ
+    lessonRef: { tab: math-code, id: auc-pairs }
+    prompt: |
+      A binary classifier scored these trips (1 = tipped). Compute the [[roc-auc]] that
+      `BinaryClassificationEvaluator` reports, to 3 decimal places.
+
+      {=md}
+    answer: { var: auc, tol: 0.002 }
+    hints:
+      - Pair every tipped trip with every untipped trip.
+      - Count the pairs where the tipped trip has the higher score (a tie counts 0.5), then divide by the number of pairs.
+    explanation: 'Wins {=wins} and ties {=ties} over $ {=nPos} \times {=nNeg} = {=total}$ pairs: AUC $= {=auc|3}$.'
+
+  - id: auc-tie-numeric
+    type: numeric
+    skills: [class-metrics]
+    difficulty: 3
+    tags: [math]
+    generator: aucQ
+    lessonRef: { tab: math-code, id: auc-pairs }
+    prompt: |
+      A binary classifier scored these trips (1 = tipped). Two trips share a score. Compute the [[roc-auc]] that
+      `BinaryClassificationEvaluator` reports, to 3 decimal places.
+
+      {=md}
+    answer: { var: auc, tol: 0.002 }
+    hints:
+      - List every (tipped, untipped) pair.
+      - A pair where the tipped trip scores higher counts 1; a tie counts 0.5; otherwise 0. Divide by the number of pairs.
+    explanation: 'Wins {=wins}, ties {=ties} (each worth 0.5), over $ {=nPos} \times {=nNeg} = {=total}$ pairs: AUC $= {=auc|3}$.'
+
+  - id: evaluator-default-mcq
+    type: mcq
+    skills: [class-metrics, regression-metrics]
+    difficulty: 1
+    tags: [code]
+    lessonRef: { tab: intuition, id: score-card }
+    prompt: '`MulticlassClassificationEvaluator(labelCol=''tip_level'').evaluate(pred)` returns 0.4183. Which metric is that?'
+    options: ['Weighted F1', 'Accuracy', 'Area under the ROC curve', 'RMSE']
+    answer: 0
+    optionFeedback:
+      '1': 'Accuracy needs `metricName=''accuracy''`; on the same predictions it was 0.5333.'
+      '2': 'That is the binary evaluator''s default.'
+      '3': 'That is the regression evaluator''s default.'
+    variants:
+      - prompt: '`BinaryClassificationEvaluator(labelCol=''tipped'').evaluate(bin_pred)` returns 0.8036. Which metric is that?'
+        options: ['Area under the ROC curve', 'Accuracy', 'Weighted F1', 'R²']
+        answer: 0
+        optionFeedback:
+          '1': 'The binary evaluator does not offer accuracy; its default is `areaUnderROC`.'
+          '2': 'Weighted F1 is the multiclass evaluator''s default.'
+          '3': 'R² belongs to the regression evaluator.'
+      - prompt: '`RegressionEvaluator(labelCol=''total'').evaluate(reg_pred)` returns 1.5178. Which metric is that?'
+        options: ['RMSE', 'R²', 'MAE', 'Accuracy']
+        answer: 0
+        optionFeedback:
+          '1': 'R² needs `metricName=''r2''`; it was 0.9710 here.'
+          '2': 'MAE needs `metricName=''mae''`; it was 1.1827 here.'
+          '3': 'Accuracy is for classes, not amounts.'
+    explanation: 'Defaults: multiclass `f1` (weighted), binary `areaUnderROC`, regression `rmse`. Name another with `metricName=`.'
+
+  - id: evaluator-fill
+    type: code-fill
+    skills: [class-metrics]
+    difficulty: 1
+    tags: [code]
+    lessonRef: { tab: math-code, id: confusion-f1 }
+    prompt: Score the predictions in `pred` by accuracy. The label column is `tip_level`.
+    code: |
+      acc_eval = MulticlassClassificationEvaluator(__BLANK_1__='tip_level', metricName=__BLANK_2__)
+      acc_eval.__BLANK_3__(pred)
+    blanks:
+      '1': { accept: [labelCol], hint: 'The parameter that names the label column.' }
+      '2': { accept: ["'accuracy'"], hint: 'A metric name, in quotes.' }
+      '3': { accept: [evaluate], hint: 'The evaluator method that returns the score.' }
+    hints: ['Without labelCol, the evaluator looks for a column called label and fails.']
+    explanation: 'Without `labelCol` the real run failed with `FIELD_NOT_FOUND` for `label`. Without `metricName` you get weighted F1.'
+
+  - id: evaluator-match
+    type: match
+    skills: [class-metrics, regression-metrics]
+    difficulty: 2
+    tags: [code]
+    lessonRef: { tab: intuition, id: how-far-off }
+    prompt: Match each `metricName` with what it measures.
+    pairs:
+      - ["`'accuracy'`", 'Share of rows whose class was guessed right']
+      - ["`'f1'`", 'Per-class F1 scores averaged with weights by true counts']
+      - ["`'areaUnderROC'`", 'Share of (yes, no) pairs ranked the right way round']
+      - ["`'rmse'`", 'Square root of the average squared miss']
+      - ["`'r2'`", 'One minus squared misses over the misses of guessing the mean']
+      - ["`'mae'`", 'Average size of the misses, ignoring sign']
+    explanation: The first two belong to the multiclass evaluator, AUC to the binary one, the last three to the regression one.
+
+  # =================================================================== chance-baseline
+  - id: pcc-numeric
+    type: numeric
+    skills: [chance-baseline]
+    difficulty: 1
+    tags: [math, application]
+    generator: pccQ
+    lessonRef: { tab: math-code, id: pcc-bar }
+    prompt: |
+      A labelled dataset of {=what} has these class counts:
+
+      {=md}
+
+      Compute the [[proportional-chance-criterion]] (PCC), to 3 decimal places.
+    answer: { var: pcc, tol: 0.002 }
+    hints:
+      - Turn each count into a share of all rows.
+      - Square each share and add the squares.
+    explanation: 'Shares {=shareList}; PCC $= {=squareList} = {=pcc|3}$.'
+
+  - id: pcc-handcalc
+    type: hand-calc
+    skills: [chance-baseline]
+    difficulty: 2
+    tags: [math, application]
+    generator: pccQ
+    lessonRef: { tab: math-code, id: pcc-bar }
+    prompt: |
+      A model for {=what} reaches test accuracy {=acc|2}. The labelled data has these counts:
+
+      {=md}
+
+      Check it against the 1.25 × PCC rule. Answer to 3 decimal places.
+    steps:
+      - prompt: 'PCC'
+        answer: { var: pcc, tol: 0.002 }
+        misconceptions:
+          - { var: majority, feedback: 'That is the largest share. PCC adds the squares of all shares.' }
+          - { var: uniform, feedback: 'That is one over the number of classes; it ignores the class sizes.' }
+      - prompt: 'The bar, 1.25 × PCC'
+        answer: { var: bar, tol: 0.002 }
+      - prompt: 'Enter 1 if the model reaches the bar, 0 if it does not'
+        answer: { var: verdictNum, tol: 0.01 }
+    hints:
+      - Shares first, then their squares.
+      - Compare the accuracy with 1.25 × PCC, not with PCC itself.
+    explanation: 'PCC $= {=squareList} = {=pcc|3}$; bar $= 1.25 \times {=pcc|3} = {=bar|3}$; accuracy {=acc|2} {=verdictWord}.'
+
+  - id: pcc-find-error
+    type: find-error
+    skills: [chance-baseline]
+    difficulty: 3
+    tags: [math, application]
+    generator: pccErrQ
+    lessonRef: { tab: math-code, id: pcc-bar }
+    prompt: |
+      A classmate checks a model for {=what} (test accuracy {=acc|2}) with the 1.25 × PCC rule. The class
+      counts are:
+
+      {=md}
+
+      Which step is the first wrong one?
+    steps: '@steps'
+    wrong: '@wrong'
+    stepFeedback:
+      '0': 'The count is right.'
+      '1': 'Each share is a count divided by the total; these are right.'
+    hints:
+      - Recompute PCC as the sum of squared shares.
+      - Check what the accuracy is compared with.
+    explanation: 'PCC is the sum of squared shares ({=pcc|4}), the bar is 1.25 × PCC ({=bar|4}), and the accuracy is compared with the bar.'
+
+  - id: tip-case
+    type: case
+    skills: [chance-baseline, class-metrics]
+    difficulty: 3
+    tags: [application]
+    generator: caseQ
+    lessonRef: { tab: application, id: tip-models }
+    prompt: |
+      A courier app predicts a 3-level delivery rating (0, 1, 2). Its labelled data has {=c0}, {=c1} and {=c2}
+      rows of the three levels. On 20 test rows the [[confusion-matrix]] is shown below (rows = true level).
+    show:
+      - { id: cm, widget: Matrix, props: { rows: '@cm.rows', cols: '@cm.cols', values: '@cm.values', title: 'Test predictions (20 rows)' } }
+    parts:
+      - prompt: 'Test accuracy, to 3 decimal places.'
+        type: numeric
+        answer: { var: acc, tol: 0.002 }
+        hints: ['Diagonal over 20.']
+      - prompt: 'PCC from the labelled counts, to 3 decimal places.'
+        type: numeric
+        answer: { var: pcc, tol: 0.002 }
+        hints: ['Each count over the total, squared, then added.']
+      - prompt: 'The bar, 1.25 × PCC, to 3 decimal places.'
+        type: numeric
+        answer: { var: bar, tol: 0.002 }
+      - prompt: 'Verdict: enter 1 if the test accuracy reaches the bar, 0 if it misses it.'
+        type: numeric
+        answer: { var: verdictNum, tol: 0.01 }
+        hints: ['Compare the accuracy with the bar, not with PCC.']
+    explanation: 'Accuracy {=acc|3}; PCC {=pcc|3}; bar {=bar|3}. {=verdictWord}.'
+
+  # =================================================================== regression-metrics
+  - id: rmse-numeric
+    type: numeric
+    skills: [regression-metrics]
+    difficulty: 1
+    tags: [math, application]
+    generator: regQ
+    lessonRef: { tab: math-code, id: rmse-r2 }
+    prompt: |
+      A model predicts parcel delivery fees. Compute the [[rmse]] on these rows, to 2 decimal places.
+
+      {=md}
+    answer: { var: rmse, tol: 0.006 }
+    hints:
+      - Find each miss, actual minus predicted.
+      - Square the misses, average them, then take the square root.
+    explanation: 'Squared misses add to {=sse}; $\sqrt{ {=sse} / {=n} } = {=rmse|2}$ (MAE would be {=mae|2}).'
+
+  - id: r2-numeric
+    type: numeric
+    skills: [regression-metrics]
+    difficulty: 3
+    tags: [math]
+    generator: regQ
+    lessonRef: { tab: math-code, id: rmse-r2 }
+    prompt: |
+      Compute [[r-squared]] for these predictions, to 3 decimal places.
+
+      {=md}
+    answer: { var: r2, tol: 0.002 }
+    hints:
+      - SSE adds the squared misses of the model.
+      - SST adds the squared distances of the actual values from their mean. R² = 1 − SSE / SST.
+    explanation: 'Mean {=mean|2}; SSE {=sse}; SST {=sst|2}; R² $= 1 - {=sse} / {=sst|2} = {=r2|3}$.'
+
+  - id: forest-regress-mcq
+    type: mcq
+    skills: [regression-metrics, tree-models]
+    difficulty: 2
+    tags: [intuition]
+    lessonRef: { tab: intuition, id: how-far-off }
+    prompt: |
+      On the same 15 test trips, `LinearRegression` got RMSE 1.52 and `RandomForestRegressor` got RMSE 4.82. The
+      total fare grows almost in a straight line with distance, and the training set has only 25 trips. Which
+      reading fits best?
+    options:
+      - The straight-line model matches how fares are built, and 25 rows are too few for a forest to learn that line from step-shaped trees
+      - Forests are always worse than linear regression
+      - RMSE favours linear models, so the comparison is unfair
+      - The forest was evaluated on the training rows by mistake
+    answer: 0
+    optionFeedback:
+      '1': 'On curved or interacting patterns forests often win; here the pattern is a line.'
+      '2': 'Both scores use the same RMSE on the same test rows.'
+      '3': 'Training rows would make the forest look better, not worse.'
+    explanation: A tree predicts the average of the training rows in its leaf, so on few rows it cannot follow a steady straight-line rise.
+
+  # =================================================================== pipelines
+  - id: pipeline-parsons
+    type: order
+    skills: [pipelines]
+    difficulty: 3
+    tags: [code]
+    lessonRef: { tab: math-code, id: pipeline-fit }
+    prompt: Build the cell that fits the whole pipeline without letting test rows shape any stage, then scores it.
+    code: true
+    items:
+      - "pipe = Pipeline(stages=[indexer, assembler, lr])"
+      - "pipe_model = pipe.fit(train)"
+      - "pipe_pred = pipe_model.transform(test)"
+      - "acc_eval.evaluate(pipe_pred)"
+    distractors:
+      - "pipe_model = pipe.fit(rides)"
+      - "pipe_pred = pipe_model.transform(test_v)"
+    explanation: |
+      Fit on `train` only, so no stage learns from test rows ([[fit-leakage]]). Transform the raw `test` rows: the
+      pipeline builds `features` itself. The real run of `transform(test_v)` failed with "Output column features
+      already exists".
+
+  - id: pipeline-fill
+    type: code-fill
+    skills: [pipelines]
+    difficulty: 1
+    tags: [code]
+    lessonRef: { tab: math-code, id: pipeline-fit }
+    prompt: Chain the three steps and fit them on the training rows.
+    code: |
+      pipe = Pipeline(__BLANK_1__=[
+          StringIndexer(inputCol='pickup', outputCol='pickup_idx'),
+          VectorAssembler(inputCols=['distance', 'passengers', 'hour', 'pickup_idx'], outputCol='features'),
+          LogisticRegression(labelCol='tip_level'),
+      ])
+      pipe_model = pipe.fit(__BLANK_2__)
+    blanks:
+      '1': { accept: [stages], hint: 'The keyword that takes the list of steps.' }
+      '2': { accept: [train], hint: 'Which rows may a pipeline learn from?' }
+    hints: ['A Pipeline is an estimator; fit it like any other estimator.']
+    explanation: '`Pipeline(stages=[...])`, then `fit(train)`, which returns a [[pipeline-model]].'
+
+  - id: unseen-mcq
+    type: mcq
+    skills: [pipelines]
+    difficulty: 2
+    tags: [code]
+    lessonRef: { tab: intuition, id: pipeline-to-disk }
+    prompt: |
+      The fitted pipeline fails on a new trip from the Bronx: `Unseen label: Bronx. To handle unseen labels, set
+      Param handleInvalid to keep.` The training rows had only Manhattan, Brooklyn and Queens. What is the right fix?
+    options:
+      - "Refit with `StringIndexer(..., handleInvalid='keep')`, which gives unknown boroughs one extra index"
+      - Fit the StringIndexer on all rows, test rows included, so it learns every borough
+      - Delete the Bronx row from the new data before saving
+      - Change the borough column to numbers with `astype('double')`
+    answer: 0
+    optionFeedback:
+      '1': 'That lets test rows shape a fitted stage, and still fails on the next new borough.'
+      '2': 'Real new trips will keep arriving from places the model never saw.'
+      '3': 'A text column cannot be cast to numbers; that is why StringIndexer is used.'
+    explanation: 'The real run with `handleInvalid=''keep''` gave Bronx index 3.0 and a prediction instead of an error.'
+
+  - id: leakage-explain
+    type: explain
+    skills: [pipelines]
+    difficulty: 2
+    tags: [intuition]
+    lessonRef: { tab: intuition, id: pipeline-to-disk }
+    prompt: Why must you call `pipe.fit(train)` and not `pipe.fit(rides)` before scoring on `test`?
+    model: |
+      Every estimator stage learns something during fit: the indexer learns the list of categories, a scaler would
+      learn averages, the model learns weights. If those stages see test rows, the test score no longer measures
+      how the pipeline does on data it has never seen. Fitting on training rows keeps the test set a fair stand-in
+      for new data, even if it means handling unseen categories.
+    checklist:
+      - 'Every estimator stage, not only the model, learns from the rows it is fitted on'
+      - 'Test rows must stay unseen so the score reflects new data'
+      - 'The cost is new categories at transform time (handleInvalid)'
+    explanation: See [[fit-leakage]].
+
+  # =================================================================== save-load
+  - id: load-class-mcq
+    type: mcq
+    skills: [save-load]
+    difficulty: 1
+    tags: [code]
+    lessonRef: { tab: intuition, id: pipeline-to-disk }
+    prompt: '`pipe_model` is a fitted `PipelineModel` saved with `pipe_model.save(''tip-model'')`. Which line loads it back?'
+    options:
+      - "`PipelineModel.load('tip-model')`"
+      - "`Pipeline.load('tip-model')`"
+      - "`LogisticRegressionModel.load('tip-model')`"
+      - "`spark.read.load('tip-model')`"
+    answer: 0
+    optionFeedback:
+      '1': 'The real run failed: "Expected class name org.apache.spark.ml.Pipeline but found class name org.apache.spark.ml.PipelineModel".'
+      '2': 'The folder holds a whole pipeline; the real run failed with the same kind of class-name error.'
+      '3': 'spark.read loads data, not models.'
+    variants:
+      - prompt: 'The untrained `pipe` was saved with `pipe.save(''tip-pipeline'')`. Which line loads it back?'
+        options:
+          - "`Pipeline.load('tip-pipeline')`"
+          - "`PipelineModel.load('tip-pipeline')`"
+          - "`LogisticRegression.load('tip-pipeline')`"
+          - "`spark.read.parquet('tip-pipeline')`"
+        answer: 0
+        optionFeedback:
+          '1': 'The metadata names the class Pipeline; PipelineModel.load checks it and refuses.'
+          '2': 'The folder holds a whole pipeline, not one stage.'
+          '3': 'That reads data files, not a saved pipeline.'
+      - prompt: 'Only the fitted logistic regression `lr_model` was saved, with `lr_model.save(''lr-model'')`. Which line loads it?'
+        options:
+          - "`LogisticRegressionModel.load('lr-model')`"
+          - "`LogisticRegression.load('lr-model')`"
+          - "`PipelineModel.load('lr-model')`"
+          - "`lr.fit('lr-model')`"
+        answer: 0
+        optionFeedback:
+          '1': 'That is the untrained estimator''s class; the folder holds the fitted model.'
+          '2': 'It was not saved as a pipeline.'
+          '3': 'fit trains on a DataFrame; it does not read folders.'
+    explanation: Load with the class of the object that was saved; the metadata file names it and `load` checks it.
+
+  - id: save-overwrite-fill
+    type: code-fill
+    skills: [save-load]
+    difficulty: 1
+    tags: [code]
+    lessonRef: { tab: math-code, id: saved-layout }
+    prompt: '`tip-model` already exists, so `pipe_model.save(''tip-model'')` fails. Replace the saved model.'
+    code: |
+      pipe_model.__BLANK_1__().__BLANK_2__().save('tip-model')
+    blanks:
+      '1': { accept: [write], hint: 'The method that returns the model''s writer.' }
+      '2': { accept: [overwrite], hint: 'The writer setting that allows replacing.' }
+    hints: ['The error message itself names the fix.']
+    explanation: 'The real error said: use `write().overwrite().save(path)` for Java and Python.'
+
+  - id: saved-folders-multi
+    type: multi
+    skills: [save-load]
+    difficulty: 2
+    tags: [intuition]
+    lessonRef: { tab: math-code, id: saved-layout }
+    prompt: 'The fitted pipeline [StringIndexer, VectorAssembler, LogisticRegression] was saved. Which of these folders exist?'
+    options:
+      - '`tip-model/metadata`'
+      - '`tip-model/stages/0_StringIndexer_.../data`'
+      - '`tip-model/stages/2_LogisticRegression_.../data`'
+      - '`tip-model/stages/1_VectorAssembler_.../data`'
+      - '`tip-model/data`'
+    answer: [0, 1, 2]
+    optionFeedback:
+      '3': 'VectorAssembler learns nothing, so it has only a metadata folder.'
+      '4': 'The top folder has metadata and stages; the learned numbers sit inside each stage.'
+    explanation: Every level has `metadata`; only stages that learned something (the indexer's list, the model's weights) also have `data`.
+
+  # =================================================================== mock exam (exam.yaml): one seed, one data draw
+  - id: exam-split
+    type: case
+    skills: [split-data]
+    difficulty: 3
+    tags: [application]
+    generator: examQ
+    prompt: |
+      A DataFrame `trips` has {=n} rows. The notebook runs:
+
+      ```python
+      train, test = trips.randomSplit({=weights}, seed=143)
+      ```
+    parts:
+      - type: numeric
+        prompt: How many rows do you **expect** in `test`? (2 decimal places)
+        answer: { var: expTest, tol: 0.01 }
+        hints: ['Divide the last weight by the sum of the weights, then multiply by the row count.']
+      - type: numeric
+        prompt: How many rows do you expect in `train`? (2 decimal places)
+        answer: { var: expTrain, tol: 0.01 }
+    hints: ['Weights are divided by their sum first.']
+    explanation: 'The test share is {=pLast|4}, so $ {=n} \times {=pLast|4} = {=expTest|2}$ test rows and {=expTrain|2} training rows are expected. Real counts wander around these, because each row is its own random draw.'
+
+  - id: exam-predict-mcq
+    type: mcq
+    skills: [fit-transform]
+    difficulty: 2
+    tags: [code]
+    generator: examQ
+    prompt: |
+      `lr = LogisticRegression(featuresCol='features', labelCol='tip_level')` and `lr_model = lr.fit(train_v)`.
+      Which line gives a DataFrame with a `prediction` column for every row of `test_v`?
+    options:
+      - '`lr_model.transform(test_v)`'
+      - '`lr.predict(test_v)`'
+      - '`lr_model.predict(test_v)`'
+      - '`lr.transform(test_v)`'
+    answer: 0
+    optionFeedback:
+      '1': 'The estimator has no predict method: AttributeError.'
+      '2': 'A fitted model''s predict takes one features vector. On a DataFrame the real run failed: "Dataset cannot be cast to class ... Vector".'
+      '3': 'The unfitted estimator cannot transform; fit it first.'
+    explanation: 'Fit the estimator, then score the DataFrame with the model''s `transform`, which adds rawPrediction, probability and prediction.'
+
+  - id: exam-transform-id
+    type: code-fill
+    skills: [fit-transform, pipelines]
+    difficulty: 2
+    tags: [code]
+    generator: examQ
+    lang: text
+    prompt: Identify the missing word.
+    code: |
+      fit returns a new object; for a Pipeline it is a __BLANK_1__, whose stages are all fitted.
+    blanks:
+      '1': { accept: [PipelineModel, pipelinemodel, 'Pipeline Model'], hint: 'P…' }
+    explanation: '`Pipeline.fit` returns a `PipelineModel`, a transformer holding the fitted stages.'
+
+  - id: exam-columns
+    type: case
+    skills: [prob-columns, tree-models]
+    difficulty: 3
+    tags: [application]
+    generator: examQ
+    prompt: |
+      One test row of a 3-class logistic regression has `rawPrediction` $= [{=z0}, {=z1}, {=z2}]$ (classes 0, 1, 2).
+      For the same row, a `RandomForestClassifier` with `numTrees={=T}` gives `rawPrediction` $= [{=v0}, {=v1}, {=v2}]$.
+    parts:
+      - type: numeric
+        prompt: Which class does logistic regression predict? (0, 1 or 2)
+        answer: { var: predZ, tol: 0 }
+      - type: numeric
+        prompt: Its `probability` for that class, to 3 decimal places.
+        answer: { var: pTop, tol: 0.002 }
+        hints: ['Softmax: e to each score, divided by the sum.']
+      - type: numeric
+        prompt: The forest's `probability` for its predicted class, to 2 decimal places.
+        answer: { var: pVote, tol: 0.006 }
+        hints: ['Divide the biggest raw value by the number of trees.']
+    hints: ['The prediction is the class with the biggest raw score.']
+    explanation: 'Logistic: class {=predZ}, $ {=expTop|4} / {=expSum|4} = {=pTop|3}$. Forest: class {=vTop}, $ {=rawVote} / {=T} = {=pVote|2}$.'
+
+  - id: exam-score
+    type: case
+    skills: [class-metrics]
+    difficulty: 3
+    tags: [application]
+    generator: examQ
+    prompt: |
+      A 3-class tip model scored 15 test rows. Its confusion matrix (rows = true level, columns = prediction):
+
+      {=cmMd}
+    parts:
+      - type: numeric
+        prompt: '`MulticlassClassificationEvaluator(labelCol=''tip_level'', metricName=''accuracy'')`: what does it return? (3 decimal places)'
+        answer: { var: acc, tol: 0.002 }
+        hints: ['Diagonal over 15.']
+      - type: numeric
+        prompt: '`MulticlassClassificationEvaluator(labelCol=''tip_level'')` with no metricName: what does it return? (3 decimal places)'
+        answer: { var: wf1, tol: 0.002 }
+        hints: ['The default metric is f1: per-class F1, weighted by each class''s true count (row total).']
+    hints: ['Right guesses sit on the diagonal.']
+    explanation: 'Accuracy ${=correct}/15 = {=acc|3}$. F1 per class {=f1a|3}, {=f1b|3}, {=f1c|3} with weights {=s0}, {=s1}, {=s2}: weighted F1 {=wf1|3}.'
+
+  - id: exam-chance
+    type: case
+    skills: [chance-baseline]
+    difficulty: 3
+    tags: [application]
+    generator: examQ
+    prompt: |
+      The labelled data has {=c0}, {=c1} and {=c2} rows of tip levels 0, 1 and 2. The model's test accuracy is
+      {=acc|3}. The team keeps a model only if its test accuracy is at least 1.25 × PCC.
+    parts:
+      - type: numeric
+        prompt: PCC, to 3 decimal places.
+        answer: { var: pcc, tol: 0.002 }
+        hints: ['Each count over the total, squared, then added.']
+      - type: numeric
+        prompt: The bar, 1.25 × PCC, to 3 decimal places.
+        answer: { var: bar, tol: 0.002 }
+      - type: numeric
+        prompt: 'Enter 1 if the model is kept, 0 if not.'
+        answer: { var: verdictNum, tol: 0 }
+    hints: ['Compare the accuracy with the bar, not with PCC.']
+    explanation: 'PCC $= {=squareList} = {=pcc|3}$; bar {=bar|3}; accuracy {=acc|3} {=verdictWord} the bar.'
+
+  - id: exam-auc
+    type: case
+    skills: [class-metrics]
+    difficulty: 3
+    tags: [application]
+    generator: examQ
+    prompt: |
+      A yes/no model scored 8 test trips (`tipped` = 1 means yes; score = `rawPrediction[1]`):
+
+      {=aucMd}
+    parts:
+      - type: numeric
+        prompt: How many (tipped, untipped) pairs are there?
+        answer: { var: aucPairsN, tol: 0 }
+      - type: numeric
+        prompt: What does `BinaryClassificationEvaluator(labelCol='tipped')` return? (3 decimal places)
+        answer: { var: auc, tol: 0.002 }
+        hints: ['Count the pairs where the tipped trip has the higher score.']
+    hints: ['The default metric is areaUnderROC.']
+    explanation: '{=wins} of the {=aucPairsN} pairs are ranked the right way round: AUC $= {=auc|3}$.'
+
+  - id: exam-evaluator-id
+    type: code-fill
+    skills: [class-metrics, regression-metrics]
+    difficulty: 2
+    tags: [code]
+    generator: examQ
+    prompt: Identify the evaluator class for each job.
+    code: |
+      # accuracy of a 3-class tip_level model
+      __BLANK_1__(labelCol='tip_level', metricName='accuracy')
+      # RMSE of a fare model
+      __BLANK_2__(labelCol='total')
+    blanks:
+      '1': { accept: [MulticlassClassificationEvaluator], hint: 'M… (more than two classes)' }
+      '2': { accept: [RegressionEvaluator], hint: 'R…' }
+    explanation: 'Multiclass labels use `MulticlassClassificationEvaluator`; amounts use `RegressionEvaluator`, whose default metric is rmse.'
+
+  - id: exam-reg
+    type: case
+    skills: [regression-metrics]
+    difficulty: 3
+    tags: [application]
+    generator: examQ
+    prompt: |
+      A fare model's test predictions:
+
+      {=regMd}
+    parts:
+      - type: numeric
+        prompt: '`RegressionEvaluator(labelCol=''total'').evaluate(pred)`, to 3 decimal places.'
+        answer: { var: rmse, tol: 0.002 }
+        hints: ['The default metric is rmse.']
+      - type: numeric
+        prompt: 'The same with `metricName=''mae''`, to 3 decimal places.'
+        answer: { var: mae, tol: 0.002 }
+      - type: numeric
+        prompt: 'The same with `metricName=''r2''`, to 3 decimal places.'
+        answer: { var: r2, tol: 0.002 }
+        hints: ['1 − SSE / SST, where SST uses the mean of the actual totals.']
+    hints: ['Work out each miss, actual minus predicted, first.']
+    explanation: 'SSE {=sse}, mean {=mean|2}, SST {=sst|2}: RMSE $= \sqrt{ {=sse}/5 } = {=rmse|3}$, MAE {=mae|3}, R² $= 1 - {=sse}/{=sst|2} = {=r2|3}$.'
+
+  - id: exam-load-mcq
+    type: mcq
+    skills: [save-load]
+    difficulty: 2
+    tags: [code]
+    generator: examQ
+    prompt: |
+      `pipe_model = pipe.fit(train)` was saved with `pipe_model.write().overwrite().save('tip-model')`.
+      Another notebook must load it and run `transform(test)`. Which line works?
+    options:
+      - "`PipelineModel.load('tip-model')`"
+      - "`Pipeline.load('tip-model')`"
+      - "`LogisticRegressionModel.load('tip-model')`"
+      - "`spark.read.parquet('tip-model')`"
+    answer: 0
+    optionFeedback:
+      '1': 'The metadata names PipelineModel; Pipeline.load refuses it.'
+      '2': 'The folder holds a whole pipeline, not one stage; the class check fails.'
+      '3': 'That reads data files, not a model.'
+    explanation: 'Load with the class of the saved object. The real run of `Pipeline.load` on this folder failed with "Expected class name org.apache.spark.ml.Pipeline but found ... PipelineModel".'

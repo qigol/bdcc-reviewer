@@ -1,0 +1,854 @@
+scenes:
+  # =================================================================== 1. estimator -> model -> transform
+  - id: ask-a-model
+    title: Learning from past trips
+    goal: How can Spark learn from trips that already happened and then make a guess about new ones?
+    skills: [fit-transform]
+    data: [rides40]
+    derive:
+      - { fn: ridesView, in: { ids: [1, 2, 3, 4, 5, 6, 7, 8] }, out: rv }
+      - { fn: realCells, in: { keys: [data.read] }, out: rd }
+      - { fn: realCells, in: { keys: [feat.assemble] }, out: fa }
+      - { fn: realCells, in: { keys: [lr.fit] }, out: lf }
+      - { fn: realCells, in: { keys: [lr.predict_missing] }, out: lp }
+      - { fn: realCells, in: { keys: [lr.unchanged, lr.transform, lr.predict_vector] }, out: lt }
+    stage:
+      - id: rides
+        widget: Matrix
+        props: { rows: '@rv.rows', cols: '@rv.cols', values: '@rv.values', rowHeader: trip, title: 'rides: 8 of the 40 lesson trips' }
+      - id: read-cell
+        widget: Text
+        region: side
+        props: { body: '@rd.md' }
+      - id: assemble-cell
+        widget: Text
+        hidden: true
+        props: { body: '@fa.md' }
+      - id: fit-cell
+        widget: Text
+        hidden: true
+        props: { body: '@lf.md' }
+      - id: predict-cell
+        widget: Text
+        hidden: true
+        props: { body: '@lp.md' }
+      - id: transform-cell
+        widget: Text
+        hidden: true
+        props: { body: '@lt.md' }
+    beats:
+      - say: |
+          These are 8 of 40 taxi trips, read into a Spark DataFrame called `rides`. A **model** is a recipe with
+          adjustable numbers: it reads what we know about a trip and makes a guess about something we don't know yet.
+        define: [model]
+      - say: |
+          The facts a model reads are its **features**: here `distance`, `passengers` and `hour`. The answer it learns
+          to give is the **target**, which Spark calls the label: `tip_level` (0 = no tip, 1 = small, 2 = big).
+        define: [feature, target]
+      - say: |
+          Spark models read all features from **one** column that holds a short list of numbers, a vector.
+          `VectorAssembler` builds it. The model's guess for a trip will be its **prediction**.
+        show: [assemble-cell]
+        define: [prediction]
+      - say: |
+          `LogisticRegression` is an **estimator**: an object that can learn. Its `fit` method reads the training rows.
+        define: [estimator]
+        gate:
+          type: predict
+          question: '`lr = LogisticRegression(...)`, then `lr_model = lr.fit(train_v)`. What is `lr_model`?'
+          options:
+            - 'A new object of another class, a LogisticRegressionModel'
+            - 'The same `lr` object, now trained'
+            - 'A DataFrame of predictions'
+            - '`None`: `fit` changes `lr` in place'
+          answer: 0
+          optionFeedback:
+            '1': 'Unlike scikit-learn, Spark leaves the estimator untouched and returns a different object.'
+            '2': '`fit` only learns; it does not predict anything yet.'
+            '3': '`fit` returns the trained object, so you must keep it in a variable.'
+          explain: 'In Spark, `fit` returns a fitted model of its own class. The estimator stays as it was.'
+      - say: |
+          The real run: two different classes. The fitted model is a Spark **transformer**: its `transform` method takes
+          a DataFrame and returns a new one with extra columns.
+        hide: [assemble-cell]
+        show: [fit-cell]
+        define: [ml-transformer]
+      - say: Many people expect a `predict` method, as in scikit-learn.
+        gate:
+          type: predict
+          question: 'What does `lr.predict(test_v)` do?'
+          options:
+            - 'It fails: the estimator LogisticRegression has no predict method'
+            - 'It returns the predictions as a list'
+            - 'It fits and predicts in one go'
+            - 'It returns a DataFrame with a prediction column'
+          answer: 0
+          optionFeedback:
+            '1': 'The untrained estimator cannot predict anything; it has no predict at all.'
+            '2': 'There is no fit-and-predict shortcut either.'
+            '3': 'That is what `lr_model.transform(test_v)` does, on the fitted model.'
+          explain: 'An estimator only learns. Scoring a DataFrame is `transform` on the fitted model.'
+      - say: |
+          Right: `AttributeError`. To score a DataFrame, call `lr_model.transform(test_v)`: it keeps every column and
+          adds three new ones. The fitted model's own `predict` takes just one features vector, as the last cell shows.
+        hide: [fit-cell]
+        show: [predict-cell, transform-cell]
+    takeaway: 'An estimator''s fit returns a new model; the model''s transform scores a whole DataFrame by adding prediction columns.'
+
+  # =================================================================== 2. randomSplit
+  - id: hold-out
+    title: Hiding trips from the model
+    goal: How can we check a model honestly, on trips it has never seen?
+    skills: [split-data]
+    data: [rides40]
+    state: { which: seed143, revealed: false }
+    derive:
+      - { fn: splitGrid, in: { which: '@which', reveal: '@revealed' }, out: g }
+      - { fn: realCells, in: { keys: [split.seed, split.test_ids] }, out: s1 }
+      - { fn: realCells, in: { keys: [split.again, split.again_ids] }, out: s2 }
+      - { fn: realCells, in: { keys: [split.seed2020] }, out: s3 }
+      - { fn: realCells, in: { keys: [split.partitions, split.repart] }, out: s4 }
+    stage:
+      - id: grid
+        widget: Matrix
+        props: { rows: '@g.rows', cols: '@g.cols', values: '@g.values', rowHeader: trips, title: 'The 40 trips (boxed = test)' }
+      - id: counts
+        widget: Readout
+        region: side
+        hidden: true
+        props:
+          items:
+            - { label: training trips, value: '@g.nTrain' }
+            - { label: test trips, value: '@g.nTest', tone: accent }
+      - id: cell1
+        widget: Text
+        region: side
+        hidden: true
+        props: { body: '@s1.md' }
+      - id: cell2
+        widget: Text
+        region: side
+        hidden: true
+        props: { body: '@s2.md' }
+      - id: cell3
+        widget: Text
+        region: side
+        hidden: true
+        props: { body: '@s3.md' }
+      - id: cell4
+        widget: Text
+        region: side
+        hidden: true
+        props: { body: '@s4.md' }
+      - id: layout
+        widget: Choice
+        region: side
+        hidden: true
+        props: { label: rows before the split, options: [{ value: seed143, label: 'rides (1 partition)' }, { value: repart, label: 'rides.repartition(3)' }], style: segmented }
+        bind: { value: which }
+    beats:
+      - say: |
+          A model that is scored on the trips it learned from looks better than it is. So we hide some trips. The trips
+          it learns from are the **training set**; the hidden ones are the **test set**.
+        define: [training-set, test-set]
+      - say: |
+          `rides.randomSplit([0.7, 0.3], seed=143)` cuts the DataFrame at random, about 70% for training and 30% for
+          test. This is **randomSplit**.
+        define: [random-split]
+        gate:
+          type: predict
+          question: How many of the 40 trips would you expect in the test set?
+          answer: { value: 12, tol: 0.5 }
+          explain: '$40 \times 0.3 = 12$ is the expected count.'
+      - say: |
+          The real run gave **15** test trips, not 12. Each trip gets its own random draw, like a coin that lands
+          "test" 3 times in 10. Forty such coins rarely give exactly 12.
+        set: { revealed: true }
+        show: [counts, cell1]
+      - say: |
+          How far off is normal? About $\sqrt{40 \times 0.3 \times 0.7} \approx 2.9$ trips, so 15 is an ordinary
+          outcome. Try the expected count for another split.
+        gate:
+          type: practice
+          template: split-expect-numeric
+      - say: |
+          The `seed=143` is a **random seed**: it fixes the random draws. The second run with the same seed picked the
+          very same 15 trips.
+        hide: [cell1]
+        show: [cell2]
+        define: [random-seed]
+        gate:
+          type: predict
+          question: 'Now `seed=2020` on the same 40 trips. What do you expect?'
+          options:
+            - 'Other test trips, and quite likely a different count'
+            - 'The same 15 test trips'
+            - 'Exactly 12 test trips'
+            - 'An error: only one seed per DataFrame'
+          answer: 0
+          optionFeedback:
+            '1': 'Another seed draws other random numbers.'
+            '2': 'The count still wanders around 12.'
+            '3': 'Any seed works on any DataFrame.'
+          explain: 'A new seed is a new set of coin flips.'
+      - say: 'The real run with seed 2020: 29 training trips and 11 test trips.'
+        hide: [cell2]
+        show: [cell3]
+      - say: |
+          The notebook warns that the split also depends on **partitions**, the chunks of rows Spark works on in
+          parallel. `rides` sits in one chunk. Switch to `rides.repartition(3)`, same seed, and watch the boxes.
+        hide: [cell3]
+        show: [layout, cell4]
+        define: [partition]
+        gate:
+          type: when
+          prompt: Switch the rows to three partitions.
+          when: "which == 'repart'"
+          hint: Use the control on the side.
+      - say: |
+          26 / 14, and mostly different test trips. The draws are made chunk by chunk, so the same seed on other chunks
+          gives another split.
+        gate:
+          type: reflect
+          prompt: The notebook advises saving the two split DataFrames to storage. Why is a seed not enough?
+          model: |
+            The seed only repeats the split if the rows sit in the same partitions in the same order. Reading the data
+            again on another cluster, or after a repartition, can change the chunks and so the split. Saving train and
+            test fixes exactly which rows are in each.
+    takeaway: randomSplit gives each row a random draw; sizes are only near the weights, and the seed repeats it only on the same partitions.
+
+  # =================================================================== 3. logistic regression columns
+  - id: three-scores
+    title: From numbers to a guess and a confidence
+    goal: How does a trained model turn one trip's numbers into a guess, and how sure is it?
+    skills: [prob-columns]
+    state: { lrUpTo: 0 }
+    derive:
+      - { fn: coefView, in: {}, out: cv }
+      - { fn: lrSheet, in: { tripId: 1, upTo: '@lrUpTo' }, out: ls }
+      - { fn: realCells, in: { keys: [lr.family, lr.coef] }, out: lc }
+      - { fn: realCells, in: { keys: [lr.show] }, out: lsh }
+      - { fn: realCells, in: { keys: [lr.coefficients_error] }, out: le }
+    stage:
+      - id: coef
+        widget: Matrix
+        props: { rows: '@cv.rows', cols: '@cv.cols', values: '@cv.values', format: 4, title: 'Fitted weights: one row per tip level' }
+      - id: formula
+        widget: Formula
+        region: top
+        props:
+          steps:
+            - 'z_k = b_k + \beta_{k1}\,\text{distance} + \beta_{k2}\,\text{passengers} + \beta_{k3}\,\text{hour}'
+            - 'p_k = \frac{e^{z_k}}{e^{z_0} + e^{z_1} + e^{z_2}}'
+          step: 0
+      - id: sheet
+        widget: Matrix
+        region: side
+        props: { rows: '@ls.rows', cols: '@ls.cols', values: '@ls.values', title: 'Trip 1: 3.2 miles, 1 passenger, hour 8' }
+      - id: player
+        widget: StepPlayer
+        region: bottom
+        hidden: true
+        props: { fn: lrWalk, in: { tripId: 1 }, roles: { sheet: sheet }, speed: 1 }
+      - id: real-coef
+        widget: Text
+        hidden: true
+        props: { body: '@lc.md' }
+      - id: real-show
+        widget: Text
+        hidden: true
+        props: { body: '@lsh.md' }
+      - id: real-err
+        widget: Text
+        hidden: true
+        props: { body: '@le.md' }
+    beats:
+      - say: |
+          A **classifier** sorts each case into one class; ours sorts trips into tip levels 0, 1 and 2. We fitted a
+          **logistic regression**: it learned one weight per feature and one starting number, the intercept $b_k$,
+          for each level. The table shows them.
+        define: [classifier, logistic-regression]
+        show: [real-coef]
+      - say: |
+          Each level $k$ gets a score $z_k$: its intercept plus each weight $\beta$ ("beta") times the trip's feature.
+          The three scores form the **rawPrediction** column, like a network's **logit**.
+        hide: [real-coef]
+        define: [raw-prediction, logit]
+        gate:
+          type: predict
+          question: 'Trip 1 has distance 3.2, passengers 1, hour 8. What is its score $z_0$ for level 0? (2 decimal places)'
+          answer: { value: 0.3079, tol: 0.01 }
+          explain: '$6.6787 + (-1.7833)(3.2) + (0.3039)(1) + (-0.1210)(8) = 0.3079$.'
+      - say: |
+          Scores can be any size, even negative. **Softmax** turns them into chances: raise $e \approx 2.718$ to each
+          score and divide by the total. Each result is a **predicted probability**, and the three add up to 1.
+          Watch all three.
+        do:
+          - { target: formula, cmd: step, args: { n: 1 } }
+        show: [player]
+        define: [softmax, predicted-probability]
+        gate:
+          type: event
+          prompt: Play the walk through all three levels.
+          target: player
+          event: done
+      - say: |
+          Level 1 has the biggest score, so the **prediction** is `1.0`. Spark's own columns agree to 15 decimals. But
+          trip 1 really had no tip: a confident-looking guess can still be wrong.
+        show: [real-show]
+        gate:
+          type: practice
+          template: softmax-numeric
+      - say: |
+          With three levels Spark fits the "multinomial" kind: a whole matrix of weights. Asking for the
+          single-row `coefficients` fails, as the real run shows.
+        hide: [real-show]
+        show: [real-err]
+    takeaway: rawPrediction holds one score per class, probability is their softmax, and prediction is the class with the biggest score.
+
+  # =================================================================== 4. trees, forests, boosting
+  - id: trees-vote
+    title: Yes/no questions, and many trees voting
+    goal: Can a chain of simple yes/no questions guess a tip, and what changes when many of them vote?
+    skills: [tree-models]
+    data: [rides40]
+    state: { tripId: 1 }
+    derive:
+      - { fn: treeView, in: {}, out: tv }
+      - { fn: treeTrip, in: { tripId: '@tripId' }, out: tt }
+      - { fn: realCells, in: { keys: [dt.fit] }, out: dd }
+      - { fn: realCells, in: { keys: [dt.raw] }, out: dr }
+      - { fn: realCells, in: { keys: [rf.raw] }, out: rr }
+      - { fn: realCells, in: { keys: [gbt.multi, gbt.binary] }, out: gb }
+    stage:
+      - id: tree
+        widget: Tree
+        props: { root: '@tv.root', orientation: down }
+      - id: debug
+        widget: Text
+        region: side
+        props: { body: '@dd.md' }
+      - id: pick
+        widget: Slider
+        region: side
+        hidden: true
+        props: { label: trip, min: 1, max: 40, step: 1 }
+        bind: { value: tripId }
+      - id: trip-out
+        widget: Readout
+        region: side
+        hidden: true
+        props:
+          items:
+            - { label: distance, value: '@tt.x.0' }
+            - { label: hour, value: '@tt.x.2' }
+            - { label: prediction, value: '@tt.pred', tone: good }
+      - id: leaf-cell
+        widget: Text
+        hidden: true
+        props: { body: '@dr.md' }
+      - id: forest-cell
+        widget: Text
+        hidden: true
+        props: { body: '@rr.md' }
+      - id: gbt-cell
+        widget: Text
+        hidden: true
+        props: { body: '@gb.md' }
+    beats:
+      - say: |
+          A **decision tree** asks yes/no questions about one feature at a time and ends in a leaf that names a class.
+          Spark prints the fitted tree with `toDebugString`; feature 0 is distance, feature 2 is hour.
+        define: [decision-tree]
+        gate:
+          type: predict
+          question: 'Trip 1 is 3.2 miles long at hour 8. Which leaf does it reach?'
+          options: ['`predict 0.0`', '`predict 1.0`', '`predict 2.0`', 'None: 3.2 is not a threshold']
+          answer: 0
+          optionFeedback:
+            '1': '3.2 ≤ 3.35 (yes, go left), then 8 ≤ 20.5 (yes, go left): that leaf says 0.0.'
+            '2': 'The 2.0 leaves are on the long-trip side, distance > 3.35.'
+            '3': 'Every trip lands in a leaf; the question is only "at most the threshold or not".'
+          explain: 'Left at both questions: predict 0.0.'
+      - say: Left twice, so `0.0`. Now find a trip the tree calls a big tip.
+        show: [pick, trip-out]
+        gate:
+          type: when
+          prompt: Move the slider to a trip whose prediction is 2.
+          when: 'tt.pred == 2'
+          hint: Long trips go right at the top.
+      - say: |
+          A tree's `rawPrediction` is the count of each class among the training trips in that leaf. Eleven trips
+          with no tip and one small tip share trip 1's leaf: probability 11/12.
+        show: [leaf-cell]
+      - say: |
+          A **random forest** grows 20 trees, each on a slightly different sample of rows and features. Each tree
+          gives its class shares, and `rawPrediction` adds them up. Trip 1's forest total is $[9.1667, 10.8333, 0]$.
+        hide: [leaf-cell]
+        define: [random-forest]
+        gate:
+          type: predict
+          question: 'What is the forest''s probability of level 1 for trip 1? (2 decimal places)'
+          answer: { value: 0.5417, tol: 0.006 }
+          explain: '$10.8333 / 20 = 0.5417$: divide by the number of trees.'
+      - say: The real run agrees. Now do one alone.
+        show: [forest-cell]
+        gate:
+          type: practice
+          template: rf-prob-numeric
+      - say: |
+          **Gradient-boosted trees** build small trees one after another, each fixing the last one's mistakes. Spark's
+          `GBTClassifier` only takes labels 0 and 1. On `tip_level` it stops; on the yes/no column `tipped` it works.
+        hide: [forest-cell]
+        show: [gbt-cell]
+        define: [gradient-boosted-trees]
+    takeaway: A tree follows yes/no questions to a leaf; a forest adds its trees' votes; GBTClassifier needs a two-class label.
+
+  # =================================================================== 5. scoring classifiers
+  - id: score-card
+    title: Keeping score on the test trips
+    goal: Out of 15 hidden trips, how often was the model right, and does one number tell the whole story?
+    skills: [class-metrics]
+    state: { confUpTo: 0 }
+    derive:
+      - { fn: confusionSheet, in: { model: lr, upTo: '@confUpTo' }, out: cs }
+      - { fn: realCells, in: { keys: [eval.acc] }, out: ea }
+      - { fn: realCells, in: { keys: [eval.f1] }, out: ef }
+      - { fn: realCells, in: { keys: [eval.train_acc] }, out: et }
+      - { fn: realCells, in: { keys: [auc.lr] }, out: au }
+    stage:
+      - id: pairs
+        widget: Matrix
+        region: side
+        props: { rows: '@cs.pairs.rows', cols: '@cs.pairs.cols', values: '@cs.pairs.values', rowHeader: trip, title: 'Test trips: true level and prediction' }
+      - id: sheet
+        widget: Matrix
+        props: { rows: '@cs.rows', cols: '@cs.cols', values: '@cs.values', format: int, title: 'Rows: true level. Columns: prediction.' }
+      - id: player
+        widget: StepPlayer
+        region: bottom
+        hidden: true
+        props: { fn: confusionWalk, in: { model: lr }, roles: { sheet: sheet }, speed: 1.5 }
+      - id: acc-cell
+        widget: Text
+        hidden: true
+        props: { body: '@ea.md' }
+      - id: f1-cell
+        widget: Text
+        hidden: true
+        props: { body: '@ef.md' }
+      - id: train-cell
+        widget: Text
+        hidden: true
+        props: { body: '@et.md' }
+      - id: auc-cell
+        widget: Text
+        hidden: true
+        props: { body: '@au.md' }
+    beats:
+      - say: |
+          Logistic regression predicted all 15 test trips. A **confusion matrix** sorts them: the row is the true level,
+          the column is the guess. Right guesses land on the diagonal.
+        define: [confusion-matrix]
+      - say: Count along. Each test trip drops into one box.
+        show: [player]
+        gate:
+          type: event
+          prompt: Play all 15 trips.
+          target: player
+          event: done
+      - say: |
+          **Accuracy** is the share of right guesses: the diagonal over all rows.
+        define: [accuracy]
+        gate:
+          type: predict
+          question: What is the model's test accuracy? (4 decimal places)
+          answer: { value: 0.5333, tol: 0.0006 }
+          explain: 'Diagonal $6 + 0 + 2 = 8$ of 15: $8 / 15 = 0.5333$.'
+      - say: |
+          Spark scores with an **evaluator**: an object whose `evaluate` reads the predictions and returns one number.
+          With `metricName='accuracy'` it agrees: 0.5333.
+        show: [acc-cell]
+        define: [evaluator]
+      - say: |
+          Without `metricName`, the multiclass evaluator reports the **weighted F1**: an **F1 score** per level,
+          combining how often a guess of that level is right and how many of that level were caught, weighted by the
+          level's true count.
+        hide: [acc-cell]
+        show: [f1-cell]
+        define: [f1, weighted-f1]
+      - say: |
+          Level 1 has six trips and none was guessed right, so its F1 is 0. That pulls the weighted F1 down to 0.4183,
+          below the accuracy. Now score a fresh table yourself.
+        gate:
+          type: practice
+          template: accuracy-numeric
+      - say: What if we scored the model on the 25 trips it learned from?
+        hide: [f1-cell]
+        gate:
+          type: predict
+          question: 'Compared with 0.5333 on the test trips, the accuracy on its own training trips is:'
+          options: ['higher', 'about the same', 'lower']
+          shuffle: false
+          answer: 0
+          optionFeedback:
+            '1': 'A model fits the rows it learned from better than new ones.'
+            '2': 'It has seen those very trips, so it does better on them, not worse.'
+          explain: 'The real run: 0.84 on training trips.'
+      - say: |
+          0.84 on training trips, 0.53 on test trips. A model that does much better on what it learned than on new
+          cases is **overfitting**, which is why we always score the test set.
+        show: [train-cell]
+        define: [overfitting]
+      - say: |
+          For a yes/no label such as `tipped`, `BinaryClassificationEvaluator` reports **ROC-AUC**: the share of
+          (tipped, not tipped) pairs where the tipped trip got the higher score. A separate logistic regression on
+          `tipped` scores 0.8036.
+        hide: [train-cell]
+        show: [auc-cell]
+        define: [roc-auc]
+        gate:
+          type: reflect
+          prompt: Why is the training accuracy (0.84) not a fair score for this model?
+          model: |
+            The model was fitted to those very trips, so it can partly memorize them. New trips will look more like the
+            test set, which it never saw. Only the test score (0.53) estimates how it does on new data.
+    takeaway: The confusion matrix gives accuracy and weighted F1; the multiclass evaluator's default is weighted F1, and only test rows give a fair score.
+
+  # =================================================================== 6. beating chance
+  - id: beat-chance
+    title: Is 8 out of 15 any good?
+    goal: How do we know a model is better than guessing?
+    skills: [chance-baseline]
+    derive:
+      - { fn: lessonPcc, in: { model: lr }, out: pc }
+      - { fn: realCells, in: { keys: [data.levels] }, out: lv }
+      - { fn: realCells, in: { keys: [pcc.shares, pcc.value] }, out: pv }
+      - { fn: realCells, in: { keys: [pcc.weak, pcc.majority] }, out: pw }
+    stage:
+      - id: shares
+        widget: Matrix
+        props: { rows: '@pc.table.rows', cols: '@pc.table.cols', values: '@pc.table.values', rowHeader: tip_level, title: 'All 40 labelled trips' }
+      - id: shares-full
+        widget: Matrix
+        hidden: true
+        props: { rows: '@pc.full.rows', cols: '@pc.full.cols', values: '@pc.full.values', rowHeader: tip_level, title: 'Shares and squared shares' }
+      - id: levels-cell
+        widget: Text
+        region: side
+        props: { body: '@lv.md' }
+      - id: pcc-formula
+        widget: Formula
+        region: top
+        hidden: true
+        props: { tex: '\text{PCC} = p_0^2 + p_1^2 + p_2^2, \qquad \text{bar} = 1.25 \times \text{PCC}' }
+      - id: pcc-cell
+        widget: Text
+        hidden: true
+        props: { body: '@pv.md' }
+      - id: weak-cell
+        widget: Text
+        hidden: true
+        props: { body: '@pw.md' }
+      - id: rule-note
+        widget: Callout
+        hidden: true
+        props:
+          kind: warn
+          title: A minimum, not a medal
+          body: 'On 15 test trips one trip is worth 0.067 of accuracy. Clearing the bar by less than one trip proves little.'
+    beats:
+      - say: |
+          18 of the 40 trips had no tip. Always guessing "no tip", the **majority class**, is right 45% of the time
+          without looking at any feature.
+        define: [majority-class]
+      - say: |
+          A fairer yardstick: guess at random, but in the same proportions as the levels. You guess level $k$ with
+          chance $p_k$ and are right with chance $p_k$. Adding $p_k^2$ over the levels gives the **proportional chance
+          criterion**, PCC.
+        show: [pcc-formula]
+        define: [proportional-chance-criterion]
+        gate:
+          type: predict
+          question: 'With 18, 13 and 9 trips per level, what is PCC? (4 decimal places)'
+          answer: { value: 0.35875, tol: 0.0006 }
+          explain: '$0.45^2 + 0.325^2 + 0.225^2 = 0.2025 + 0.105625 + 0.050625 = 0.35875$.'
+      - say: |
+          The real run agrees: 0.35875. The course's rule asks the test accuracy to reach **1.25 × PCC** = 0.4484.
+          Logistic regression's 0.5333 clears it.
+        hide: [shares]
+        show: [shares-full, pcc-cell]
+      - say: |
+          A weak model fitted on `passengers` and `hour` only scored 0.4667 on the test trips.
+        hide: [pcc-cell]
+        gate:
+          type: predict
+          question: Does the weak model reach the bar of 0.4484?
+          options: ['Yes', 'No']
+          shuffle: false
+          answer: 0
+          optionFeedback:
+            '1': '0.4667 is just above 0.4484.'
+          explain: '$0.4667 \ge 0.4484$, by a hair.'
+      - say: |
+          It does, but look closer: 7 of the 15 test trips had no tip, so always guessing 0 also gets 0.4667. The weak
+          model is no better than that.
+        show: [weak-cell, rule-note]
+      - say: Compute PCC and the bar for another dataset.
+        hide: [weak-cell]
+        gate:
+          type: practice
+          template: pcc-numeric
+      - say: When is passing the 1.25 × PCC rule not enough?
+        gate:
+          type: reflect
+          prompt: The weak model passes the 1.25 × PCC rule. Why should we still not trust it?
+          model: |
+            PCC is lower than the majority share, so a model can pass the bar while doing no better than always
+            guessing the biggest class. On a small test set, one trip moves accuracy a lot. Compare with the majority
+            guess too, and look at the confusion matrix to see whether it ever predicts the other levels.
+    takeaway: PCC is the sum of squared class shares; test accuracy should reach 1.25 × PCC, and also beat simply guessing the majority class.
+
+  # =================================================================== 7. regression
+  - id: how-far-off
+    title: Guessing an amount
+    goal: When the answer is an amount of money, how do we say how wrong a guess was?
+    skills: [regression-metrics]
+    state: { regModel: lin }
+    derive:
+      - { fn: regMetrics, in: { model: '@regModel' }, out: rm }
+      - { fn: realCells, in: { keys: [reg.lin, reg.pred] }, out: rl }
+      - { fn: realCells, in: { keys: [reg.eval] }, out: re }
+      - { fn: realCells, in: { keys: [reg.rf] }, out: rf }
+    stage:
+      - id: chart
+        widget: Chart
+        props: { kind: scatter, series: '@rm.chart.series', xLabel: 'actual total ($)', yLabel: 'predicted total ($)' }
+      - id: lin-cell
+        widget: Text
+        region: side
+        hidden: true
+        props: { body: '@rl.md' }
+      - id: eval-cell
+        widget: Text
+        region: side
+        hidden: true
+        props: { body: '@re.md' }
+      - id: which
+        widget: Choice
+        region: side
+        hidden: true
+        props: { label: model, options: [{ value: lin, label: LinearRegression }, { value: rf, label: RandomForestRegressor }], style: segmented }
+        bind: { value: regModel }
+      - id: rf-cell
+        widget: Text
+        region: side
+        hidden: true
+        props: { body: '@rf.md' }
+    beats:
+      - say: |
+          Now the target is `total`, the fare in dollars. **Linear regression** adds each feature times a learned
+          weight, plus a constant. Each dot is a test trip: actual fare across, predicted fare up. Perfect guesses sit
+          on the diagonal line.
+        show: [lin-cell]
+        define: [linear-regression]
+      - say: |
+          Each miss is actual minus predicted. **RMSE** squares the misses, averages them and takes the square root,
+          so it is in dollars. It is `RegressionEvaluator`'s default.
+        define: [rmse]
+        gate:
+          type: predict
+          question: 'For the same misses, which is bigger: RMSE, or the plain average size of the misses?'
+          options: ['RMSE (or equal)', 'The plain average', 'Always exactly equal', 'It depends on the sign of the misses']
+          answer: 0
+          optionFeedback:
+            '1': 'Squaring makes big misses count extra, so RMSE is never smaller.'
+            '2': 'They are equal only when every miss has the same size.'
+            '3': 'Both ignore the sign: one squares, the other takes the size.'
+          explain: 'Squaring weights big misses more, so RMSE ≥ the plain average size.'
+      - say: |
+          The real scores: RMSE 1.52 dollars. The plain average size of the misses is **MAE**, 1.18. **R-squared**,
+          0.971, says the model explains 97% of the ups and downs in fares.
+        hide: [lin-cell]
+        show: [eval-cell]
+        define: [mae, r-squared]
+      - say: A forest of trees on the same features. Will it do better?
+        gate:
+          type: predict
+          question: 'RandomForestRegressor, same 25 training trips, same 15 test trips. Its RMSE will be:'
+          options: ['higher (worse)', 'about the same', 'lower (better)']
+          shuffle: false
+          answer: 0
+          optionFeedback:
+            '1': 'The real run differs a lot.'
+            '2': 'Fares rise in a straight line with distance; few trees on 25 rows follow that poorly.'
+          explain: 'The forest''s RMSE was 4.82, three times worse.'
+      - say: Switch to the forest and watch the dots.
+        show: [which]
+        gate:
+          type: when
+          prompt: Show the random forest's predictions.
+          when: "regModel == 'rf'"
+      - say: |
+          RMSE 4.82 and R-squared 0.708. A tree predicts the average fare of its leaf, so its guesses come in steps;
+          with only 25 training trips it cannot follow the straight-line rise of fares.
+        hide: [eval-cell]
+        show: [rf-cell]
+        gate:
+          type: practice
+          template: rmse-numeric
+    takeaway: RMSE and MAE measure misses in dollars, R-squared the share explained; a forest is not always better than a line.
+
+  # =================================================================== 8. pipeline, save, load
+  - id: pipeline-to-disk
+    title: One pipeline, saved for tomorrow
+    goal: How do we keep every preparation step with the model, so it works the same on new trips tomorrow?
+    skills: [pipelines, save-load]
+    derive:
+      - { fn: pipelineFit, in: {}, out: pf }
+      - { fn: realCells, in: { keys: [pipe.build] }, out: pb }
+      - { fn: realCells, in: { keys: [pipe.stages, pipe.labels] }, out: ps }
+      - { fn: realCells, in: { keys: [pipe.unseen] }, out: pu }
+      - { fn: realCells, in: { keys: [pipe.keep] }, out: pk }
+      - { fn: realCells, in: { keys: [save.both] }, out: sb }
+      - { fn: savedView, in: { fitted: true }, out: sv }
+      - { fn: realCells, in: { keys: [save.again, save.overwrite] }, out: so }
+      - { fn: realCells, in: { keys: [load.wrong, load.model] }, out: lw }
+    stage:
+      - id: stages
+        widget: Matrix
+        props: { rows: '@pf.table.rows', cols: '@pf.table.cols', values: '@pf.table.values', rowHeader: stage, title: 'The pipeline''s three stages' }
+      - id: player
+        widget: StepPlayer
+        region: bottom
+        hidden: true
+        props: { fn: pipelineFit, in: {}, roles: { stages: stages }, speed: 1 }
+      - id: build-cell
+        widget: Text
+        region: side
+        props: { body: '@pb.md' }
+      - id: stages-cell
+        widget: Text
+        region: side
+        hidden: true
+        props: { body: '@ps.md' }
+      - id: unseen-cell
+        widget: Text
+        hidden: true
+        props: { body: '@pu.md' }
+      - id: keep-cell
+        widget: Text
+        hidden: true
+        props: { body: '@pk.md' }
+      - id: save-cell
+        widget: Text
+        region: side
+        hidden: true
+        props: { body: '@sb.md' }
+      - id: listing
+        widget: Text
+        hidden: true
+        props:
+          body: |
+            The folder `tip-model` after saving (real run, sorted `os.walk`):
+            {=sv.md}
+      - id: again-cell
+        widget: Text
+        hidden: true
+        props: { body: '@so.md' }
+      - id: load-cell
+        widget: Text
+        hidden: true
+        props: { body: '@lw.md' }
+    beats:
+      - say: |
+          So far each step had its own `fit` and `transform`. A **Pipeline** lists the steps, called stages, and runs
+          them as one estimator: turn `pickup` into a number, glue the features, fit logistic regression.
+        define: [ml-pipeline]
+      - say: Watch what `pipe.fit(train)` does with each stage.
+        show: [player]
+        gate:
+          type: event
+          prompt: Play the pipeline's fit.
+          target: player
+          event: done
+      - say: |
+          It returns a **PipelineModel**: the same three stages, all fitted. `stages[0].labels` shows what the indexer
+          learned: the boroughs, most common first.
+        show: [stages-cell]
+        define: [pipeline-model]
+      - say: |
+          Every fitted stage learned from `train` only. If test rows shaped any stage, even the indexer, the test score
+          would no longer measure new data. That is **leakage from fitting on test rows**.
+        hide: [stages-cell]
+        define: [fit-leakage]
+        gate:
+          type: predict
+          question: 'A new trip starts in the Bronx, a borough no training trip had. What does `pipe_model.transform` do?'
+          options:
+            - 'It fails: the indexer has no number for Bronx'
+            - 'It gives Bronx the index 0 and predicts'
+            - 'It skips the row quietly'
+            - 'It adds Bronx as index 3 and predicts'
+          answer: 0
+          optionFeedback:
+            '1': 'Index 0 belongs to Manhattan; the indexer will not reuse it.'
+            '2': 'By default it neither skips nor guesses.'
+            '3': 'Only with handleInvalid=''keep'', which this pipeline did not set.'
+          explain: 'By default an unknown value stops the transform.'
+      - say: |
+          The real error: `Unseen label: Bronx`. This is an **unseen category**. With
+          `handleInvalid='keep'`, the indexer gives unknown boroughs one extra index, 3.0, and the pipeline predicts.
+        show: [unseen-cell, keep-cell]
+        define: [unseen-category]
+        gate:
+          type: reflect
+          prompt: Why not simply fit the indexer on all 40 trips, test trips included, to avoid the error?
+          model: |
+            Then a stage has learned from test rows, so the test score is no longer a check on unseen data. And it
+            would not help tomorrow: new trips can come from places no saved model has seen. Fit on training rows and
+            handle unknown values with handleInvalid.
+      - say: |
+          To use the model tomorrow, save it. **Saving and loading a model**: `save` writes a folder, and `load`
+          rebuilds the object from it.
+        hide: [unseen-cell, keep-cell]
+        show: [save-cell]
+        define: [model-persistence]
+        gate:
+          type: predict
+          question: 'Each stage gets its own folder. Which stage''s folder has **no** `data` subfolder with learned numbers?'
+          options: ['VectorAssembler', 'StringIndexer', 'LogisticRegression', 'None: all three have data']
+          answer: 0
+          optionFeedback:
+            '1': 'It learned the list of boroughs, so that list is saved.'
+            '2': 'Its weights are exactly what must be saved.'
+            '3': 'One stage learned nothing.'
+          explain: 'VectorAssembler only glues columns; it has metadata and no data.'
+      - say: |
+          The real listing: `metadata` everywhere, `data` only for the indexer and the model. The `.crc` files are
+          checksums. Saving to the same path again fails; `write().overwrite()` replaces it.
+        show: [listing, again-cell]
+      - say: 'Loading needs the class that was saved.'
+        hide: [listing, again-cell]
+        gate:
+          type: predict
+          question: "What does `Pipeline.load('tip-model')` do, when `tip-model` holds the fitted PipelineModel?"
+          options:
+            - 'It fails: the folder holds a PipelineModel, not a Pipeline'
+            - 'It loads the untrained pipeline'
+            - 'It loads the fitted model'
+            - 'It loads only the last stage'
+          answer: 0
+          optionFeedback:
+            '1': 'The fitted folder has no untrained version inside.'
+            '2': 'That needs PipelineModel.load.'
+            '3': 'Loading always rebuilds the whole saved object.'
+          explain: 'The metadata names the class; load checks it.'
+      - say: |
+          It fails, naming both classes. `PipelineModel.load` works, and the loaded model gives the same 0.5333 on
+          the test trips. Now pick the right loader yourself.
+        show: [load-cell]
+        gate:
+          type: practice
+          template: load-class-mcq
+    takeaway: Fit the whole Pipeline on training rows; save the PipelineModel, and load it back with PipelineModel.load.

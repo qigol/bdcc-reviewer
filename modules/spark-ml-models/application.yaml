@@ -1,0 +1,286 @@
+intro: |
+  A model is only useful if you can trust its score and run it again tomorrow. This case walks one ride-hailing team
+  from a split to a saved model: read the split, read the evaluator, beat chance, survive new data, and load the
+  model back correctly. Every output below is a real run on the 40 lesson trips.
+case:
+  id: tip-models
+  title: A tip forecast for drivers
+  story: |
+    A ride-hailing team wants to show drivers, at pickup, how big a tip a trip is likely to bring: none, small or big.
+    You have the 40 labelled trips from the lessons. Your job is to pick a model, show that it beats chance, and
+    hand the app team a saved model they can load on their cluster.
+  data: [rides40]
+  derive:
+    - { fn: realCells, in: { keys: [split.seed] }, out: c1 }
+    - { fn: realCells, in: { keys: [eval.confusion] }, out: c2 }
+    - { fn: realCells, in: { keys: [eval.acc] }, out: c2b }
+    - { fn: realCells, in: { keys: [data.levels] }, out: c3 }
+    - { fn: modelBoard, in: {}, out: mb }
+    - { fn: lessonPcc, in: { model: lr }, out: pc }
+    - { fn: realCells, in: { keys: [pcc.test_levels, pcc.majority] }, out: c4 }
+    - { fn: realCells, in: { keys: [pipe.unseen] }, out: c5err }
+    - { fn: realCells, in: { keys: [pipe.keep] }, out: c5keep }
+    - { fn: realCells, in: { keys: [pipe.all_labels] }, out: c5all }
+    - { fn: realCells, in: { keys: [load.wrong] }, out: c6a }
+    - { fn: realCells, in: { keys: [load.wrong_stage] }, out: c6b }
+    - { fn: realCells, in: { keys: [load.model, load.same] }, out: c6c }
+    - { fn: realCells, in: { keys: [reg.eval, reg.rf] }, out: c7 }
+  cells:
+    - id: split-size
+      title: The split came out uneven
+      say: |
+        You split with `randomSplit([0.7, 0.3], seed=143)`. The team lead sees 15 test trips, expected 12, and asks
+        you to rerun with other seeds until the test set has exactly 12 trips.
+      stage:
+        - id: c1-out
+          widget: Text
+          props: { body: '@c1.md' }
+      decision:
+        type: mcq
+        prompt: What do you answer?
+        options:
+          - 'Keep this split: about 12 ± 3 is normal, and picking seeds until a split "looks right" is choosing the test set by hand'
+          - 'Rerun with other seeds until the test set has 12 trips, so the split matches the weights'
+          - 'Use `limit(12)` on the test set so it has exactly 30%'
+          - 'Change the weights to [0.75, 0.25] so the counts come out at 28 / 12'
+        answer: 0
+        optionFeedback:
+          '1': 'Shopping for seeds lets you pick a test set that flatters the model.'
+          '2': 'limit keeps the first 12 rows and silently drops three test trips.'
+          '3': 'The counts still wander; you would be tuning weights to one seed.'
+        model: |
+          Each trip is a separate random draw, so 15 is within one spread ($\sqrt{40 \cdot 0.3 \cdot 0.7} \approx 2.9$)
+          of 12. Keep the split, save both DataFrames, and never pick seeds by the score they give.
+    - id: read-score
+      title: What does 0.4183 mean?
+      say: |
+        Logistic regression predicted the 15 test trips. A colleague ran
+        `MulticlassClassificationEvaluator(labelCol='tip_level').evaluate(pred)`, got 0.4183, and wrote in the report:
+        "the model is right 42% of the time". The real confusion counts are shown.
+      stage:
+        - id: c2-out
+          widget: Text
+          props: { body: '@c2.md' }
+        - id: c2-acc
+          widget: Text
+          hidden: true
+          props: { body: '@c2b.md' }
+      decision:
+        type: mcq
+        prompt: Is the sentence right?
+        options:
+          - 'No: 0.4183 is the weighted F1, the default metric; the share right is 8 / 15 = 0.5333'
+          - 'Yes: the evaluator returns accuracy unless told otherwise'
+          - 'No: 0.4183 is the area under the ROC curve'
+          - 'No: it is the accuracy on the training trips'
+        answer: 0
+        optionFeedback:
+          '1': 'The multiclass evaluator''s default metricName is f1.'
+          '2': 'AUC belongs to the binary evaluator, and this label has three levels.'
+          '3': '`evaluate(pred)` scores `pred`, the test predictions.'
+        model: |
+          The diagonal is $6 + 0 + 2 = 8$ of 15 trips, so accuracy is 0.5333. 0.4183 is the weighted F1: level 1 is
+          never predicted right, so its F1 of 0 pulls the average down. Report both, with their names.
+    - id: beat-chance
+      title: Which models beat chance?
+      say: |
+        Four classifiers were fitted on the same 25 training trips. Their test accuracies are below, with the level
+        counts of all 40 labelled trips. The team's rule: keep a model only if its test accuracy reaches 1.25 × PCC.
+      stage:
+        - id: c3-levels
+          widget: Text
+          props: { body: '@c3.md' }
+        - id: c3-board
+          widget: Matrix
+          props: { rows: '@mb.rows', cols: '@mb.cols', values: '@mb.values', rowHeader: model, title: 'Test accuracy on the 15 test trips' }
+        - id: c3-bar
+          widget: Readout
+          hidden: true
+          props:
+            items:
+              - { label: PCC, value: '@pc.pcc', format: 4 }
+              - { label: '1.25 × PCC', value: '@pc.bar', format: 4, tone: accent }
+      decision:
+        type: mcq
+        prompt: Compute PCC and the bar. Which models reach it?
+        options:
+          - 'All four'
+          - 'Only the three that use distance'
+          - 'None of them'
+          - 'Only logistic regression with three features'
+        answer: 0
+        optionFeedback:
+          '1': 'The bar is 0.4484; 0.4667 reaches it too.'
+          '2': 'That would be true for a bar above 0.5333, e.g. if you compared with 1.25 times the majority share.'
+          '3': 'The tree and the forest score exactly the same 0.5333.'
+        model: |
+          Shares 0.45, 0.325, 0.225. PCC $= 0.2025 + 0.105625 + 0.050625 = 0.35875$; bar $= 1.25 \times 0.35875 =
+          0.4484$. All four reach it: three at 0.5333 and the weak one at 0.4667.
+    - id: cheap-model
+      title: Ship the cheaper model?
+      say: |
+        The weak model uses only `passengers` and `hour`, which the app knows before the driver even arrives. A product
+        manager wants to ship it, since "it passed the rule".
+      stage:
+        - id: c4-out
+          widget: Text
+          hidden: true
+          props: { body: '@c4.md' }
+      decision:
+        type: mcq
+        prompt: What do you advise?
+        options:
+          - 'Not yet: on these test trips it scores exactly what "always guess no tip" scores, so it adds nothing'
+          - 'Ship it: passing 1.25 × PCC proves it is useful'
+          - 'Ship it: fewer features always means less overfitting, so it will do better on new trips'
+          - 'Reject it because it scored below PCC'
+        answer: 0
+        optionFeedback:
+          '1': 'The rule is a minimum. PCC sits below the majority share, so a model can pass while adding nothing.'
+          '2': 'Fewer features can also mean too little information, as here.'
+          '3': '0.4667 is above PCC (0.3588) and above the bar.'
+        model: |
+          7 of the 15 test trips had no tip, so always answering 0 also gets 7 / 15 = 0.4667 (real run). The weak model
+          clears the bar by less than one trip and is no better than the majority guess. Look for features that help.
+    - id: new-borough
+      title: A trip from a new borough
+      say: |
+        The team wraps the steps in a Pipeline (StringIndexer on `pickup`, VectorAssembler, LogisticRegression) fitted
+        on the training trips. On the first day a trip starts in the Bronx, which no training trip had.
+      stage:
+        - id: c5-labels
+          widget: Text
+          props: { body: '@c5all.md' }
+      decision:
+        type: mcq
+        prompt: Which change makes the app predict for such trips without letting test rows shape the model?
+        options:
+          - "Rebuild the pipeline with `StringIndexer(..., handleInvalid='keep')` and fit it on `train` again"
+          - "Call `pipe_model.transform(new_trip)` as it is"
+          - "Fit the pipeline on all 40 trips so the indexer sees every borough"
+          - "Drop the `pickup` stage and keep the borough as text in the features"
+        answer: 0
+        optionFeedback:
+          '2': 'Test rows would shape the indexer, and the list above (fitted on all 40 trips) still has no Bronx.'
+          '3': 'VectorAssembler only accepts numbers, so text cannot go into the features vector.'
+        outcomes:
+          '0':
+            say: 'The real run with `handleInvalid=''keep''`.'
+            stage:
+              - id: c5-keep
+                widget: Text
+                props: { body: '@c5keep.md' }
+          '1':
+            say: The real run fails on the unknown borough.
+            stage:
+              - id: c5-err
+                widget: Text
+                props: { body: '@c5err.md' }
+        model: |
+          The fitted indexer knows Manhattan, Brooklyn and Queens only, so Bronx stops the transform. With
+          `handleInvalid='keep'` unknown values get one extra index (3.0) and the pipeline predicts. Fitting on all
+          rows would leak test rows into a fitted stage and still not cover tomorrow's new places.
+    - id: hand-over
+      title: Loading the saved model
+      say: |
+        You saved the fitted pipeline with `pipe_model.save('tip-model')`. The app team's notebook must load it and
+        predict.
+      decision:
+        type: mcq
+        prompt: Which line should their notebook use?
+        options:
+          - "`PipelineModel.load('tip-model')`"
+          - "`Pipeline.load('tip-model')`"
+          - "`LogisticRegressionModel.load('tip-model')`"
+        answer: 0
+        outcomes:
+          '0':
+            say: Loaded, and its predictions equal the original model's.
+            stage:
+              - id: c6-ok
+                widget: Text
+                props: { body: '@c6c.md' }
+          '1':
+            say: The real run refuses the class.
+            stage:
+              - id: c6-pipe
+                widget: Text
+                props: { body: '@c6a.md' }
+          '2':
+            say: The real run refuses this class too.
+            stage:
+              - id: c6-stage
+                widget: Text
+                props: { body: '@c6b.md' }
+        model: |
+          The folder's metadata names `org.apache.spark.ml.PipelineModel`, and every `load` checks the class. Only
+          `PipelineModel.load` matches. The untrained pipeline (`pipe.save('tip-pipeline')`) would load with
+          `Pipeline.load` and still need fitting.
+    - id: fare-estimate
+      title: A fare estimate for riders
+      say: |
+        The same team also wants to show riders a fare estimate. Two regressors were scored on the same 15 test trips.
+      stage:
+        - id: c7-out
+          widget: Text
+          props: { body: '@c7.md' }
+      decision:
+        type: open
+        prompt: Which model would you ship for the fare estimate, and what number would you quote as its typical error?
+        model: |
+          LinearRegression: RMSE 1.52 dollars (MAE 1.18, R² 0.971) against the forest's 4.82 (R² 0.708). Fares grow
+          almost in a straight line with distance, which a line captures and a small forest on 25 trips does not.
+          Quote "usually within about 1.5 dollars".
+atScale:
+  title: On Jojie or an EMR cluster
+  body: |
+    The code does not change on a cluster; the data size and the storage do.
+
+    - **Read and write shared storage.** Read the full taxi files from S3 or HDFS, and save models to a path every
+      node and every later notebook can reach (`s3://<bucket>/models/tip-v1`), not to a local folder on the driver.
+    - **Freeze the split.** With many partitions, a re-read can change the chunks and so the split. Save `train` and
+      `test` as Parquet once, as the notebook advises, and `cache()` them while fitting.
+    - **Seeds everywhere.** `randomSplit`, `RandomForestClassifier`, `GBTClassifier` and `RandomForestRegressor` take
+      a `seed`; without one, every run gives another model.
+    - **One pipeline, one artifact.** Save the fitted PipelineModel, not each stage by hand, so the indexer's
+      categories travel with the weights. Use `write().overwrite()` for a deliberate replacement, and version the path.
+    - **Size.** Logistic and linear regression pass over the data a few dozen times; trees and forests group rows
+      into bins (`maxBins`) per feature, so many categories cost memory. The notebook's forest uses `maxBins=1000`.
+  code:
+    - lang: python
+      title: The same steps against shared storage (not run here)
+      source: |
+        rides = spark.read.csv('s3://<bucket>/taxi/rides.csv', header=True, inferSchema=True)
+        train, test = rides.randomSplit([0.7, 0.3], seed=143)
+        train.write.mode('overwrite').parquet('s3://<bucket>/splits/train')
+        test.write.mode('overwrite').parquet('s3://<bucket>/splits/test')
+
+        pipe_model = pipe.fit(spark.read.parquet('s3://<bucket>/splits/train'))
+        pipe_model.write().overwrite().save('s3://<bucket>/models/tip-v1')
+
+        model = PipelineModel.load('s3://<bucket>/models/tip-v1')
+tradeoffs:
+  title: Which Spark model when
+  columns: [Model, Labels, What rawPrediction holds, Strength, Watch out]
+  rows:
+    - ['`LogisticRegression`', 'any number of classes (multinomial)', 'one score per class', 'fast, readable weights', 'straight-line boundaries only; `coefficients` fails with 3+ classes']
+    - ['`DecisionTreeClassifier`', 'any', 'class counts in the leaf', 'readable with `toDebugString`', 'one tree overfits easily']
+    - ['`RandomForestClassifier`', 'any', 'summed class shares of the trees', 'stable, `featureImportances`', 'set `seed`; slower; many categories need `maxBins`']
+    - ['`GBTClassifier`', 'only 0 and 1', 'plus/minus margin', 'strong on yes/no labels', 'fails on 3+ classes; trees built one by one']
+    - ['`LinearRegression`', 'an amount', '(no rawPrediction)', 'exact straight-line trends', 'misses curves and interactions']
+    - ['`RandomForestRegressor`', 'an amount', '(no rawPrediction)', 'curves and interactions', 'step-shaped guesses; poor with few rows']
+connections:
+  - module: spark-df-basics
+    note: 'Reading the CSV with `header=True, inferSchema=True`, selecting columns and `show()` all come from the DataFrame basics.'
+  - module: spark-sql-udf
+    note: 'A `groupBy(...).count()` gives the class counts PCC needs, the same aggregation used there in SQL form.'
+explainBack:
+  prompt: |
+    Explain to a classmate, without code, how you would show that a Spark classifier is worth shipping: from the split
+    to the saved model.
+  rubric:
+    - 'Split once with a seed; train on the training rows only and keep the test rows unseen'
+    - 'fit returns a model; transform adds rawPrediction, probability and prediction'
+    - 'Name the metric: weighted F1 is the default, accuracy must be asked for'
+    - 'Compare test accuracy with 1.25 × PCC and with the majority guess'
+    - 'Fit the whole Pipeline on training rows, save the PipelineModel and load it with PipelineModel.load'
