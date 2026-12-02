@@ -1,0 +1,687 @@
+sections:
+  # ================================================================== 1. Lloyd's algorithm
+  - id: lloyd-step
+    title: "K-means by hand: assign, update, repeat"
+    skills: [kmeans-steps]
+    beyondSlides: true
+    summary: |
+      [[kmeans]] alternates two moves. The [[assignment-step]] sends each pickup to its nearest center by
+      [[squared-distance]]; the [[kmeans-update]] moves each center to the mean of its pickups. It stops after a pass
+      that moves nothing. From trips 3, 1 and 4 it needs 4 passes to reach Spark's centers.
+    keyFormula: '\text{cluster}(x) = \arg\min_j d^2(x, c_j), \qquad c_j = \frac{1}{|C_j|}\sum_{x \in C_j} x'
+    data: [pickups8]
+    derive:
+      - { fn: lloyd, in: { points: '@pickups8', init: [[2, 4], [1, 1], [8, 6]] }, out: L }
+      - { fn: pointsView, in: { points: '@pickups8' }, out: pv }
+      - { fn: scatter, in: { points: '@pickups8', labels: '@L.labels', centers: '@L.centers' }, out: sc }
+    live:
+      - id: pts
+        widget: Matrix
+        props: { rows: '@pv.rows', cols: '@pv.cols', values: '@pv.values', rowHeader: trip, format: 0, title: 'pickups8 (km east, km north)' }
+      - id: map
+        widget: Chart
+        props: { kind: scatter, series: '@sc.series', xLabel: km east, yLabel: km north, title: 'Where it ends' }
+    steps:
+      - tex: |
+          \anchor{loop}{\text{repeat:}}\quad \anchor{assign}{\text{cluster}(x_i) = \arg\min_j \big[(x_{i1} - c_{j1})^2 + (x_{i2} - c_{j2})^2\big]}
+        say: Each pickup joins the center with the smallest squared distance. A tie goes to the lower number.
+      - tex: |
+          \anchor{update}{c_j = \frac{1}{|C_j|}\sum_{x \in C_j} x}
+        say: '$C_j$ is the set of pickups in cluster j and $|C_j|$ how many there are. Each center jumps to their mean.'
+      - tex: |
+          \anchor{stop}{\text{until no } c_j \text{ moves}}:\ {=L.passes} \text{ passes}, \text{ cost } {=L.cost}
+        say: 'From trips 3, 1, 4 the centers end at (3, 9), (2, 2) and (9, 7): exactly the centers of the real Spark run.'
+    code:
+      lang: python
+      source: |
+        def kmeans(points, centers):
+            """Lloyd's algorithm with squared distances.
+
+            Args:
+                points: list of (east, north) pickups.
+                centers: list of k starting centers, as tuples.
+            Returns:
+                (centers, labels) after the first pass that moves no center.
+            Lecture: kmeans(pickups8, [(2, 4), (1, 1), (8, 6)]) ends at (3, 9), (2, 2), (9, 7).
+            """
+            while True:  # @a:loop
+                labels = []
+                for p in points:
+                    # @a assign
+                    d2 = [(p[0] - c[0]) ** 2 + (p[1] - c[1]) ** 2 for c in centers]
+                    labels.append(d2.index(min(d2)))
+                    # @end
+                new = []
+                for j, c in enumerate(centers):
+                    # @a update
+                    mine = [p for p, l in zip(points, labels) if l == j]
+                    if mine:
+                        c = (sum(p[0] for p in mine) / len(mine), sum(p[1] for p in mine) / len(mine))
+                    new.append(c)
+                    # @end
+                if new == centers:  # @a:stop
+                    return centers, labels
+                centers = new
+    links:
+      - { anchor: loop, label: 'repeat', say: 'One pass = assign every pickup, then update every center.' }
+      - { anchor: assign, label: 'assignment step', say: 'd2.index(min(d2)) takes the first smallest value, so ties go to the lower number.' }
+      - { anchor: update, label: 'update step', say: 'A center with no pickups keeps its place.' }
+      - { anchor: stop, label: 'stop rule', say: 'Spark stops when every center moves less than tol (0.0001).' }
+    trace: { fn: lloyd, in: { points: '@pickups8', init: [[2, 4], [1, 1], [8, 6]] } }
+    examples: [lloyd-passes, lloyd-cost, centers3]
+    pitfalls:
+      - Taking the square root before comparing. It does not change who is nearest, but the cost and Spark's silhouette use the squared values.
+      - Counting the old center as one of the points when you move it. The new center is the mean of the assigned points only.
+      - Stopping after the first update. Keep going until a whole pass changes nothing; here trip 8 moves in pass 2 and trip 3 in pass 3.
+    examTip: Write a small table per pass (one row per point, one column per center) so no distance is skipped.
+    tryIt: [d2-numeric, update-numeric, assign-cluster]
+
+  # ================================================================== 2. KMeans in Spark
+  - id: spark-kmeans
+    title: KMeans in Spark
+    skills: [kmeans-api]
+    summary: |
+      A [[vector-assembler]] packs the coordinates into one `features` vector. `KMeans(k=3, seed=1)` is an
+      [[estimator]]: `fit` returns a [[model]] whose `clusterCenters()` lists the centers and whose `transform` adds
+      a [[prediction]] column with each row's cluster number.
+    keyFormula: '\text{prediction}_i = \arg\min_j d^2(x_i, c_j)'
+    data: [pickups8]
+    derive:
+      - { fn: realCell, in: { key: km.assemble }, out: asm }
+      - { fn: realCell, in: { key: km.centers3 }, out: cen }
+      - { fn: realCell, in: { key: km.predict3 }, out: prd }
+      - { fn: realCells, in: { keys: [km.defaults] }, out: dfl }
+      - { fn: realCell, in: { key: nb.cluster }, out: nb }
+    live:
+      - id: asm-out
+        widget: Text
+        props:
+          body: |
+            Real output of `points.show()` after the assembler:
+            {=asm.out}
+      - id: cen-out
+        widget: Text
+        props:
+          body: |
+            `model.clusterCenters()`, one per line (cluster 0, 1, 2):
+            {=cen.out}
+      - id: prd-out
+        widget: Text
+        props:
+          body: |
+            `model.transform(points)`:
+            {=prd.out}
+    steps:
+      - tex: |
+          \anchor{assemble}{\text{features}_i = [\text{east}_i, \text{north}_i]}
+        say: Spark ML models read one vector column. The assembler builds it row by row.
+      - tex: |
+          \anchor{fit}{\text{model} = \text{KMeans}(k{=}3).\text{fit}(\text{points})} \;\Rightarrow\; \anchor{centers}{[c_0, c_1, c_2]}
+        say: '`fit` runs k-means on the features and keeps the centers. The real centers are (3, 9), (2, 2), (9, 7).'
+      - tex: |
+          \anchor{predict}{\text{prediction}_i = \arg\min_j d^2(x_i, c_j)}
+        say: '`transform` adds the number of the nearest center: trips 1–3 → 1, trips 4–6 → 2, trips 7–8 → 0.'
+    code:
+      lang: python
+      title: The lesson cells (real run)
+      source: |
+        """Cluster the eight pickups with Spark's KMeans (real cells km.assemble to km.predict3)."""
+        from pyspark.ml.feature import VectorAssembler
+        from pyspark.ml.clustering import KMeans
+        assembler = VectorAssembler(inputCols=['east_km', 'north_km'], outputCol='features')
+        points = assembler.transform(pickups)  # @a:assemble
+        model = KMeans(k=3, seed=1).fit(points)  # @a:fit
+        for c in model.clusterCenters():  # @a:centers
+            print(c)
+        model.transform(points).select('trip', 'features', 'prediction').show()  # @a:predict
+    extraCode:
+      - lang: python
+        title: "The notebook's cell: assembler and KMeans in one Pipeline"
+        source: |
+          kmeans = KMeans(k=8)
+          pipe = Pipeline(stages=[
+              VectorAssembler(inputCols=['pickup_longitude', 'pickup_latitude'],
+                              outputCol='features'),
+              kmeans
+          ])
+          model_trained = pipe.fit(df_taxi2)
+          df_predict = model_trained.transform(df_taxi2)
+    links:
+      - { anchor: assemble, label: 'VectorAssembler', say: 'Without a features column, KMeans has nothing to read.' }
+      - { anchor: fit, label: 'fit', say: 'An estimator learns; the result is a KMeansModel.' }
+      - { anchor: centers, label: 'clusterCenters()', say: 'One numpy array per cluster, in cluster-number order.' }
+      - { anchor: predict, label: 'transform → prediction', say: 'A cluster number from 0 to k − 1, only a name.' }
+    examples: [centers3, labels3]
+    pitfalls:
+      - 'Reading the cluster number as a rank. Seeds 1, 2 and 3 found the same three groups numbered differently.'
+      - '`KMeans(k=1)` is accepted when built but `fit` fails: "parameter k given invalid value 1".'
+      - "Calling `predict` or `fit_predict` as in scikit-learn. Spark's model has `transform`."
+    examTip: 'Defaults to remember: k = 2, maxIter = 20, initMode = k-means||, featuresCol = features, predictionCol = prediction.'
+    tryIt: [kmeans-api-code, kmeans-defaults, prediction-meaning]
+
+  # ================================================================== 3. training cost
+  - id: kmeans-cost
+    title: The training cost
+    skills: [training-cost]
+    summary: |
+      The [[training-cost]] adds every row's [[squared-distance]] to its own center. Spark reports it as
+      `model.summary.trainingCost`: 14.0 for the three lesson clusters. A [[local-optimum]] shows up as a higher
+      cost: the random start ended at 62.
+    keyFormula: '\text{cost} = \sum_i d^2(x_i, c_{\text{cluster}(x_i)})'
+    data: [pickups8]
+    derive:
+      - { fn: sparkRun, in: { which: k3 }, out: sk }
+      - { fn: kmeansCost, in: { points: '@pickups8', centers: '@sk.centers' }, out: kc }
+      - { fn: pointsView, in: { points: '@pickups8', labels: '@sk.labels' }, out: pv }
+      - { fn: realCell, in: { key: km.summary3 }, out: sm }
+    live:
+      - id: pts
+        widget: Matrix
+        props: { rows: '@pv.rows', cols: '@pv.cols', values: '@pv.values', rowHeader: trip, format: 0, title: "Spark's clusters (k = 3)" }
+      - id: sm-out
+        widget: Text
+        props:
+          body: |
+            Real output of `model.summary`:
+            {=sm.out}
+    steps:
+      - tex: |
+          \anchor{total}{\text{cost}} = \sum_i \anchor{term}{d^2(x_i, c_{\text{cluster}(x_i)})}
+        say: One squared distance per row, to the center of the row's own cluster.
+      - tex: |
+          \anchor{total}{ {=kc.cost} } = \anchor{term}{ {=kc.termsTex} }
+        say: 'Trip 3 contributes most (4): it sits farthest from its center (2, 2).'
+    code:
+      lang: python
+      source: |
+        def training_cost(points, centers, labels):
+            """Sum of squared distances from each point to its own center.
+
+            Args:
+                points: list of (east, north) pickups.
+                centers: the cluster centers.
+                labels: each point's cluster number.
+            Returns:
+                The training cost (Spark: model.summary.trainingCost).
+            Lecture: training_cost(pickups8, [(3, 9), (2, 2), (9, 7)], [1, 1, 1, 2, 2, 2, 0, 0]) == 14
+            """
+            total = 0  # @a:total
+            for p, l in zip(points, labels):
+                c = centers[l]
+                total += (p[0] - c[0]) ** 2 + (p[1] - c[1]) ** 2  # @a:term
+            return total
+    links:
+      - { anchor: total, label: 'the running total', say: 'Smaller means tighter clusters.' }
+      - { anchor: term, label: 'one squared distance', say: 'Always to the point''s own center.' }
+    trace: { fn: kmeansCost, in: { points: '@pickups8', centers: '@sk.centers' } }
+    examples: [cost3, cost-walk, cost2, random-cost]
+    pitfalls:
+      - Adding plain distances. The cost squares them, like the assignment step.
+      - Averaging. Spark's trainingCost is a sum, so it grows with the number of rows.
+      - Using the cost to choose k. It falls every time k grows (70.5, 14, 11, 10 for k = 2 to 5).
+    examTip: 'Same k, same data: the lower cost is the better clustering. Different k: compare silhouettes instead.'
+    tryIt: [cost-numeric, random-init]
+
+  # ================================================================== 4. silhouette
+  - id: silhouette-score
+    title: The silhouette, Spark's way
+    skills: [silhouette]
+    summary: |
+      For each row, a is the mean [[squared-distance]] to the rest of its cluster and b the mean to the nearest
+      other cluster; s = (b − a) / max(a, b). The [[evaluator]] averages s over all rows. Spark squares the
+      distances by default, which gives 0.8639 here; plain distances would give 0.6473.
+    keyFormula: 's(i) = \frac{b(i) - a(i)}{\max(a(i), b(i))}, \qquad \text{score} = \frac{1}{n}\sum_i s(i)'
+    data: [pickups8]
+    derive:
+      - { fn: sparkRun, in: { which: k3 }, out: sk }
+      - { fn: silhouette, in: { points: '@pickups8', labels: '@sk.labels' }, out: sil }
+      - { fn: pointsView, in: { points: '@pickups8', labels: '@sk.labels' }, out: pv }
+      - { fn: realCell, in: { key: ev.silhouette3 }, out: ev }
+    live:
+      - id: sheet
+        widget: Matrix
+        props: { rows: '@pv.rows', cols: '@pv.cols', values: '@pv.values', rowHeader: trip, format: 0, title: "Spark's clusters (k = 3)" }
+      - id: ev-out
+        widget: Text
+        props:
+          body: |
+            Real output of `ClusteringEvaluator().evaluate(pred)`:
+            {=ev.out}
+    steps:
+      - tex: |
+          \anchor{ab}{a(i) = \frac{1}{|C_i| - 1}\sum_{j \in C_i,\ j \ne i} d^2(x_i, x_j), \quad b(i) = \min_{C \ne C_i} \frac{1}{|C|}\sum_{j \in C} d^2(x_i, x_j)}
+        say: 'a leaves the row itself out, so it divides by the cluster size minus one. b takes the nearest other cluster.'
+      - tex: |
+          \anchor{s}{s(i) = \frac{b(i) - a(i)}{\max(a(i), b(i))}}
+        say: Near 1 when the row is much closer to its own cluster; 0 on a border; negative if another cluster is closer. A row alone in its cluster scores 0.
+      - tex: |
+          \anchor{loop}{\text{for each row } i}:\quad \anchor{mean}{\text{score} = \frac{1}{n}\sum_i s(i) = {=sil.mean|4}}
+        say: 'The real evaluator printed 0.8639279173797884: the same number, to 15 decimals.'
+    code:
+      lang: python
+      source: |
+        def silhouette(points, labels):
+            """Mean silhouette with squared distances (Spark's default).
+
+            Args:
+                points: list of (east, north) pickups.
+                labels: each point's cluster number.
+            Returns:
+                The average of s over all points.
+            Lecture: silhouette(pickups8, [1, 1, 1, 2, 2, 2, 0, 0]) == 0.8639 (4 dp)
+            """
+            scores = []
+            for i, p in enumerate(points):  # @a:loop
+                # @a ab
+                d2 = [(p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2 for q in points]
+                own = [d for j, d in enumerate(d2) if labels[j] == labels[i] and j != i]
+                if not own:
+                    scores.append(0.0)
+                    continue
+                a = sum(own) / len(own)
+                b = min(sum(d for j, d in enumerate(d2) if labels[j] == c) / labels.count(c)
+                        for c in set(labels) if c != labels[i])
+                # @end
+                scores.append((b - a) / max(a, b))  # @a:s
+            return sum(scores) / len(scores)  # @a:mean
+    extraCode:
+      - lang: python
+        title: The Spark cell (real run ev.silhouette3)
+        source: |
+          from pyspark.ml.evaluation import ClusteringEvaluator
+          evaluator = ClusteringEvaluator()   # metricName='silhouette', distanceMeasure='squaredEuclidean'
+          evaluator.evaluate(pred)            # 0.8639279173797884
+    links:
+      - { anchor: loop, label: 'every row', say: 'Each row gets its own score.' }
+      - { anchor: ab, label: 'a and b', say: 'Average squared distances: own cluster (without the row) and nearest other cluster.' }
+      - { anchor: s, label: 's(i)', say: 'Between −1 and 1.' }
+      - { anchor: mean, label: 'the score', say: 'What evaluator.evaluate returns.' }
+    trace: { fn: silhouette, in: { points: '@pickups8', labels: '@sk.labels' } }
+    examples: [sil3, sil3-trip1, sil3-lowest, sil3-euclid]
+    pitfalls:
+      - Plain (square-rooted) distances. Spark's default is squaredEuclidean; on these points that is 0.8639, not 0.6473.
+      - Counting the row itself in a (dividing by the full cluster size).
+      - Using the farthest other cluster for b. b is the nearest one.
+    examTip: '`ClusteringEvaluator().isLargerBetter()` is True: a higher silhouette is better.'
+    tryIt: [sil-numeric, sil-handcalc, sil-squared]
+
+  # ================================================================== 5. choosing k
+  - id: choose-k
+    title: Choosing k with the silhouette
+    skills: [choose-k]
+    beyondSlides: true
+    summary: |
+      k is a [[hyperparameter]]: fit once per k, score each with the [[silhouette]], keep the largest. On the lesson
+      pickups the real sweep peaks at k = 3 (0.8639), while the [[training-cost]] keeps falling.
+    keyFormula: 'k^* = \arg\max_k \text{silhouette}(k)'
+    derive:
+      - { fn: kSweep, in: {}, out: ks }
+      - { fn: pickBest, in: { metrics: '@ks.sil', largerBetter: true, values: '@ks.ks', labels: [k2, k3, k4, k5] }, out: pb }
+      - { fn: realCell, in: { key: ev.choose_k }, out: sw }
+    live:
+      - id: metrics
+        widget: Matrix
+        props: { rows: '@pb.rows', cols: [silhouette], values: '@pb.values', format: 4, rowHeader: k, title: 'Real silhouettes, k = 2 to 5' }
+      - id: curves
+        widget: Chart
+        props: { kind: line, series: '@ks.silSeries', xLabel: k, yLabel: silhouette }
+    steps:
+      - tex: |
+          \anchor{start}{k^* = 2}
+        say: Start with the first k as the best so far.
+      - tex: |
+          \anchor{compare}{\text{if } s_k > s_{k^*}:\ k^* = k}
+        say: Larger is better, so a larger silhouette replaces the best.
+      - tex: |
+          \anchor{result}{k^* = {=pb.bestValue}}
+        say: The real sweep keeps k = 3, the three groups you can see on the map.
+    code:
+      lang: python
+      source: |
+        def best_k(ks, scores):
+            """The k with the largest silhouette (the first one on a tie).
+
+            Args:
+                ks: the k values tried, e.g. [2, 3, 4, 5].
+                scores: their silhouettes, in the same order.
+            Returns:
+                The best k.
+            Lecture: best_k([2, 3, 4, 5], [0.5766, 0.8639, 0.6674, 0.5174]) == 3
+            """
+            best = 0  # @a:start
+            for i in range(1, len(ks)):
+                if scores[i] > scores[best]:  # @a:compare
+                    best = i
+            return ks[best]  # @a:result
+    extraCode:
+      - lang: python
+        title: The sweep in Spark (real run ev.choose_k)
+        source: |
+          for k in [2, 3, 4, 5]:
+              m = KMeans(k=k, seed=1).fit(points)
+              sil = evaluator.evaluate(m.transform(points))
+              print(k, round(sil, 4), m.summary.trainingCost)
+    links:
+      - { anchor: start, label: 'first guess', say: 'k = 2 scores 0.5766.' }
+      - { anchor: compare, label: 'keep the larger', say: 'isLargerBetter is True for the silhouette.' }
+      - { anchor: result, label: 'the pick', say: 'k = 4 and 5 split a real group, so their scores drop.' }
+    trace: { fn: pickBest, in: { metrics: '@ks.sil', largerBetter: true, values: '@ks.ks', labels: [k2, k3, k4, k5] } }
+    examples: [ksweep-best]
+    pitfalls:
+      - Picking the smallest training cost. It always rewards the largest k.
+      - Scoring a single cluster. The evaluator needs at least two predicted clusters, or it fails with "Number of clusters must be greater than one".
+    examTip: The notebook does this sweep with CrossValidator, which also averages over folds.
+    tryIt: [choose-k-mcq, explain-choose-k, one-cluster-error]
+
+  # ================================================================== 6. grid size
+  - id: grid-size
+    title: ParamGridBuilder and the grid size
+    skills: [param-grid]
+    summary: |
+      A [[param-grid]] lists every combination of the values you add: 3 values of k × 2 of maxIter = 6 parameter
+      maps. `build()` returns them as a list, the first added parameter changing slowest. Each `addGrid` names a
+      parameter of the very stage the [[pipeline]] holds.
+    keyFormula: 'G = \prod_p n_p'
+    derive:
+      - { fn: gridEnumerate, in: { params: [{ name: k, values: [2, 4, 8] }, { name: maxIter, values: [5, 20] }] }, out: g }
+      - { fn: realCell, in: { key: cv.grid2 }, out: rg }
+    live:
+      - id: maps
+        widget: Matrix
+        props: { rows: '@g.rows', cols: '@g.cols', values: '@g.values', format: 0, rowHeader: map, title: 'The parameter maps, in build() order' }
+      - id: rg-out
+        widget: Text
+        props:
+          body: |
+            Real output:
+            {=rg.out}
+    steps:
+      - tex: |
+          \anchor{add}{\text{addGrid}(p, [v_1, \dots, v_{n_p}])} \text{ for each parameter } p
+        say: '$n_p$ is how many values parameter p gets: 3 for k, 2 for maxIter.'
+      - tex: |
+          \anchor{build}{G = \prod_p n_p = 3 \times 2 = {=g.size}}
+        say: '$\prod$ means "multiply them all". Every k is paired with every maxIter.'
+    code:
+      lang: python
+      title: The real cell cv.grid2
+      source: |
+        """Build the 3 x 2 grid over the KMeans stage's k and maxIter."""
+        from pyspark.ml.tuning import ParamGridBuilder
+        grid2 = (ParamGridBuilder()
+                    .addGrid(kmeans.k, [2, 4, 8])  # @a:add
+                    .addGrid(kmeans.maxIter, [5, 20])  # @a:add
+                    .build())  # @a:build
+        print(len(grid2))
+        for m in grid2:
+            print({p.name: v for p, v in m.items()})
+    extraCode:
+      - lang: python
+        title: "The notebook's grid (3 maps)"
+        source: |
+          paramGrid = (ParamGridBuilder()
+                          .addGrid(kmeans.k, [2, 4, 8])
+                          .build())
+    links:
+      - { anchor: add, label: 'addGrid', say: 'Use kmeans.k, the parameter of the stage inside pipe.' }
+      - { anchor: build, label: 'build()', say: 'Without it you pass the builder, and CrossValidator fails with a TypeError.' }
+    trace: { fn: gridEnumerate, in: { params: [{ name: k, values: [2, 4, 8] }, { name: maxIter, values: [5, 20] }] } }
+    examples: [grid-6]
+    pitfalls:
+      - Adding the value counts (3 + 2 = 5) instead of multiplying (3 × 2 = 6).
+      - "`addGrid(KMeans().k, …)`: a new KMeans's k is not the pipeline stage's k. The real run scored k = 8 three times (all 0.5485)."
+      - "Forgetting `.build()`: `TypeError: object of type 'ParamGridBuilder' has no len()`."
+    examTip: Grid size grows fast. Three parameters with 4 values each is already 64 maps, each fitted once per fold.
+    tryIt: [grid-size, grid-code, grid-traps]
+
+  # ================================================================== 7. CrossValidator fit count
+  - id: cv-fits
+    title: What CrossValidator fits
+    skills: [cross-validator]
+    summary: |
+      [[cross-validation]] with F [[fold|folds]] trains every one of the G maps once per fold and scores it on the
+      held-out fold: F × G fits and scores. [[avg-metrics]] averages each map's scores. Then the best map is
+      refit on all rows as the [[best-model]]: F × G + 1 fits. The real count: 10.
+    keyFormula: '\text{fits} = F \cdot G + 1, \qquad \text{scores} = F \cdot G'
+    state: { folds: 3, gridSize: 3 }
+    derive:
+      - { fn: tuneCount, in: { method: cv, folds: '@folds', gridSize: '@gridSize' }, out: t }
+      - { fn: realCell, in: { key: cv.count }, out: cc }
+    live:
+      - id: plan
+        widget: Readout
+        props:
+          items:
+            - { label: 'Rounds (folds)', value: '@t.rounds' }
+            - { label: 'Models trained and scored', value: '@t.evals' }
+            - { label: 'Fits in all', value: '@t.fits', tone: accent }
+      - id: cc-out
+        widget: Text
+        props:
+          body: |
+            Real count with a fit-counting KMeans (3 folds, k in [2, 4, 8]):
+            {=cc.out}
+    steps:
+      - tex: |
+          \anchor{rounds}{F} \text{ rounds: each fold is the validation set once}
+        say: F is numFolds (3 by default). In each round the other F − 1 folds are the training set.
+      - tex: |
+          \anchor{evals}{F \cdot G} \text{ models, each scored once}
+        say: Every map is trained in every round, so the evaluator runs F × G times.
+      - tex: |
+          \anchor{refit}{\text{fits} = F \cdot G + 1} = {=folds} \times {=gridSize} + 1 = {=t.fits}
+        say: The +1 is the best map refit on all rows. The real list of fitted k was 2, 4, 8, 2, 4, 8, 2, 4, 8, 4.
+    code:
+      lang: python
+      source: |
+        def cross_validate(folds, grid, fit, score):
+            """CrossValidator's loop, fold by fold (larger score = better here).
+
+            Args:
+                folds: the rows cut into F lists.
+                grid: the G parameter maps.
+                fit, score: train a model; score it on rows.
+            Returns:
+                (best model refit on all rows, average score per map, number of fits).
+            Lecture: 3 folds x 3 maps -> 10 fits.
+            """
+            avg = [0.0] * len(grid)
+            fits = 0
+            for f in range(len(folds)):  # @a:rounds
+                train = [r for g, fold in enumerate(folds) if g != f for r in fold]
+                for i, params in enumerate(grid):
+                    model = fit(train, params)
+                    fits += 1
+                    avg[i] += score(model, folds[f]) / len(folds)  # @a:evals
+            best = avg.index(max(avg))
+            final = fit([r for fold in folds for r in fold], grid[best])  # @a:refit
+            return final, avg, fits + 1
+    extraCode:
+      - lang: python
+        title: "The notebook's cell"
+        source: |
+          from pyspark.ml.tuning import CrossValidator, ParamGridBuilder
+
+          paramGrid = (ParamGridBuilder()
+                          .addGrid(kmeans.k, [2, 4, 8])
+                          .build())
+
+          cv = CrossValidator(estimator=pipe,
+                              estimatorParamMaps=paramGrid,
+                              evaluator=evaluator)
+          cv_trained = cv.fit(df_taxi2)
+    links:
+      - { anchor: rounds, label: 'one round per fold', say: 'numFolds defaults to 3.' }
+      - { anchor: evals, label: 'F × G scores', say: 'Averaged per map into avgMetrics.' }
+      - { anchor: refit, label: 'the +1', say: 'bestModel: a fresh fit on all rows.' }
+    trace: { fn: tuneCount, in: { method: cv, folds: '@folds', gridSize: '@gridSize' } }
+    examples: [fits-cv, fits-cv-logic, fit-order, fits-cv-grid2, fits-cv-grid2-real, fits-cv5, fits-cv5-real, cv-best]
+    pitfalls:
+      - Forgetting the refit (+1).
+      - Using F − 1 rounds. Each fold is held out once, so there are F rounds of F − 1 training folds.
+      - Expecting bestModel to be a fold model. It is refit on all rows.
+    examTip: 'Read the result with `cv_trained.avgMetrics` (one per map, grid order) and `cv_trained.bestModel`.'
+    tryIt: [cv-fits, cv-evals, cv-code]
+
+  # ================================================================== 8. TrainValidationSplit
+  - id: tvs-fits
+    title: TrainValidationSplit splits once
+    skills: [train-validation-split]
+    beyondSlides: true
+    summary: |
+      [[train-validation-split]] cuts the rows once: trainRatio (0.75 by default) to train, the rest as the
+      [[validation-set]]. Each of the G maps is fitted and scored once, then the best is refit: G + 1 fits. Cheaper
+      than cross-validation, but one split can mislead on small data.
+    keyFormula: '\text{fits} = G + 1, \qquad \text{scores} = G'
+    state: { gridSize: 3 }
+    derive:
+      - { fn: tuneCount, in: { method: tvs, gridSize: '@gridSize' }, out: t }
+      - { fn: realCell, in: { key: tvs.count_reg }, out: tc }
+    live:
+      - id: plan
+        widget: Readout
+        props:
+          items:
+            - { label: 'Rounds (splits)', value: '@t.rounds' }
+            - { label: 'Models trained and scored', value: '@t.evals' }
+            - { label: 'Fits in all', value: '@t.fits', tone: accent }
+      - id: tc-out
+        widget: Text
+        props:
+          body: |
+            Real count with a fit-counting LinearRegression (regParam in [0.0, 1.0, 10.0]):
+            {=tc.out}
+    steps:
+      - tex: |
+          \anchor{rounds}{1} \text{ split: trainRatio to train, the rest to validate}
+        say: One random split, not several folds.
+      - tex: |
+          \anchor{evals}{G} \text{ models, each scored once on the validation part}
+        say: The scores are kept as validationMetrics.
+      - tex: |
+          \anchor{refit}{\text{fits} = G + 1} = {=gridSize} + 1 = {=t.fits}
+        say: Then the best map is refit on all rows, just like CrossValidator.
+    code:
+      lang: python
+      source: |
+        def train_validation_split(rows, grid, fit, score, train_ratio=0.75):
+            """TrainValidationSplit's loop (smaller score = better here, e.g. RMSE).
+
+            Spark splits at random; a plain slice keeps the sketch short.
+            Args:
+                rows: all rows. grid: the G parameter maps. fit, score: as in cross_validate.
+            Returns:
+                (best model refit on all rows, score per map, number of fits).
+            Lecture: 3 maps -> 4 fits.
+            """
+            cut = int(len(rows) * train_ratio)
+            train, valid = rows[:cut], rows[cut:]  # @a:rounds
+            metrics = []
+            for params in grid:
+                model = fit(train, params)
+                metrics.append(score(model, valid))  # @a:evals
+            best = metrics.index(min(metrics))
+            final = fit(rows, grid[best])  # @a:refit
+            return final, metrics, len(grid) + 1
+    extraCode:
+      - lang: python
+        title: The Spark cell (real run tvs.reg)
+        source: |
+          from pyspark.ml.tuning import TrainValidationSplit
+          tvs = TrainValidationSplit(estimator=reg_pipe, estimatorParamMaps=reg_grid,
+                                     evaluator=rmse, trainRatio=0.75, seed=42)
+          tvs_trained = tvs.fit(trips)
+          print(tvs_trained.validationMetrics)
+    links:
+      - { anchor: rounds, label: 'one split', say: 'trainRatio defaults to 0.75.' }
+      - { anchor: evals, label: 'G scores', say: 'validationMetrics, one per map.' }
+      - { anchor: refit, label: 'the +1', say: 'bestModel, refit on all rows.' }
+    trace: { fn: tuneCount, in: { method: tvs, gridSize: '@gridSize' } }
+    examples: [fits-tvs, fits-tvs-real, tvs-best]
+    pitfalls:
+      - Multiplying by a number of folds. TrainValidationSplit has none.
+      - Trusting one split on small data. On the 24 pickups its pick was k = 2, 4 or 8 depending only on the seed.
+    examTip: Same grid, TrainValidationSplit fits G + 1 models; 3-fold CrossValidator fits 3G + 1.
+    tryIt: [tvs-fits, tvs-code, tvs-vs-cv]
+
+  # ================================================================== 9. picking the best
+  - id: pick-best
+    title: Largest or smallest? The evaluator decides
+    skills: [evaluator-choice]
+    beyondSlides: true
+    summary: |
+      Tuners keep the map whose average score is best, and [[is-larger-better]] says what best means: the largest
+      [[silhouette]] or R², the smallest [[rmse]]. On the taxi trips, RMSE averages of 1.63, 1.99 and 5.66 make
+      regParam 0.0 the pick.
+    keyFormula: 'i^* = \begin{cases} \arg\max_i m_i & \text{if isLargerBetter} \\ \arg\min_i m_i & \text{otherwise} \end{cases}'
+    state: { dir: 'no' }
+    derive:
+      - { fn: realMetrics, in: { key: reg.cv, line: 0 }, out: rm }
+      - { fn: pickBest, in: { metrics: '@rm.metrics', largerBetter: '@dir', values: ['0.0', '1.0', '10.0'], labels: [reg0, reg1, reg10] }, out: pb }
+      - { fn: realCell, in: { key: reg.larger }, out: lb }
+    live:
+      - id: metrics
+        widget: Matrix
+        props: { rows: '@pb.rows', cols: [rmse], values: '@pb.values', format: 4, rowHeader: regParam, title: 'Real avgMetrics (reg0 = 0.0, reg1 = 1.0, reg10 = 10.0)' }
+      - id: dir-pick
+        widget: Choice
+        props: { label: 'isLargerBetter', options: [{ value: 'no', label: 'False (rmse)' }, { value: 'yes', label: 'True (if it were a score)' }] }
+        bind: { value: dir }
+      - id: lb-out
+        widget: Text
+        props:
+          body: |
+            Real output:
+            {=lb.out}
+    steps:
+      - tex: |
+          \anchor{start}{\text{best} = m_0}
+        say: '$m_i$ is the average score of map i, in grid order.'
+      - tex: |
+          \anchor{compare}{\text{better} = \begin{cases} m_i > m_{\text{best}} & \text{if isLargerBetter} \\ m_i < m_{\text{best}} & \text{otherwise} \end{cases}}
+        say: One question to the evaluator decides the comparison.
+      - tex: |
+          \anchor{result}{\text{pick} = \text{regParam } {=pb.bestValue}}
+        say: 'With False (the truth for RMSE) the pick is 0.0, as in the real bestModel. Flip it to see the wrong pick.'
+    code:
+      lang: python
+      source: |
+        def pick_best(metrics, larger_is_better):
+            """Index of the best average score (the first one on a tie).
+
+            Args:
+                metrics: avgMetrics or validationMetrics, in grid order.
+                larger_is_better: evaluator.isLargerBetter().
+            Returns:
+                The index of the chosen parameter map.
+            Lecture: pick_best([1.6257, 1.9899, 5.6584], False) == 0
+            """
+            best = 0  # @a:start
+            for i in range(1, len(metrics)):
+                if larger_is_better:
+                    better = metrics[i] > metrics[best]  # @a:compare
+                else:
+                    better = metrics[i] < metrics[best]  # @a:compare
+                if better:
+                    best = i
+            return best  # @a:result
+    extraCode:
+      - lang: python
+        title: Tuning with RMSE (real run reg.cv)
+        source: |
+          reg_grid = ParamGridBuilder().addGrid(lr.regParam, [0.0, 1.0, 10.0]).build()
+          rmse = RegressionEvaluator(labelCol='fare_amount', metricName='rmse')
+          reg_cv = CrossValidator(estimator=reg_pipe, estimatorParamMaps=reg_grid,
+                                  evaluator=rmse, numFolds=3, seed=42).fit(trips)
+          print(reg_cv.avgMetrics)
+    links:
+      - { anchor: start, label: 'first map', say: 'The first map wins a tie.' }
+      - { anchor: compare, label: 'the comparison', say: 'isLargerBetter() picks > or <.' }
+      - { anchor: result, label: 'the pick', say: 'Spark refits this map as bestModel.' }
+    trace: { fn: pickBest, in: { metrics: '@rm.metrics', largerBetter: '@dir', values: ['0.0', '1.0', '10.0'], labels: [reg0, reg1, reg10] } }
+    examples: [reg-best, r2-best, tvs-best, pick-rmse-wrong-way]
+    pitfalls:
+      - Taking the largest RMSE. With the wrong direction the real averages would pick regParam 10.0, the worst model.
+      - Assuming every metric is larger-is-better. Errors (RMSE, MAE) are smaller-is-better.
+    examTip: 'Ask the evaluator: `evaluator.isLargerBetter()`.'
+    tryIt: [pick-best, larger-better-match, direction-two-tier]

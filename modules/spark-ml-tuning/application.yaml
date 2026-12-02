@@ -1,0 +1,243 @@
+intro: |
+  A taxi company wants a few pickup hubs to park idle cars near. That is the notebook's own task: cluster pickup
+  coordinates with KMeans in a Pipeline, score it with the silhouette, then let CrossValidator choose k. Every
+  output below is a real run of the notebook's cells on 24 made-up pickups around four New York hubs.
+case:
+  id: hubs
+  title: Where should idle taxis wait?
+  story: |
+    The dispatcher has a morning of pickups (24 rows in the shape of the January 2016 yellow-taxi file). The
+    notebook's first try uses k = 8. Your job: judge that, tune k the way the notebook does, and catch the traps a
+    teammate falls into.
+  data: [pickups24]
+  derive:
+    - { fn: realCell, in: { key: nb.cluster }, out: c1 }
+    - { fn: realCells, in: { keys: [nb.sizes8] }, out: c2 }
+    - { fn: realCell, in: { key: nb.cv }, out: c3 }
+    - { fn: realCells, in: { keys: [cv.count] }, out: c3b }
+    - { fn: realCells, in: { keys: [cv.avg] }, out: c4 }
+    - { fn: realCells, in: { keys: [cv.best, cv.transform] }, out: c4b }
+    - { fn: realCells, in: { keys: [cv.wrong_parent] }, out: c5 }
+    - { fn: realCells, in: { keys: [tvs.seed_search] }, out: c6 }
+  cells:
+    - id: read
+      title: The notebook's clustering cell
+      say: |
+        The cell reads the file, casts the two coordinates to `float`, assembles them into `features`, fits a
+        Pipeline with `KMeans(k=8)` and prints the silhouette. Look at the `features` column.
+      stage:
+        - id: c1-code
+          widget: Code
+          props: { source: '@c1.code', lang: python }
+        - id: c1-out
+          widget: Text
+          props: { body: '@c1.out' }
+      decision:
+        type: mcq
+        prompt: 'The first pickup is at longitude −73.9871, but `features` shows −73.987098693847… Why?'
+        options:
+          - "`astype('float')` stores a 32-bit number, which cannot hold −73.9871 exactly"
+          - KMeans moved the point toward its center before printing
+          - VectorAssembler adds a little random noise to every feature
+          - The CSV file stores the coordinate with eleven decimals
+        answer: 0
+        optionFeedback:
+          '1': '`features` is built before KMeans; transform only adds `prediction`.'
+          '2': 'VectorAssembler copies values; it adds nothing.'
+          '3': 'The file holds −73.9871; the extra digits come from the cast.'
+        model: |
+          A 32-bit float keeps about 7 significant digits, so −73.9871 becomes the nearest float, −73.98709869…
+          For clustering this tiny change does not matter, but it explains the printout.
+    - id: k8
+      title: Is k = 8 any good?
+      say: |
+        The silhouette is 0.548. Here are the sizes of the eight clusters Spark found. Remember the data has four
+        hubs of six pickups each.
+      stage:
+        - id: c2-out
+          widget: Text
+          props: { body: '@c2.md' }
+      decision:
+        type: mcq
+        prompt: What do the sizes and the score say about k = 8?
+        options:
+          - It splits the hubs into small pieces, so rows sit close to neighbouring clusters
+          - It is ideal, because more clusters always mean a better silhouette
+          - It merges hubs, so some clusters must be much bigger than six
+          - It cannot be judged without the training cost
+        answer: 0
+        optionFeedback:
+          '1': 'The silhouette does not grow with k; splitting a real group lowers it.'
+          '2': 'No size is above six; the hubs were split, not merged.'
+          '3': 'The cost always falls as k grows, so it cannot judge k; the silhouette can.'
+        model: |
+          Sizes like 1, 2 and 3 mean each hub of six was cut up. Rows then have a near neighbour in another cluster,
+          so b is small and the silhouette (0.548) is mediocre. Fewer clusters should do better.
+    - id: grid
+      title: The tuning cell
+      say: |
+        The notebook now builds a grid over `kmeans.k` with the values 2, 4 and 8 and passes the whole pipeline to
+        `CrossValidator` with the same evaluator and the default number of folds.
+      stage:
+        - id: c3-code
+          widget: Code
+          props: { source: '@c3.code', lang: python }
+        - id: c3-count
+          widget: Text
+          hidden: true
+          props: { body: '@c3b.md' }
+      decision:
+        type: mcq
+        prompt: How many times does `cv.fit(df_taxi2)` fit the KMeans stage?
+        options: ['10', '9', '3', '4']
+        answer: 0
+        optionFeedback:
+          '1': '3 folds × 3 values = 9 fold fits, but the best k is then refit on all rows.'
+          '2': 'Each value is fitted once per fold, not once in all.'
+          '3': 'That is TrainValidationSplit (3 + 1). CrossValidator has 3 folds.'
+        model: |
+          numFolds defaults to 3 and the grid has 3 maps: 3 × 3 = 9 fold fits, plus 1 refit = 10. The counting run
+          (shown after you answer) recorded exactly that, the last fit with k = 4.
+    - id: avg
+      title: Reading avgMetrics
+      say: |
+        `cv_trained.avgMetrics` holds one average silhouette per map, in grid order (k = 2, 4, 8).
+      stage:
+        - id: c4-out
+          widget: Text
+          props: { body: '@c4.md' }
+        - id: c4-best
+          widget: Text
+          hidden: true
+          props: { body: '@c4b.md' }
+      decision:
+        type: mcq
+        prompt: Which k becomes the bestModel, and why?
+        options:
+          - k = 4, the largest average, because the silhouette is larger-is-better
+          - k = 8, the last value in the grid
+          - k = 2, the smallest average, because smaller scores mean tighter clusters
+          - k = 4, but only after you refit it yourself
+        answer: 0
+        optionFeedback:
+          '1': 'Grid order does not matter; the best average wins.'
+          '2': 'That rule is for errors such as RMSE. ClusteringEvaluator.isLargerBetter() is True.'
+          '3': 'CrossValidator already refits the best map on all rows; bestModel is ready.'
+        model: |
+          0.9492 for k = 4 is the largest, and the silhouette is larger-is-better, so k = 4 is refit on all 24 rows:
+          four clusters of six, exactly the four hubs. `cv_trained.transform` uses it.
+    - id: trap
+      title: A teammate's tuning run
+      say: |
+        A teammate wrote `other = KMeans()` and built the grid on `other.k`, then tuned the same `pipe`. Their
+        output is below.
+      stage:
+        - id: c5-out
+          widget: Text
+          props: { body: '@c5.md' }
+      decision:
+        type: mcq
+        prompt: What went wrong?
+        options:
+          - "The grid's k belongs to `other`, not to the stage in `pipe`, so every fit used the stage's k = 8"
+          - Cross-validation always gives equal averages on small data
+          - "The grid was never built, so CrossValidator used the default k = 2"
+          - The evaluator ignored the prediction column
+        answer: 0
+        optionFeedback:
+          '1': 'The notebook''s run on the same data gave three different averages.'
+          '2': 'A missing build() raises a TypeError; and best k = 8, not 2.'
+          '3': 'The averages equal the k = 8 score, so the evaluator did read predictions.'
+        model: |
+          Parameter maps are keyed by one object's parameter. Spark ignores a param of another estimator, so all
+          three maps produced the same k = 8 model (0.5485 each). Use `kmeans.k`, the stage inside the pipeline.
+    - id: one-split
+      title: Could one split do?
+      say: |
+        To save time the teammate tries `TrainValidationSplit(trainRatio=0.75)` with the same grid and twelve
+        different seeds.
+      stage:
+        - id: c6-out
+          widget: Text
+          props: { body: '@c6.md' }
+      decision:
+        type: mcq
+        prompt: What should the dispatcher take from this?
+        options:
+          - On 24 rows one split is too noisy; keep the 3-fold result (k = 4)
+          - Pick k = 2, because most seeds chose it
+          - Use seed 10, because it gave the highest single score
+          - TrainValidationSplit is broken and should never be used
+        answer: 0
+        optionFeedback:
+          '1': 'A vote over noisy splits is still noisy, and k = 2 merges real hubs.'
+          '2': 'Choosing the seed that looks best is tuning on luck.'
+          '3': 'It is fine on big data, where one large validation part gives a steady score.'
+        model: |
+          Six validation rows decide each TVS score, so the pick swings between k = 2, 4 and 8, and some splits even
+          leave one cluster (an error). Cross-validation averages three folds and found the four hubs.
+    - id: full-file
+      title: On the full file
+      say: |
+        On the real 10,000-row file the team wants k in [2, 3, …, 10] (9 values) and maxIter in [10, 20], with 3-fold
+        CrossValidator.
+      decision:
+        type: mcq
+        prompt: How many KMeans fits will that run?
+        options: ['55', '54', '19', '33']
+        answer: 0
+        optionFeedback:
+          '1': 'You left out the refit of the best map.'
+          '2': 'That is 18 maps + 1 with no folds. CrossValidator fits every map once per fold: 3 × 18 + 1.'
+          '3': 'You added the counts (9 + 2 = 11) and left out the refit. The grid has 9 × 2 = 18 maps.'
+        model: |
+          Grid 9 × 2 = 18 maps; 3 folds × 18 = 54 fold fits; plus 1 refit = 55. Each fit is a Spark job over the
+          training folds, so caching the DataFrame first (the notebook calls `.cache()`) avoids rereading the file 55
+          times.
+atScale:
+  title: Tuning on a cluster
+  body: |
+    Every fit in a tuning run is a full distributed KMeans job, so cost grows with folds × grid. Ways to keep it
+    manageable:
+
+    - **Cache** the input once (`df.cache()`), as the notebook does; otherwise every fit rereads the file.
+    - **`parallelism`** fits several maps at the same time. The real run with `parallelism=3` gave the same
+      avgMetrics as the default 1; it only changes the wall-clock time.
+    - **TrainValidationSplit** fits G + 1 models instead of F × G + 1, fine when the validation part is large.
+    - **`collectSubModels=True`** keeps all F × G fold models in memory (3 × 3 here); leave it off unless you need them.
+    - Keep grids small and coarse first (k in [2, 4, 8, 16]), then refine around the winner.
+
+    The notebook's other tuning section (distributed scikit-learn with joblib) is a different tool, covered in its
+    own module.
+  code:
+    - lang: python
+      title: A leaner tuning run
+      source: |
+        df_taxi2 = df_taxi2.cache()
+        grid = ParamGridBuilder().addGrid(kmeans.k, [2, 4, 8, 16]).build()
+        cv = CrossValidator(estimator=pipe, estimatorParamMaps=grid,
+                            evaluator=ClusteringEvaluator(),
+                            numFolds=3, parallelism=4, seed=42)
+        best = cv.fit(df_taxi2).bestModel
+tradeoffs:
+  title: Ways to pick a hyperparameter
+  columns: [Method, Fits for G maps, Strength, Weakness]
+  rows:
+    - ['Manual loop + evaluator', 'G (you refit yourself)', 'Simple, shows every score', 'Scores on the training rows unless you split yourself']
+    - ['TrainValidationSplit', 'G + 1', 'Cheap; one validation score per map', 'One split: noisy on small data']
+    - ['CrossValidator (F folds)', 'F × G + 1', 'Averages F scores per map; steadier', 'F times the work of one split']
+connections:
+  - module: spark-df-basics
+    note: The DataFrame, `cache()` and lazy jobs behind every fit come from there.
+  - module: spark-sql-udf
+    note: The same 12 taxi trips are the regression example in the evaluator-direction lesson.
+explainBack:
+  prompt: |
+    Explain to a teammate how the notebook chooses k: what KMeans and the silhouette do, what the grid holds, how
+    many models CrossValidator fits and why, and how it decides which average is best.
+  rubric:
+    - K-means assigns rows to the nearest center and moves centers to the mean until stable
+    - The silhouette compares distance to the own cluster with the nearest other cluster (squared, in Spark)
+    - The grid holds every combination of the listed values
+    - CrossValidator fits folds × grid models plus one refit of the best
+    - isLargerBetter decides max or min (True for the silhouette)

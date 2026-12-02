@@ -1,0 +1,1172 @@
+templates:
+  # ================================================================== k-means by hand (kmeans-steps)
+  - id: d2-numeric
+    type: numeric
+    skills: [kmeans-steps]
+    difficulty: 1
+    tags: [math]
+    generator: assignQ
+    lessonRef: { tab: math-code, id: lloyd-step }
+    prompt: |
+      A point sits at $({=px}, {=py})$. The centers are:
+
+      {=centersMd}
+
+      What is the [[squared-distance|squared distance]] from the point to center c{=target}?
+    answer: { var: d2target, tol: 0.01 }
+    hints:
+      - Find the gap in x and the gap in y between the point and that center.
+      - Square each gap, then add. Do not take a square root.
+    explanation: |
+      $d^2 = ({=px} - x_c)^2 + ({=py} - y_c)^2 = {=d2target}$ for c{=target}. All squared distances: {=dsText}.
+
+  - id: assign-cluster
+    type: mcq
+    skills: [kmeans-steps]
+    difficulty: 1
+    tags: [math]
+    generator: assignQ
+    shuffle: false
+    lessonRef: { tab: math-code, id: lloyd-step }
+    prompt: |
+      In the [[assignment-step]], which cluster does the point $({=px}, {=py})$ join? The centers are:
+
+      {=centersMd}
+    hints:
+      - Work out the squared distance to every center.
+      - The smallest squared distance wins.
+    explanation: |
+      Squared distances: {=dsText}. The smallest is to c{=cluster}, so the point joins **cluster {=cluster}**.
+
+  - id: update-numeric
+    type: numeric
+    skills: [kmeans-steps]
+    difficulty: 2
+    tags: [math]
+    generator: updateQ
+    lessonRef: { tab: math-code, id: lloyd-step }
+    prompt: |
+      After the [[assignment-step]], these {=n} points belong to one cluster. Its center was at
+      $({=oldX}, {=oldY})$.
+
+      {=ptsMd}
+
+      In the [[kmeans-update]], what is the new center's **x** coordinate? Give it to 2 decimal places.
+    answer: { var: newX, tol: 0.006 }
+    hints:
+      - The old center plays no part in the new position.
+      - Add the x values of the assigned points and divide by how many there are.
+    explanation: |
+      $x = {=sumX} / {=n} = {=newX|2}$ (and $y = {=sumY} / {=n} = {=newY|2}$). The center jumps straight to the
+      mean of its points.
+
+  - id: centers-handcalc
+    type: hand-calc
+    skills: [kmeans-steps]
+    difficulty: 2
+    tags: [math]
+    generator: updateQ
+    lessonRef: { tab: math-code, id: lloyd-step }
+    prompt: |
+      These {=n} points were assigned to one cluster (its old center was $({=oldX}, {=oldY})$):
+
+      {=ptsMd}
+
+      Do the [[kmeans-update]] step by step.
+    steps:
+      - prompt: Add the x coordinates of the assigned points.
+        answer: { var: sumX, tol: 0.01 }
+        hint: Only the points in the table, not the old center.
+      - prompt: The new center's x coordinate, to 2 decimal places.
+        answer: { var: newX, tol: 0.006 }
+        misconceptions:
+          - { var: withOld, feedback: 'You counted the old center as a point. Use the assigned points only.' }
+          - { var: med, feedback: 'That is the median. The update uses the mean.' }
+        hint: Divide the sum by the number of points.
+      - prompt: The new center's y coordinate, to 2 decimal places.
+        answer: { var: newY, tol: 0.006 }
+        hint: Same as x, with the y column.
+    hints:
+      - The new center is the average of the cluster's points.
+    explanation: |
+      $x = {=sumX}/{=n} = {=newX|2}$, $y = {=sumY}/{=n} = {=newY|2}$.
+
+  - id: lloyd-order
+    type: order
+    skills: [kmeans-steps]
+    difficulty: 1
+    tags: [intuition]
+    lessonRef: { tab: intuition, id: groups-by-hand }
+    prompt: Put one run of k-means in order.
+    items:
+      - Pick k starting centers
+      - Send every row to its nearest center (squared distance)
+      - Move every center to the mean of its rows
+      - Repeat the last two moves while any center still moves
+      - Stop and report the centers and each row's cluster number
+    explanation: |
+      Start, then alternate the [[assignment-step]] and the [[kmeans-update]] until a pass changes nothing.
+
+  # ================================================================== KMeans in Spark (kmeans-api)
+  - id: kmeans-api-code
+    type: code-fill
+    skills: [kmeans-api]
+    difficulty: 1
+    tags: [code]
+    lessonRef: { tab: math-code, id: spark-kmeans }
+    prompt: Complete the cell that fits k-means with 3 clusters, prints the centers, labels each trip and prints the training cost.
+    code: |
+      from pyspark.ml.clustering import KMeans
+      kmeans = KMeans(__BLANK_1__=3, seed=1)
+      model = kmeans.__BLANK_2__(points)
+      for c in model.__BLANK_3__():
+          print(c)
+      model.__BLANK_4__(points).select('trip', 'prediction').show()
+      print(model.summary.__BLANK_5__)
+    blanks:
+      '1': { accept: ['k'], hint: 'the number of clusters' }
+      '2': { accept: ['fit'], hint: 'an estimator learns with f…' }
+      '3': { accept: ['clusterCenters'], hint: 'cluster…' }
+      '4': { accept: ['transform'], hint: 'adds the prediction column' }
+      '5': { accept: ['trainingCost'], hint: 'training…' }
+    hints:
+      - '`fit` learns; the model it returns has `transform`.'
+    explanation: |
+      `KMeans(k=3)` is an [[estimator]]; `fit` returns a `KMeansModel` with `clusterCenters()`; `transform` adds
+      `prediction`; `summary.trainingCost` is the [[training-cost]].
+
+  - id: prediction-meaning
+    type: mcq
+    skills: [kmeans-api]
+    difficulty: 1
+    tags: [intuition]
+    lessonRef: { tab: intuition, id: kmeans-in-spark }
+    prompt: |
+      Two KMeans runs on the same eight trips differ only in `seed`. Run A labels trips 4–6 as cluster 2;
+      run B labels the same three trips cluster 0. Both report a training cost of 14. What does this mean?
+    options:
+      - The runs found the same groups; cluster numbers are only names
+      - Run B is wrong because trips 4–6 must be cluster 2
+      - Run A found a better clustering than run B
+      - The seed changed which trips belong together
+    answer: 0
+    optionFeedback:
+      '1': 'Spark gives no meaning to the number itself; any run may number the groups differently.'
+      '2': 'Equal training cost and the same members means the same clustering.'
+      '3': 'The members of each group are the same; only the names (numbers) changed.'
+    variants:
+      - prompt: |
+          You fit KMeans(k=3) and see `prediction` 2 for every Midtown pickup. A classmate's run shows 0 for the same
+          pickups, with the same three groups. Whose run is right?
+        options:
+          - Both; the prediction is a group name, not a ranking
+          - Yours, because 2 is the larger cluster
+          - The classmate's, because cluster 0 is always the biggest group
+          - Neither; the predictions should match exactly
+        answer: 0
+        optionFeedback:
+          '1': 'The number does not rank anything.'
+          '2': 'Spark does not number clusters by size.'
+          '3': 'Different starts can number the same groups differently.'
+      - prompt: |
+          After `model.transform(points)`, what does the `prediction` column hold for a KMeans model?
+        options:
+          - The number of the cluster each row joined, 0 to k − 1
+          - The squared distance from each row to its center
+          - The predicted value of the last feature column
+          - The probability that the row belongs to cluster 0
+        answer: 0
+        optionFeedback:
+          '1': 'Distances are not stored in `prediction`; the training cost adds them up.'
+          '2': 'K-means has no target column to predict; it predicts a group.'
+          '3': 'KMeans gives a hard choice of one cluster, not a probability.'
+    explanation: |
+      The [[prediction]] is a cluster number. Spark's numbering depends on the start; the members of each group are
+      what matter.
+
+  - id: kmeans-defaults
+    type: match
+    skills: [kmeans-api]
+    difficulty: 1
+    tags: [code]
+    lessonRef: { tab: math-code, id: spark-kmeans }
+    prompt: Match each KMeans parameter with its default in PySpark.
+    pairs:
+      - ['`k`', '2']
+      - ['`maxIter`', '20']
+      - ['`initMode`', "'k-means||'"]
+      - ['`distanceMeasure`', "'euclidean'"]
+      - ['`predictionCol`', "'prediction'"]
+    explanation: |
+      The real `km.defaults` run printed k = 2, maxIter = 20, initMode = k-means||, distanceMeasure = euclidean,
+      predictionCol = prediction. The notebook sets `k=8` itself.
+
+  - id: random-init
+    type: mcq
+    skills: [kmeans-api, training-cost]
+    difficulty: 2
+    tags: [intuition]
+    lessonRef: { tab: intuition, id: kmeans-in-spark }
+    prompt: |
+      On the same eight trips, `KMeans(k=3, seed=1)` ends with a training cost of 14, but
+      `KMeans(k=3, seed=1, initMode='random')` ends at 62 with one cluster holding no trips. Why?
+    options:
+      - The random start left k-means stuck in a worse clustering it cannot leave
+      - Random initialization uses a different distance, so costs are not comparable
+      - The random run stopped early because maxIter was reached
+      - Random initialization always finds fewer clusters than k
+    answer: 0
+    optionFeedback:
+      '1': 'Both runs use the same Euclidean distance; the costs are directly comparable.'
+      '2': 'Spark reported the run as finished; a bad start, not a short run, is the cause.'
+      '3': 'Not always; it depends on the start. Here one center happened to win no trips.'
+    hints:
+      - Each k-means move can only lower the cost from where it starts.
+    explanation: |
+      K-means only improves step by step from its start, so a poor start can end in a [[local-optimum]]. The
+      default [[init-mode]] `'k-means||'` spreads the starting centers to avoid this.
+
+  # ================================================================== training cost
+  - id: cost-numeric
+    type: numeric
+    skills: [training-cost]
+    difficulty: 2
+    tags: [math, application]
+    generator: costQ
+    lessonRef: { tab: math-code, id: kmeans-cost }
+    prompt: |
+      A team clusters {=n} {=thing} for {=place}. Each point is already assigned:
+
+      {=ptsMd}
+
+      Centers:
+
+      {=centersMd}
+
+      What is the [[training-cost]]?
+    answer: { var: cost, tol: 0.01 }
+    hints:
+      - For every point, take the squared distance to its own cluster's center.
+      - Add them all up. No square roots, no averaging.
+    explanation: |
+      The squared distances are {=termsText}; their sum is **{=cost}**.
+
+  - id: cost-vs-k
+    type: mcq
+    skills: [training-cost, choose-k]
+    difficulty: 2
+    tags: [intuition]
+    lessonRef: { tab: intuition, id: choosing-k }
+    prompt: |
+      On the lesson pickups the training cost was 70.5, 14, 11 and 10 for k = 2, 3, 4 and 5. Why not simply keep
+      the k with the smallest cost?
+    options:
+      - More centers always lower the cost, so the smallest cost just rewards the largest k
+      - The cost is only defined for k = 3
+      - A smaller cost means the clusters are farther apart
+      - Spark reports the cost in a random unit, so values cannot be compared
+    answer: 0
+    optionFeedback:
+      '1': 'The cost exists for any k; the real run printed it for 2 to 5.'
+      '2': 'The cost measures how tight each cluster is, not how far apart they are.'
+      '3': 'All four costs are sums of squared kilometres, so they compare directly.'
+    explanation: |
+      With k equal to the number of rows the cost would be 0. Use a score that also rewards separation, such as the
+      [[silhouette]], or look for the bend where the drop slows (here after k = 3).
+
+  # ================================================================== silhouette
+  - id: sil-numeric
+    type: numeric
+    skills: [silhouette]
+    difficulty: 2
+    tags: [math]
+    generator: silQ
+    lessonRef: { tab: math-code, id: silhouette-score }
+    prompt: |
+      Points and their clusters:
+
+      {=ptsMd}
+
+      Compute the [[silhouette]] of **{=pi}** the way Spark's `ClusteringEvaluator` does (squared distances).
+      Give it to 2 decimal places.
+    answer: { var: s, tol: 0.006 }
+    hints:
+      - a is the average squared distance from the point to the other members of its own cluster.
+      - b is the smallest average squared distance to the points of another cluster.
+      - s = (b − a) / max(a, b).
+    explanation: |
+      Own cluster: $a = ({=ownTerms}) / {=ownN} = {=a|2}$. Other clusters: {=otherText}, so $b = {=b|2}$.
+      $s = ({=b|2} - {=a|2}) / {=maxab|2} = {=s|4}$.
+
+  - id: sil-handcalc
+    type: hand-calc
+    skills: [silhouette]
+    difficulty: 1
+    tags: [math]
+    generator: silQ
+    lessonRef: { tab: math-code, id: silhouette-score }
+    prompt: |
+      Points and their clusters:
+
+      {=ptsMd}
+
+      Work out the [[silhouette]] of **{=pi}** with squared distances, step by step.
+    steps:
+      - prompt: a = the average squared distance from {=pi} to the other points of its own cluster (2 decimal places).
+        answer: { var: a, tol: 0.006 }
+        hint: Leave {=pi} itself out, and divide by the number of other members.
+      - prompt: b = the average squared distance to the nearest other cluster (2 decimal places).
+        answer: { var: b, tol: 0.006 }
+        hint: Average over all points of each other cluster, then take the smallest average.
+      - prompt: s = (b − a) / max(a, b), to 2 decimal places.
+        answer: { var: s, tol: 0.006 }
+        misconceptions:
+          - { var: sEuclid, feedback: 'You used plain distances. Spark uses squared distances by default.' }
+          - { var: sSelf, feedback: 'You divided a by the whole cluster size, counting the point itself.' }
+        hint: Divide by the larger of a and b.
+    hints:
+      - Squared distance = (gap in x)² + (gap in y)².
+    explanation: |
+      $a = ({=ownTerms}) / {=ownN} = {=a|2}$; {=otherText}; $b = {=b|2}$; $s = {=s|4}$.
+
+  - id: sil-squared
+    type: two-tier
+    skills: [silhouette]
+    difficulty: 2
+    tags: [code]
+    lessonRef: { tab: intuition, id: silhouette }
+    prompt: |
+      On the eight lesson pickups, `ClusteringEvaluator().evaluate(pred)` printed 0.8639. A classmate's hand
+      calculation with ordinary straight-line distances gives 0.6473. Which distance does the evaluator use by default?
+    options:
+      - "Squared Euclidean ('squaredEuclidean')"
+      - "Plain Euclidean ('euclidean')"
+      - "Cosine ('cosine')"
+      - Manhattan (sum of absolute gaps)
+    answer: 0
+    optionFeedback:
+      '1': 'That gives the classmate''s 0.6473, not Spark''s 0.8639.'
+      '2': 'Cosine is an option you must ask for; on these points it gave 0.2556.'
+      '3': 'Spark''s ClusteringEvaluator offers only squaredEuclidean and cosine.'
+    reasonPrompt: Why does the choice matter?
+    reasons:
+      - Squaring makes far points count much more, so a and b change and the score changes
+      - Squaring only rescales every distance by the same factor, so the score cannot change
+      - The evaluator ignores distances and counts points per cluster
+    reasonAnswer: 0
+    reasonFeedback:
+      '1': 'Squaring is not a constant factor: 2² = 4 but 10² = 100, so the averages a and b shift unevenly.'
+      '2': 'The silhouette is built from average distances, not from counts.'
+    explanation: |
+      `evaluator.getDistanceMeasure()` returns `'squaredEuclidean'`. Recomputing with squared distances
+      reproduces 0.8639 exactly; plain distances give 0.6473.
+
+  - id: sil-read
+    type: mcq
+    skills: [silhouette]
+    difficulty: 1
+    tags: [intuition]
+    lessonRef: { tab: intuition, id: silhouette }
+    prompt: One pickup has a silhouette of −0.2. What does that say about it?
+    options:
+      - It is, on average, closer to another cluster than to its own
+      - It sits exactly on its own cluster's center
+      - It is the best-placed pickup in the data
+      - Its cluster has only one member
+    answer: 0
+    optionFeedback:
+      '1': 'A row on its center can still score low or high; s compares two averages, not the center.'
+      '2': 'The best-placed rows score near +1.'
+      '3': 'Spark scores a lone member 0, not a negative number.'
+    variants:
+      - prompt: A clustering scores an average silhouette of 0.86. What does that suggest?
+        options:
+          - Rows are much closer to their own cluster than to the next one
+          - About 86% of rows are in the right cluster
+          - The clusters overlap heavily
+          - The training cost is 0.86
+        answer: 0
+        optionFeedback:
+          '1': 'The silhouette is not a share of correct rows; there are no right answers in clustering.'
+          '2': 'Heavy overlap would push scores toward 0.'
+          '3': 'The training cost is a separate sum of squared distances.'
+      - prompt: In the lesson, trip 3 scored 0.63 while every other trip scored 0.86 or more. Why the lower score?
+        options:
+          - Trip 3 lies between its own group and another, so a is large compared with b
+          - Trip 3 is alone in its cluster
+          - Trip 3 is the farthest trip from every center
+          - Trip 3 was assigned to the wrong cluster by Spark
+        answer: 0
+        optionFeedback:
+          '1': 'Trip 3 shares its cluster with trips 1 and 2; a lone member would score 0.'
+          '2': 'Trips 4 and 5 are farther from the bottom-left center; the score compares two averages.'
+          '3': 'Its score is still positive, so it is nearer its own cluster than any other.'
+    explanation: |
+      $s = (b - a)/\max(a, b)$: near 1 means well inside its own cluster, near 0 on the border, negative closer to
+      another cluster.
+
+  # ================================================================== choosing k
+  - id: choose-k-mcq
+    type: mcq
+    skills: [choose-k]
+    difficulty: 2
+    tags: [intuition]
+    generator: realQ
+    lessonRef: { tab: intuition, id: choosing-k }
+    prompt: |
+      A real k sweep on the eight lesson pickups printed:
+
+      {=sweepMd}
+
+      Which k does the silhouette recommend?
+    options: ['k = 3', 'k = 5', 'k = 2', 'k = 4']
+    answer: 0
+    optionFeedback:
+      '1': 'k = 5 has the smallest training cost, but the cost always falls as k grows.'
+      '2': 'k = 2 merges two of the three real groups; its silhouette is lower.'
+      '3': 'k = 4 splits a real group in two; the silhouette drops from 0.86 to 0.67.'
+    variants:
+      - prompt: |
+          A team sweeps k for delivery drop-offs and gets silhouettes 0.41 (k = 2), 0.58 (k = 3), 0.63 (k = 4),
+          0.49 (k = 5). Which k does the silhouette pick?
+        options: ['k = 4', 'k = 5', 'k = 2', 'k = 3']
+        answer: 0
+        optionFeedback:
+          '1': 'k = 5 scores lower (0.49) than k = 4.'
+          '2': 'k = 2 has the lowest silhouette here.'
+          '3': 'k = 3 is close, but 0.58 is below 0.63.'
+      - prompt: |
+          For bike docks, silhouettes are 0.72 (k = 2), 0.55 (k = 3), 0.51 (k = 4). Training costs are 900, 610 and
+          480. Which k should they keep, by the silhouette?
+        options: ['k = 2', 'k = 4', 'k = 3', 'Any: they are all above 0.5']
+        answer: 0
+        optionFeedback:
+          '1': 'k = 4 has the lowest cost, but the cost always falls as k grows.'
+          '2': 'k = 3 scores 0.55, below k = 2''s 0.72.'
+          '3': 'The silhouette is for comparing; take the largest.'
+    explanation: |
+      The [[silhouette]] is larger-is-better and does not simply grow with k, so take the largest. In the real
+      sweep that is k = {=sweepBest}.
+
+  - id: one-cluster-error
+    type: mcq
+    skills: [choose-k, silhouette]
+    difficulty: 2
+    tags: [code]
+    lessonRef: { tab: intuition, id: choosing-k }
+    prompt: |
+      `evaluator.evaluate(df)` fails with
+      `java.lang.AssertionError: assertion failed: Number of clusters must be greater than one.`
+      What is wrong with `df`?
+    options:
+      - Every row of its prediction column holds the same cluster number
+      - Its features column has more than two numbers per row
+      - KMeans was fitted with k greater than 1
+      - The DataFrame has more than one partition
+    answer: 0
+    optionFeedback:
+      '1': 'Any number of features works; the lesson used two.'
+      '2': 'k must be more than 1; `KMeans(k=1)` is itself rejected at fit time.'
+      '3': 'Partitions do not matter to the score.'
+    explanation: |
+      With one cluster there is no "other cluster" for b, so the silhouette is undefined. On small data a validation
+      fold can end up with one predicted cluster and fail this way.
+
+  - id: explain-choose-k
+    type: explain
+    skills: [choose-k]
+    difficulty: 2
+    tags: [intuition]
+    lessonRef: { tab: intuition, id: choosing-k }
+    prompt: Explain to a classmate why we pick k by the silhouette rather than by the training cost.
+    model: |
+      The training cost only measures how tight the clusters are, and adding a center can only make clusters
+      tighter, so the cost keeps falling until every row has its own center. The silhouette compares each row's
+      distance to its own cluster with its distance to the nearest other cluster, so splitting a real group lowers
+      it. Its peak, k = 3 for the lesson pickups, marks groups that are tight and well apart.
+    checklist:
+      - The cost always falls (or stays) as k grows
+      - The silhouette also rewards distance to the other clusters
+      - Take the k with the largest silhouette
+    explanation: |
+      Cost: 70.5, 14, 11, 10 for k = 2 to 5, always falling. Silhouette: 0.58, 0.86, 0.67, 0.52, peaking at k = 3.
+
+  # ================================================================== parameter grid
+  - id: grid-size
+    type: numeric
+    skills: [param-grid]
+    difficulty: 2
+    tags: [code]
+    generator: planQ
+    lessonRef: { tab: math-code, id: grid-size }
+    prompt: |
+      How many parameter maps does this grid hold?
+
+      ```python
+      {=gridCode}
+      ```
+    answer: { var: gridSize, tol: 0.01 }
+    hints:
+      - Count the values in each `addGrid`.
+      - The grid tries every combination, so multiply the counts.
+    explanation: |
+      ${=counts} = {=gridSize}$ maps. The first one is {=firstMap}; the last is {=lastMap}.
+
+  - id: grid-code
+    type: code-fill
+    skills: [param-grid]
+    difficulty: 1
+    tags: [code]
+    lessonRef: { tab: math-code, id: grid-size }
+    prompt: Complete the notebook's grid over k.
+    code: |
+      from pyspark.ml.tuning import ParamGridBuilder
+      paramGrid = (ParamGridBuilder()
+                      .__BLANK_1__(kmeans.__BLANK_2__, [2, 4, 8])
+                      .__BLANK_3__())
+    blanks:
+      '1': { accept: ['addGrid'], hint: 'add…' }
+      '2': { accept: ['k'], hint: 'the KMeans parameter being tuned' }
+      '3': { accept: ['build'], hint: 'turns the builder into a list' }
+    hints:
+      - The parameter must be the one of the KMeans stage inside the pipeline.
+    explanation: |
+      `addGrid(kmeans.k, [2, 4, 8])` names the stage's parameter and its values; `build()` returns the list of 3
+      parameter maps that `CrossValidator` needs.
+
+  - id: grid-traps
+    type: mcq
+    skills: [param-grid]
+    difficulty: 2
+    tags: [code]
+    lessonRef: { tab: intuition, id: param-grid }
+    prompt: |
+      A student builds `grid = ParamGridBuilder().addGrid(KMeans().k, [2, 4, 8]).build()` and tunes the notebook's
+      `pipe` (whose KMeans stage has `k=8`). `avgMetrics` comes back as three equal numbers. Why?
+    options:
+      - The grid's k belongs to a new KMeans, not the stage in the pipeline, so every fit used k = 8
+      - Cross-validation averages the folds, which always makes the metrics equal
+      - k = 2, 4 and 8 give the same silhouette on every data set
+      - The student forgot to call build(), so the grid was empty
+    answer: 0
+    optionFeedback:
+      '1': 'Averages differ when the models differ; the real run with `kmeans.k` gave 0.70, 0.95, 0.55.'
+      '2': 'The silhouette changes with k; here the models were all the same.'
+      '3': '`build()` was called; forgetting it raises a TypeError instead.'
+    variants:
+      - prompt: |
+          `CrossValidator(estimator=pipe, estimatorParamMaps=ParamGridBuilder().addGrid(kmeans.k, [2, 4, 8]), …).fit(df)`
+          fails with `TypeError: object of type 'ParamGridBuilder' has no len()`. What is missing?
+        options:
+          - "`.build()` after the last addGrid"
+          - A numFolds argument
+          - A seed for the KMeans stage
+          - "`.cache()` on the DataFrame"
+        answer: 0
+        optionFeedback:
+          '1': 'numFolds has a default (3).'
+          '2': 'The seed has a default too; the error is about the grid object.'
+          '3': 'Caching only affects speed.'
+      - prompt: |
+          The pipeline is `Pipeline(stages=[assembler, km])`. Which grid really changes the clusterer's k?
+        options:
+          - "`ParamGridBuilder().addGrid(km.k, [2, 4]).build()`"
+          - "`ParamGridBuilder().addGrid(KMeans.k, [2, 4]).build()`"
+          - "`ParamGridBuilder().addGrid(KMeans().k, [2, 4]).build()`"
+          - "`ParamGridBuilder().addGrid('k', [2, 4]).build()`"
+        answer: 0
+        optionFeedback:
+          '1': 'A parameter of the class, not of the stage object in the pipeline.'
+          '2': 'A brand-new KMeans: its k is not the pipeline stage''s k, so it is ignored.'
+          '3': 'addGrid needs a Param object, not a name string.'
+    explanation: |
+      A parameter map is keyed by the parameter **of one object**. Use the very stage the pipeline holds
+      (`kmeans.k`) and finish with `.build()`.
+
+  # ================================================================== CrossValidator
+  - id: cv-fits
+    type: numeric
+    skills: [cross-validator]
+    difficulty: 2
+    tags: [code]
+    generator: planQ
+    lessonRef: { tab: math-code, id: cv-fits }
+    prompt: |
+      ```python
+      {=gridCode}
+      cv = CrossValidator(estimator=pipe, estimatorParamMaps=grid,
+                          evaluator=evaluator, numFolds={=folds})
+      cv.fit(df)
+      ```
+
+      How many times is the {=est} stage fitted in total?
+    answer: { var: cvFits, tol: 0.01 }
+    hints:
+      - First find the grid size (multiply the value counts).
+      - Every fold trains every grid map once.
+      - Then one more fit on all rows with the best map.
+    explanation: |
+      Grid ${=counts} = {=gridSize}$; ${=folds} \times {=gridSize} = {=cvEvals}$ fold fits; plus 1 refit = **{=cvFits}**.
+
+  - id: cv-evals
+    type: numeric
+    skills: [cross-validator]
+    difficulty: 2
+    tags: [math]
+    generator: planQ
+    lessonRef: { tab: math-code, id: cv-fits }
+    prompt: |
+      Same plan: {=folds} folds and this grid.
+
+      ```python
+      {=gridCode}
+      ```
+
+      How many times does `CrossValidator` call the evaluator?
+    answer: { var: cvEvals, tol: 0.01 }
+    hints:
+      - Each fold-model is scored once on its held-out fold.
+      - The final refit is not scored.
+    explanation: |
+      ${=folds} \times {=gridSize} = {=cvEvals}$ scores; the refit on all rows is not evaluated.
+
+  - id: cv-parsons
+    type: order
+    skills: [cross-validator]
+    difficulty: 2
+    tags: [code]
+    lessonRef: { tab: intuition, id: cross-validation }
+    prompt: Build what `cv.fit(df)` does, in order. Two lines do not belong.
+    items:
+      - Cut the rows into numFolds folds
+      - For each fold, fit every parameter map on the other folds
+      - Score each of those models on the held-out fold with the evaluator
+      - Average each map's scores into avgMetrics
+      - Pick the best average using isLargerBetter
+      - Refit the best map on all rows and keep it as bestModel
+    distractors:
+      - Keep the fold model with the best single score as bestModel
+      - Refit every parameter map on all rows before scoring
+    explanation: |
+      Folds → fit and score per fold → average → pick → one refit. The [[best-model]] is a fresh fit on all rows,
+      not a fold model.
+
+  - id: cv-find-error
+    type: find-error
+    skills: [cross-validator, param-grid]
+    difficulty: 3
+    tags: [math]
+    generator: fitErrorQ
+    lessonRef: { tab: math-code, id: cv-fits }
+    prompt: |
+      A student counts the fits for `CrossValidator(numFolds={=folds})` over a grid with k in {=kText} and
+      maxIter in {=mText}. Find the first wrong step.
+    steps: '@steps'
+    wrong: '@wrong'
+    fixPrompt: What should the number in that step be?
+    fix: { var: fixVal, tol: 0.01 }
+    hints:
+      - Check the grid size, the number of rounds, and the final refit.
+    explanation: |
+      Correct: grid $= {=g}$, {=folds} rounds, ${=folds} \times {=g} + 1 = {=correct}$ fits.
+
+  - id: cv-code
+    type: code-fill
+    skills: [cross-validator]
+    difficulty: 2
+    tags: [code]
+    lessonRef: { tab: math-code, id: cv-fits }
+    prompt: Complete the notebook's tuning cell and read the results.
+    code: |
+      cv = CrossValidator(estimator=__BLANK_1__,
+                          estimatorParamMaps=__BLANK_2__,
+                          evaluator=evaluator)
+      cv_trained = cv.fit(df_taxi2)
+      print(cv_trained.__BLANK_3__)    # one average per parameter map
+      best = cv_trained.__BLANK_4__     # refit on all rows with the best map
+    blanks:
+      '1': { accept: ['pipe'], hint: 'the whole pipeline' }
+      '2': { accept: ['paramGrid'], hint: 'the built grid' }
+      '3': { accept: ['avgMetrics'], hint: 'avg…' }
+      '4': { accept: ['bestModel'], hint: 'best…' }
+    hints:
+      - The estimator is the whole pipeline, so the grid can reach the KMeans stage inside it.
+    explanation: |
+      `CrossValidator(estimator=pipe, estimatorParamMaps=paramGrid, evaluator=evaluator)`; after `fit`,
+      `avgMetrics` holds the averages and `bestModel` the refit `PipelineModel`.
+
+  - id: cv-attributes
+    type: match
+    skills: [cross-validator]
+    difficulty: 1
+    tags: [code]
+    lessonRef: { tab: math-code, id: cv-fits }
+    prompt: Match each part of a fitted `CrossValidatorModel` (or `CrossValidator`) with what it gives.
+    pairs:
+      - ['`avgMetrics`', 'one average validation score per parameter map']
+      - ['`stdMetrics`', 'the spread of each map''s fold scores']
+      - ['`bestModel`', 'the best map refit on all rows']
+      - ['`subModels`', 'every fold model, kept only with collectSubModels=True']
+      - ['`getNumFolds()`', 'how many folds; 3 unless you set it']
+    explanation: |
+      Real runs: `avgMetrics` [0.70, 0.95, 0.55], `stdMetrics` [0.07, 0.07, 0.29], `bestModel` a PipelineModel with
+      k = 4, `subModels` 3 folds × 3 models, `numFolds = 3`.
+
+  - id: best-model-mcq
+    type: mcq
+    skills: [cross-validator, train-validation-split]
+    difficulty: 2
+    tags: [intuition]
+    lessonRef: { tab: intuition, id: cross-validation }
+    prompt: What is `cv_trained.bestModel`?
+    options:
+      - A new model fitted on all the rows with the best-scoring parameters
+      - The fold model that had the single highest score
+      - The average of the fold models' centers
+      - The model from the last fold of the last parameter map
+    answer: 0
+    optionFeedback:
+      '1': 'Fold models only saw part of the data; Spark refits instead.'
+      '2': 'Spark never averages models; it refits once.'
+      '3': 'The last fold model is just one of the fold fits.'
+    variants:
+      - prompt: Why did the counting estimator record 10 fits, not 9, for 3 folds × 3 values of k?
+        options:
+          - The 10th fit refits the best k on all rows
+          - The 10th fit checks that the folds were cut correctly
+          - The first fit is a warm-up that is thrown away
+          - Each fold is fitted once more with the default k
+        answer: 0
+        optionFeedback:
+          '1': 'Fold cutting is a split, not a fit.'
+          '2': 'All 9 fold fits are scored and used.'
+          '3': 'The real list ends with 4, the best k, not the default.'
+      - prompt: After tuning, you call `cv_trained.transform(df)`. Which model makes the predictions?
+        options:
+          - bestModel, the best parameters refit on all rows
+          - All fold models, by majority vote
+          - The first parameter map's model
+          - The model with the lowest training cost
+        answer: 0
+        optionFeedback:
+          '1': 'Spark keeps no ensemble of fold models.'
+          '2': 'Only the best map is used.'
+          '3': 'Training cost is not the tuning metric here.'
+    explanation: |
+      After picking the best average, Spark fits that map once more on all rows: that is [[best-model]], and the
+      tuned model's `transform` uses it.
+
+  # ================================================================== TrainValidationSplit
+  - id: tvs-fits
+    type: numeric
+    skills: [train-validation-split]
+    difficulty: 1
+    tags: [application]
+    generator: tvsQ
+    lessonRef: { tab: math-code, id: tvs-fits }
+    prompt: |
+      A team clusters {=rows} {=thing} for {=place}. They tune k over {=kText} with
+      `TrainValidationSplit(trainRatio={=ratio})`. How many KMeans fits will run?
+    answer: { var: fits, tol: 0.01 }
+    hints:
+      - TrainValidationSplit splits the rows once.
+      - Each value of k is fitted once, then the best is refit on all rows.
+    explanation: |
+      One split, {=g} values: ${=g} + 1 = {=fits}$ fits ({=g} scored on the validation part, then the refit).
+
+  - id: tvs-vs-cv
+    type: multi
+    skills: [train-validation-split, cross-validator]
+    difficulty: 2
+    tags: [intuition]
+    lessonRef: { tab: intuition, id: split-once }
+    prompt: Which statements about TrainValidationSplit versus 3-fold CrossValidator are true?
+    options:
+      - TrainValidationSplit fits fewer models for the same grid
+      - Its pick can change with the random split's seed
+      - It scores every map on every row once
+      - It needs no evaluator
+      - Both refit the best map on all rows
+    answer: [0, 1, 4]
+    optionFeedback:
+      '0': 'G + 1 fits against 3G + 1.'
+      '1': 'On the 24 pickups its pick was k = 2, 4 or 8 depending on the seed.'
+      '2': 'Only the validation part (here 25%) is ever scored.'
+      '3': 'It needs an evaluator to score the validation part.'
+      '4': 'Both keep a bestModel refit on all rows.'
+    explanation: |
+      [[train-validation-split]] scores one split: cheaper, but noisier on small data than [[cross-validation]],
+      which averages several.
+
+  - id: tvs-code
+    type: code-fill
+    skills: [train-validation-split]
+    difficulty: 2
+    tags: [code]
+    lessonRef: { tab: math-code, id: tvs-fits }
+    prompt: Complete the TrainValidationSplit cell (75% to train) and print its scores.
+    code: |
+      from pyspark.ml.tuning import TrainValidationSplit
+      tvs = TrainValidationSplit(estimator=reg_pipe, estimatorParamMaps=reg_grid,
+                                 evaluator=rmse, __BLANK_1__=0.75, seed=42)
+      tvs_trained = tvs.fit(trips)
+      print(tvs_trained.__BLANK_2__)
+    blanks:
+      '1': { accept: ['trainRatio'], hint: 'train…' }
+      '2': { accept: ['validationMetrics'], hint: 'validation…' }
+    hints:
+      - CrossValidator's list is avgMetrics; this one has no folds to average.
+    explanation: |
+      `trainRatio=0.75` (also the default) and `validationMetrics`, one score per map.
+
+  # ================================================================== evaluator direction
+  - id: pick-best
+    type: mcq
+    skills: [evaluator-choice]
+    difficulty: 2
+    tags: [code]
+    generator: bestQ
+    lessonRef: { tab: math-code, id: pick-best }
+    prompt: |
+      A {=est} is tuned over `{=param}` in `{=gridText}` with `{=ev}`. The averaged scores, in grid order, are
+      `{=listText}`. Which value does CrossValidator pick?
+    hints:
+      - Ask the evaluator whether a larger {=metric} is better.
+    explanation: |
+      For {=metric}, `isLargerBetter()` is {=larger}, so the tuner takes {=rule} score ({=bestMetric}):
+      **{=param} = {=bestValue}**. Taking the other direction would give {=param} = {=wrongValue}.
+
+  - id: larger-better-match
+    type: match
+    skills: [evaluator-choice]
+    difficulty: 1
+    tags: [code]
+    lessonRef: { tab: math-code, id: pick-best }
+    prompt: Match each evaluator metric with what `isLargerBetter()` returns.
+    pairs:
+      - ['`ClusteringEvaluator()` (silhouette)', 'True: keep the largest']
+      - ["`RegressionEvaluator(metricName='rmse')`", 'False: keep the smallest']
+      - ["`RegressionEvaluator(metricName='r2')`", 'True: keep the largest']
+      - ["`RegressionEvaluator(metricName='mae')`", 'False: keep the smallest']
+    explanation: |
+      Scores of fit (silhouette, R²) grow as models improve; errors (RMSE, MAE) shrink. The real `reg.larger` run
+      printed False for rmse and True for r2.
+
+  - id: direction-two-tier
+    type: two-tier
+    skills: [evaluator-choice]
+    difficulty: 2
+    tags: [code]
+    generator: realQ
+    lessonRef: { tab: intuition, id: split-once }
+    prompt: |
+      On the 12 taxi trips, 3-fold CV of a fare model over `regParam` in `[0.0, 1.0, 10.0]` with
+      `RegressionEvaluator(metricName='rmse')` printed `avgMetrics` {=regText}. Which regParam does it pick?
+    options: ['0.0', '10.0', '1.0']
+    answer: 0
+    optionFeedback:
+      '1': '10.0 has the largest RMSE, the worst fit.'
+      '2': '1.0 is in the middle; CV does not prefer middles.'
+    reasonPrompt: Why?
+    reasons:
+      - RMSE is an error, so isLargerBetter is False and CV takes the smallest average
+      - CV always takes the largest average
+      - CV always takes the smallest regParam
+    reasonAnswer: 0
+    reasonFeedback:
+      '1': 'Only when the evaluator says larger is better (silhouette, R²).'
+      '2': 'With R² instead, it would still pick 0.0 here, but because its R² is the largest, not because 0.0 is small.'
+    explanation: |
+      The tuner asks the [[evaluator]]: rmse → [[is-larger-better]] False → smallest average 1.6257 → regParam 0.0
+      (the real `bestModel` has regParam 0.0).
+
+  # ================================================================== transfer case
+  - id: tuning-case
+    type: case
+    skills: [param-grid, cross-validator, choose-k]
+    difficulty: 3
+    tags: [application]
+    generator: caseQ
+    lessonRef: { tab: application, id: hubs }
+    prompt: |
+      A team clusters {=thing} for {=place}. They tune a pipeline's KMeans stage with k in {=kText} and maxIter
+      in {=mText}, using `CrossValidator(numFolds={=folds})` and `ClusteringEvaluator()`.
+    parts:
+      - prompt: How many parameter maps does the grid hold?
+        type: numeric
+        answer: { var: g, tol: 0.01 }
+        hints: ['Multiply the value counts.']
+        explanation: '${=kn} \times {=mn} = {=g}$.'
+      - prompt: How many KMeans fits run in total?
+        type: numeric
+        answer: { var: fits, tol: 0.01 }
+        hints: ['Folds × grid, plus the refit.']
+        explanation: '${=folds} \times {=g} + 1 = {=fits}$.'
+      - prompt: |
+          A second run tunes k alone (maxIter left at its default). Its `avgMetrics` for k in {=kText} is
+          {=avgText}. Which k does CrossValidator keep?
+        type: numeric
+        answer: { var: bestK, tol: 0.01 }
+        hints: ['Silhouette: larger is better.']
+        explanation: 'The largest average belongs to k = {=bestK}; that map is refit as bestModel.'
+    explanation: |
+      Grid {=g}, {=fits} fits, keep k = {=bestK}.
+
+  - id: explain-refit
+    type: explain
+    skills: [cross-validator]
+    difficulty: 2
+    tags: [intuition]
+    lessonRef: { tab: intuition, id: cross-validation }
+    prompt: Explain why CrossValidator fits one more model after it has scored every fold.
+    model: |
+      Each fold model was trained on only part of the rows, so none of them is the model we want to keep. The
+      folds were only a fair way to compare settings. Once the best setting is known, Spark fits it once more on all
+      the rows and keeps that as bestModel. That is why 3 folds × 3 values gave 10 fits, the last one with the best k.
+    checklist:
+      - Fold models only saw part of the data
+      - The folds are for comparing settings, not for the final model
+      - The refit of the best setting on all rows is the +1
+    explanation: |
+      Fits = folds × grid + 1. The +1 is [[best-model]], the best map refit on all rows.
+
+  # ================================================================== mock exam (exam.yaml); one draw per attempt (examQ)
+  - id: exam-lloyd
+    type: case
+    skills: [kmeans-steps]
+    difficulty: 3
+    tags: [application]
+    generator: examQ
+    lessonRef: { tab: math-code, id: lloyd-step }
+    prompt: |
+      Eight delivery drop-offs (km east and north of the depot):
+
+      {=ptsMd}
+
+      KMeans with k = 3 starts with its centers on three drop-offs ({=initText}):
+
+      {=initMd}
+
+      Run Lloyd's algorithm by hand with squared distances (a tie would go to the lower cluster number).
+    parts:
+      - type: numeric
+        prompt: In pass 1, what is the squared distance from {=q} to c{=t}?
+        answer: { var: qd2, tol: 0.01 }
+        hints: ['(gap in east)² + (gap in north)², no square root.']
+        explanation: 'Pass 1 squared distances from {=q} ({=qx}, {=qy}): {=qdText}.'
+      - type: numeric
+        prompt: Which cluster number does {=q} join in pass 1?
+        answer: { var: qCluster, tol: 0 }
+        hints: ['The smallest squared distance wins.']
+        explanation: '{=qdText}: the smallest is to c{=qCluster}.'
+      - type: numeric
+        prompt: After the pass-1 update, what is the east coordinate of c{=u}? (2 decimal places)
+        answer: { var: newUx, tol: 0.006 }
+        hints: ['Find which drop-offs joined c{=u} in pass 1, then average their east values.']
+        explanation: 'c{=u} got {=uMembers}: east = {=uSumX} / {=uN} = {=newUx|2}.'
+      - type: numeric
+        prompt: How many passes does k-means run in all, counting the last pass in which no center moves?
+        answer: { var: passes, tol: 0 }
+        hints: ['Keep alternating assign and update until a whole pass changes nothing.']
+        explanation: |
+          It needs {=passes} passes; the last one moves no center. Final centers:
+
+          {=finalCentersMd}
+    hints:
+      - Write one row per drop-off and one column per center for each pass.
+    explanation: |
+      Pass 1 sends {=q} to c{=qCluster}; c{=u} moves to the mean of {=uMembers}; the run stops after {=passes} passes.
+
+  - id: exam-score
+    type: case
+    skills: [training-cost, silhouette]
+    difficulty: 3
+    tags: [application]
+    generator: examQ
+    lessonRef: { tab: math-code, id: silhouette-score }
+    prompt: |
+      When k-means stops on the eight drop-offs, every drop-off has a cluster:
+
+      {=finalMd}
+
+      and the centers are:
+
+      {=finalCentersMd}
+    parts:
+      - type: numeric
+        prompt: What is the training cost (`model.summary.trainingCost`)? (2 decimal places)
+        answer: { var: cost, tol: 0.006 }
+        hints: ['Sum of each drop-off''s squared distance to its own center.']
+        explanation: 'Adding the eight squared distances to the own centers gives {=cost|2}.'
+      - type: numeric
+        prompt: What silhouette does `ClusteringEvaluator()` (default settings) give drop-off {=rPt}? 2 decimal places.
+        answer: { var: sS, tol: 0.006 }
+        hints: ['a: mean squared distance to the rest of its cluster. b: smallest mean squared distance to another cluster.', 's = (b − a) / max(a, b).']
+        explanation: 'a = ({=sOwnText}) / {=sOwnN} = {=sA|2}; {=sOtherText}; b = {=sB|2}; s = {=sS|4}.'
+    hints:
+      - Spark's silhouette squares the distances by default.
+    explanation: |
+      Cost {=cost|2}; silhouette of {=rPt} = {=sS|4} (with plain distances it would be {=sEuclid|4}).
+
+  - id: exam-numbers-mcq
+    type: mcq
+    skills: [kmeans-api]
+    difficulty: 2
+    tags: [code]
+    generator: examQ
+    lessonRef: { tab: intuition, id: kmeans-in-spark }
+    prompt: |
+      A teammate refits the eight drop-offs with `KMeans(k=3, seed=7)`. The same drop-offs group together and the
+      training cost is unchanged, but every `prediction` number is different. What should you report?
+    options:
+      - The same clustering; cluster numbers are only names
+      - A worse clustering, because the numbers changed
+      - 'A bug: the prediction numbers must not depend on the seed'
+      - A different clustering with the same cost by chance
+    answer: 0
+    optionFeedback:
+      '1': 'Same members and same cost: nothing got worse.'
+      '2': 'The seed changes the start, and so the order in which clusters are numbered.'
+      '3': 'The groups themselves are identical; only their names moved.'
+    explanation: |
+      The real lesson runs with seeds 1, 2 and 3 found the same groups, numbered differently, all at cost 14.
+
+  - id: exam-plan
+    type: case
+    skills: [param-grid, cross-validator, train-validation-split]
+    difficulty: 3
+    tags: [application]
+    generator: examQ
+    lessonRef: { tab: math-code, id: cv-fits }
+    prompt: |
+      To choose k for the drop-offs, the team tunes the pipeline's KMeans stage:
+
+      ```python
+      grid = (ParamGridBuilder()
+              .addGrid(kmeans.k, {=kText})
+              .addGrid(kmeans.maxIter, {=mText})
+              .build())
+      cv = CrossValidator(estimator=pipe, estimatorParamMaps=grid,
+                          evaluator=ClusteringEvaluator(), numFolds={=folds})
+      ```
+    parts:
+      - type: numeric
+        prompt: How many parameter maps does `grid` hold?
+        answer: { var: g, tol: 0 }
+        hints: ['Every combination of the listed values.']
+        explanation: '{=kn} × {=mn} = {=g}.'
+      - type: numeric
+        prompt: How many times is the KMeans stage fitted by `cv.fit(df)`?
+        answer: { var: cvFits, tol: 0 }
+        hints: ['Folds × grid, plus one.']
+        explanation: '{=folds} × {=g} + 1 = {=cvFits}.'
+      - type: numeric
+        prompt: How many times does the evaluator score a model?
+        answer: { var: cvEvals, tol: 0 }
+        hints: ['The final refit is not scored.']
+        explanation: '{=folds} × {=g} = {=cvEvals}.'
+      - type: numeric
+        prompt: With `TrainValidationSplit(trainRatio=0.75)` and the same grid instead, how many fits?
+        answer: { var: tvsFits, tol: 0 }
+        hints: ['One split: every map once, plus the refit.']
+        explanation: '{=g} + 1 = {=tvsFits}.'
+    hints:
+      - Grid first, then multiply by the folds.
+    explanation: |
+      Grid {=g}; CrossValidator {=cvFits} fits and {=cvEvals} scores; TrainValidationSplit {=tvsFits} fits.
+
+  - id: exam-grid-mcq
+    type: mcq
+    skills: [param-grid]
+    difficulty: 2
+    tags: [code]
+    generator: examQ
+    lessonRef: { tab: intuition, id: param-grid }
+    prompt: |
+      Another teammate's grid is `ParamGridBuilder().addGrid(KMeans().k, {=kText}).build()`, and they tune the same
+      `pipe` (whose KMeans stage was built with `k=3`). What will `avgMetrics` look like?
+    options:
+      - Equal numbers, because every fit uses the stage's own k = 3
+      - Different numbers, one per k in the grid
+      - A TypeError, because the grid was not built
+      - An empty list, because the grid matches no stage
+    answer: 0
+    optionFeedback:
+      '1': 'The maps change a brand-new KMeans, not the stage inside `pipe`, so k never changes.'
+      '2': '`.build()` was called; a missing build() is what raises the TypeError.'
+      '3': 'The grid still has one map per value, so there is one average per map.'
+    explanation: |
+      Spark ignores a parameter that belongs to another object. In the real lesson run all three averages were 0.5485.
+
+  - id: exam-pick
+    type: case
+    skills: [evaluator-choice, choose-k]
+    difficulty: 3
+    tags: [application]
+    generator: examQ
+    lessonRef: { tab: math-code, id: pick-best }
+    prompt: |
+      Suppose two tuning runs end as follows (the numbers are given here, not run).
+    parts:
+      - type: numeric
+        prompt: |
+          The drop-off run tunes k alone over {=kText} with `ClusteringEvaluator()`, and `avgMetrics` is {=silText}.
+          Which k becomes the bestModel?
+        answer: { var: bestK, tol: 0 }
+        hints: ['Ask the evaluator: is a larger silhouette better?']
+        explanation: 'isLargerBetter is True, so the largest average wins: k = {=bestK}.'
+      - type: numeric
+        prompt: |
+          A fare model is tuned over `regParam` in [0.0, 0.1, 1.0] with `RegressionEvaluator(metricName='rmse')`, and
+          `avgMetrics` is {=rmseText}. Which regParam is kept?
+        answer: { var: bestReg, tol: 0.001 }
+        hints: ['RMSE is an error.']
+        explanation: 'isLargerBetter is False for RMSE, so the smallest average wins: regParam {=bestRegText}.'
+    hints:
+      - The evaluator's isLargerBetter decides max or min.
+    explanation: |
+      Silhouette: keep the max (k = {=bestK}). RMSE: keep the min (regParam {=bestRegText}).
+
+  - id: exam-ident
+    type: code-fill
+    skills: [cross-validator, train-validation-split]
+    difficulty: 2
+    tags: [code]
+    generator: examQ
+    lang: text
+    lessonRef: { tab: math-code, id: cv-fits }
+    prompt: Name the attributes and the parameter.
+    code: |
+      After cv_model = cv.fit(df), the average score per parameter map is cv_model.__BLANK_1__ and the
+      best map refit on all rows is cv_model.__BLANK_2__. A TrainValidationSplit model keeps its scores
+      in __BLANK_3__, and the share of rows it trains on is set by __BLANK_4__.
+    blanks:
+      '1': { accept: ['avgMetrics'], hint: 'avg…' }
+      '2': { accept: ['bestModel'], hint: 'best…' }
+      '3': { accept: ['validationMetrics'], hint: 'validation…' }
+      '4': { accept: ['trainRatio'], hint: 'train…' }
+    explanation: |
+      `avgMetrics`, `bestModel`, `validationMetrics`, `trainRatio` (0.75 by default).
+
+  - id: exam-distance-mcq
+    type: mcq
+    skills: [silhouette]
+    difficulty: 2
+    tags: [code]
+    generator: examQ
+    lessonRef: { tab: math-code, id: silhouette-score }
+    prompt: |
+      Your hand-computed silhouette for drop-off {=rPt} used plain straight-line distances and came out {=sEuclid|2}.
+      Spark printed a different number. Which setting of `ClusteringEvaluator` explains it?
+    options:
+      - "distanceMeasure defaults to 'squaredEuclidean'"
+      - "metricName defaults to 'rmse'"
+      - "distanceMeasure defaults to 'cosine'"
+      - isLargerBetter() returns False for the silhouette
+    answer: 0
+    optionFeedback:
+      '1': 'ClusteringEvaluator''s metric is the silhouette.'
+      '2': 'Cosine is available, but only if you ask for it.'
+      '3': 'isLargerBetter is True for the silhouette, and it does not change the score anyway.'
+    explanation: |
+      Squared distances give {=sS|2} for {=rPt}; Spark's default is `distanceMeasure='squaredEuclidean'`.
