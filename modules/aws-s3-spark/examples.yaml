@@ -1,0 +1,185 @@
+examples:
+  # ---- S3 URIs and listings ------------------------------------------------------------------------
+  - id: uri-parts
+    source: 'Slide 5 (Format: s3://bucket/prefix); lesson bucket labkeys'
+    fn: parseS3Uri
+    in: { uri: 's3a://amzn-s3-demo-bucket/crawl/2025/03/14/part-00000.json' }
+    expect: { scheme: s3a, bucket: amzn-s3-demo-bucket, key: crawl/2025/03/14/part-00000.json, isS3: true }
+  - id: uri-folders
+    source: 'Folders are key prefixes (S3 User Guide, object keys)'
+    fn: parseS3Uri
+    in: { uri: 's3a://amzn-s3-demo-bucket/crawl/2025/03/14/part-00000.json' }
+    expect: { nFolders: 4, folders: [crawl/, crawl/2025/, crawl/2025/03/, crawl/2025/03/14/], name: part-00000.json, trace.length: 11 }
+  - id: uri-bucket-only
+    source: 'A URI with no key'
+    fn: parseS3Uri
+    in: { uri: 's3://amzn-s3-demo-bucket/' }
+    expect: { bucket: amzn-s3-demo-bucket, key: '', nFolders: 0 }
+  - id: list-top
+    source: 'Console listing of the lesson bucket at the top level'
+    fn: listPrefix
+    in: { keys: '@labkeys', prefix: '' }
+    expect: { nFolders: 3, nObjects: 1, folders: [crawl/, notebooks/, results/], objects: [logo.png], nUnder: 7, trace.length: 22 }
+  - id: list-crawl
+    source: 'Console listing inside crawl/'
+    fn: listPrefix
+    in: { keys: '@labkeys', prefix: crawl/ }
+    expect: { nFolders: 1, nObjects: 1, folders: [crawl/2025/], objects: [crawl/README.txt], nUnder: 4 }
+
+  # ---- policies -------------------------------------------------------------------------------------
+  - id: full-delete
+    source: 'Slide 11 (AmazonS3FullAccess attached); policy text from the AWS managed policy reference'
+    fn: evaluatePolicy
+    in: { statements: '@policies.fullAccess', action: 's3:DeleteBucket', resource: 'arn:aws:s3:::amzn-s3-demo-bucket' }
+    expect: { verdict: allow }
+  - id: least-list
+    source: 'Least-privilege alternative to slide 11'
+    fn: evaluatePolicy
+    in: { statements: '@policies.labLeast', action: 's3:ListBucket', resource: 'arn:aws:s3:::amzn-s3-demo-bucket' }
+    expect: { verdict: allow, trace.length: 6 }
+  - id: least-delete
+    source: 'Least-privilege alternative to slide 11'
+    fn: evaluatePolicy
+    in: { statements: '@policies.labLeast', action: 's3:DeleteObject', resource: 'arn:aws:s3:::amzn-s3-demo-bucket/crawl/README.txt' }
+    expect: { verdict: implicit deny }
+  - id: deny-delete
+    source: 'Explicit deny overrides allow (IAM policy evaluation logic)'
+    fn: evaluatePolicy
+    in: { statements: '@policies.labDeny', action: 's3:DeleteObject', resource: 'arn:aws:s3:::amzn-s3-demo-bucket/crawl/README.txt' }
+    expect: { verdict: explicit deny, verdictIdx: 1 }
+  - id: least-table
+    source: 'Four requests against the least-privilege policy'
+    fn: policyTable
+    in:
+      statements: '@policies.labLeast'
+      requests:
+        - { action: 's3:ListBucket', resource: 'arn:aws:s3:::amzn-s3-demo-bucket' }
+        - { action: 's3:GetObject', resource: 'arn:aws:s3:::amzn-s3-demo-bucket/crawl/README.txt' }
+        - { action: 's3:ListBucket', resource: 'arn:aws:s3:::amzn-s3-demo-bucket/crawl/' }
+        - { action: 's3:DeleteBucket', resource: 'arn:aws:s3:::amzn-s3-demo-bucket' }
+    expect: { allowed: 2, results: [allow, allow, implicit deny, implicit deny] }
+
+  # ---- config files ---------------------------------------------------------------------------------
+  - id: profile-default
+    source: 'Slide 17 (aws configure writes the default profile)'
+    fn: profileLookup
+    in: { files: '@awsfiles', profile: default }
+    expect: { credSection: default, confSection: default, region: us-east-1, found: true, masked: 'AKIA************LT01' }
+  - id: profile-lab
+    source: 'Named profile (AWS CLI User Guide)'
+    fn: profileLookup
+    in: { files: '@awsfiles', profile: lab }
+    expect: { credSection: lab, confSection: profile lab, region: ap-southeast-1, found: true }
+  - id: profile-missing
+    source: 'AWS_PROFILE names a profile that is not in the files'
+    fn: profileLookup
+    in: { files: '@awsfiles', profile: research }
+    expect: { found: false, region: null }
+
+  # ---- credential chains ----------------------------------------------------------------------------
+  - id: chain-lecture-file
+    source: 'Slide 19 provider list, after slide 17 wrote ~/.aws/credentials'
+    fn: resolveChain
+    in: { chain: lecture, ctx: { credProfiles: [default], awsProfile: default, bucketPublic: false } }
+    expect: { winner: 1, providerLabel: Profile, outcome: signed request }
+  - id: chain-lecture-nofile
+    source: 'Slide 19 provider list on a machine with no credentials file'
+    fn: resolveChain
+    in: { chain: lecture, ctx: { credProfiles: [], awsProfile: default, bucketPublic: true } }
+    expect: { winner: 2, providerLabel: Anonymous, anonymous: true, outcome: read works (public data) }
+  - id: chain-lecture-private
+    source: 'Anonymous access to a private bucket'
+    fn: resolveChain
+    in: { chain: lecture, ctx: { credProfiles: [lab], awsProfile: default, bucketPublic: false } }
+    expect: { winner: 2, outcome: 403 Access Denied }
+  - id: chain-boto3-env
+    source: 'boto3 credentials guide: environment variables come before the shared credentials file'
+    fn: resolveChain
+    in: { chain: boto3, ctx: { envKeys: true, credProfiles: [default], instanceRole: true } }
+    expect: { winner: 2, providerLabel: environment, availableCount: 3 }
+
+  # ---- Spark settings -------------------------------------------------------------------------------
+  - id: builder-hadoop-keys
+    source: 'Slide 19 builder; real runs conf.provider_spark, conf.provider_hadoop'
+    fn: sparkToHadoop
+    in: { conf: '@builderconf' }
+    expect: { count: 1, total: 4, hadoopKeys: [fs.s3a.aws.credentials.provider], trace.length: 6 }
+  - id: jar-coordinate
+    source: 'Slide 19 (version from hadoop-client-runtime-*.jar); real run hadoop.jar_name, hadoop.version'
+    fn: hadoopAwsCoordinate
+    in: { jars: '@sparkjars' }
+    expect: { version: 3.4.1, coordinate: 'org.apache.hadoop:hadoop-aws:3.4.1', trace.length: 6 }
+  - id: slide-version-mismatch
+    source: 'Slide 19 pins 3.4.2; the recording runtime has Hadoop 3.4.1'
+    fn: hadoopAwsCoordinate
+    in: { jars: '@sparkjars', chosen: 'org.apache.hadoop:hadoop-aws:3.4.2' }
+    expect: { matches: false, chosenVersion: 3.4.2 }
+  - id: real-s3a-error
+    source: 'Real run read.s3a_nojar (no hadoop-aws on the classpath)'
+    fn: realCell
+    in: { key: read.s3a_nojar }
+    expect: { ok: false, cause: ClassNotFoundException, causeMessage: Class org.apache.hadoop.fs.s3a.S3AFileSystem not found }
+  - id: real-s3-error
+    source: 'Real run read.s3_nojar'
+    fn: realCell
+    in: { key: read.s3_nojar }
+    expect: { ok: false, cause: UnsupportedFileSystemException, causeMessage: No FileSystem for scheme "s3" }
+  - id: real-late-packages
+    source: 'Real runs late.builder, late.jars_still_unset'
+    fn: realCell
+    in: { key: late.jars_still_unset }
+    expect: { ok: true, out: "'not set'" }
+
+  # ---- ms epoch → hour ------------------------------------------------------------------------------
+  - id: edge-hour
+    source: 'fetches12 row 6; real run ts.hour (hour 3)'
+    fn: epochHour
+    in: { ms: 1741924799001 }
+    expect: { seconds: 1741924799, hourUtc: 3, clockUtc: '03:59:59' }
+  - id: no-divide-hour
+    source: 'Real run ts.no_divide shows +57168-12-14 14:45:45 for row 1'
+    fn: epochHour
+    in: { ms: 1741910712345 }
+    expect: { hourUtc: 0, wrongNoDivide: 14 }
+  - id: hour-show-real
+    source: 'Real run ts.hour (byte for byte)'
+    fn: realMatch
+    in: { key: ts.hour, rows: '@fetches12.rows' }
+    expect: { same: true }
+  - id: hour-counts-real
+    source: 'Real run ts.counts (byte for byte)'
+    fn: realMatch
+    in: { key: ts.counts, rows: '@fetches12.rows' }
+    expect: { same: true }
+  - id: hour-manila-real
+    source: 'Real run ts.manila (session time zone Asia/Manila, byte for byte)'
+    fn: realMatch
+    in: { key: ts.manila, rows: '@fetches12.rows' }
+    expect: { same: true }
+  - id: hour-walk
+    source: 'Count-along of ts.counts: 12 rows, 4 steps each, plus start and sort'
+    fn: hourCounts
+    in: { rows: '@fetches12.rows' }
+    expect: { nHours: 7, maxCount: 3, hours: [0, 0, 1, 3, 3, 3, 7, 7, 12, 15, 15, 23], trace.length: 50 }
+
+  # ---- HDFS on EMR ----------------------------------------------------------------------------------
+  - id: livy-before
+    source: 'Slide 25 (why livy is added to hdfsadmingroup): a folder owned by hdfs, mode rwxr-xr-x'
+    fn: hdfsCanWrite
+    in: { user: livy, groups: [livy], inode: { path: /user/output, owner: hdfs, group: hadoop, mode: rwxr-xr-x } }
+    expect: { allowed: false, via: other, bits: r-x }
+  - id: livy-after
+    source: 'Slide 25 after sudo usermod -a -G hdfsadmingroup livy'
+    fn: hdfsCanWrite
+    in: { user: livy, groups: [livy, hdfsadmingroup], inode: { path: /user/output, owner: hdfs, group: hadoop, mode: rwxr-xr-x } }
+    expect: { allowed: true, via: superuser group }
+  - id: usermod-append
+    source: 'Slide 25 (usermod -a -G); man usermod(8)'
+    fn: usermod
+    in: { groups: [livy, hadoop], newGroups: [hdfsadmingroup], append: true }
+    expect: { after: [livy, hadoop, hdfsadmingroup], lost: [] }
+  - id: usermod-replace
+    source: 'usermod -G without -a replaces the supplementary groups (man usermod(8))'
+    fn: usermod
+    in: { groups: [livy, hadoop], newGroups: [hdfsadmingroup], append: false }
+    expect: { after: [hdfsadmingroup], lost: [livy, hadoop] }
