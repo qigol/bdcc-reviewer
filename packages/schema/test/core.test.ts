@@ -4,7 +4,7 @@ import {
   parseExpr, evalExpr, varsOf,
   texAnchors, parseCodeAnchors,
   parseBundle, formatBundle, readZip, writeZip,
-  parseNumber, checkNumeric, checkMulti, checkBlank, checkOrder, checkMatch, valuesEqual, optionOrder, checkPredict,
+  parseNumber, formMismatch, numericFormIssue, checkNumeric, checkMulti, checkBlank, checkOrder, checkMatch, valuesEqual, optionOrder, checkPredict,
   WIDGETS, widgetsMarkdown,
   liveRoleTarget, defaultLiveWidgets, codeLineCount,
 } from '../src/index';
@@ -96,6 +96,25 @@ describe('quiz checkers', () => {
     const r = checkNumeric('0.75', spec, [{ value: 0.75, feedback: 'You divided by the wrong support.' }]);
     expect(r.correct).toBe(false);
     expect(r.feedback).toMatch(/wrong support/);
+  });
+  it('warns when a number is typed in a form the answer does not accept', () => {
+    expect(formMismatch('50%', ['decimal', 'fraction'])).toBe("Percentages aren't accepted here: type 0.5 instead.");
+    expect(formMismatch('2/3', ['decimal'])).toBe("Fractions aren't accepted here: type about 0.6667 instead.");
+    expect(formMismatch('1/30000', ['decimal'])).toBe("Fractions aren't accepted here: type about 0.00003333 instead."); // small values keep their digits
+    expect(formMismatch('0.5', ['percent'])).toBe("Decimals aren't accepted here: type 50% instead.");
+    expect(formMismatch('0.5', ['fraction'])).toMatch(/^Decimals aren't accepted here: type it as a fraction/);
+    // accepted, empty, half-typed or not a number: no warning
+    expect(formMismatch('2/3', ['decimal', 'fraction'])).toBeNull();
+    expect(formMismatch('', ['decimal'])).toBeNull();
+    expect(formMismatch('2/', ['decimal'])).toBeNull();
+    expect(formMismatch('abc', ['decimal'])).toBeNull();
+    // percent-unit answers take a trailing % whatever `accept` says
+    expect(formMismatch('18.7%', ['decimal'], { percent: true })).toBeNull();
+    const spec = { value: 0.5, tol: 0.01, accept: ['decimal'] as ('decimal' | 'fraction' | 'percent')[] };
+    expect(numericFormIssue('50%', spec)).toMatch(/Percentages/);
+    // the graded feedback names the form too, not "couldn't read that"
+    expect(checkNumeric('50%', spec).feedback).toBe("Percentages aren't accepted here: type 0.5 instead.");
+    expect(checkNumeric('abc', spec).feedback).toMatch(/Couldn't read/);
   });
   it('partial credit for multi, order and match', () => {
     expect(checkMulti([0, 1], [0, 1])).toBe(1);
