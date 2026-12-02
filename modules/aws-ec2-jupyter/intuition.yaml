@@ -1,0 +1,806 @@
+scenes:
+  # ================================================================== 1. Launch EC2 instance
+  - id: rent-a-computer
+    title: Renting a computer by the hour
+    goal: Your laptop is too small for Spark. Can you borrow a bigger computer for an afternoon, and what would it cost?
+    skills: [ec2-launch, ec2-cost]
+    data: [deck, rates]
+    state: { hours: 8 }
+    derive:
+      - { fn: ec2Cost, in: { rate: '@deck.linuxRate', runHours: '@hours', storageGiB: 0, storageRate: 0, ipv4Rate: 0 }, out: c }
+    stage:
+      - id: wizard
+        widget: Tree
+        props:
+          collapsed: true
+          root:
+            id: launch
+            label: '**Launch an instance** (the EC2 console)'
+            children:
+              - { id: region, label: 'Region', note: 'top right of the console' }
+              - { id: name, label: 'Name', note: 'e.g. bdcc' }
+              - { id: ami, label: 'Image: Ubuntu 26.04 LTS', note: 'operating system' }
+              - { id: type, label: 'Instance type: t2.xlarge', note: 'size and price' }
+              - { id: key, label: 'Key pair: create bdcc', note: 'the next lesson' }
+              - { id: storage, label: 'Configure storage: 100 GiB gp3', note: 'the disk' }
+              - { id: go, label: 'Launch instance', note: 'then View all instances' }
+      - id: card
+        widget: Readout
+        region: side
+        hidden: true
+        props:
+          items:
+            - { label: Instance type, value: '{=deck.instanceType}' }
+            - { label: vCPUs, value: '@deck.vcpu' }
+            - { label: Memory (GiB), value: '@deck.memGiB' }
+            - { label: On-Demand Linux (USD per hour), value: '@deck.linuxRate', format: 4, tone: accent }
+      - id: hrs
+        widget: Slider
+        region: side
+        hidden: true
+        props: { label: 'Hours running', min: 0, max: 48, step: 1 }
+        bind: { value: hours }
+      - id: cost
+        widget: Readout
+        region: side
+        hidden: true
+        props:
+          items:
+            - { label: 'Compute cost (USD)', value: '@c.compute', format: 2, tone: good }
+      - id: states
+        widget: Text
+        region: bottom
+        hidden: true
+        props:
+          body: |
+            **Instance state** column: `pending` → `running` → (later) `stopping` → `stopped`, or `shutting-down` → `terminated`.
+    beats:
+      - say: |
+          Spark on a big dataset needs more memory than most laptops have. So you rent a **server**: a computer in a data
+          center that stays on and answers requests over the internet. You pay only while it runs.
+        define: [server]
+        do:
+          - { target: wizard, cmd: highlight, args: { sel: 'node:launch', tone: accent } }
+      - say: |
+          Sign in to the AWS console. First, top right, pick an **AWS Region**: the place whose data centers will run
+          your computer. Everything you make lives in that region.
+        define: [aws-region]
+        do:
+          - { target: wizard, cmd: expand, args: { id: launch } }
+          - { target: wizard, cmd: highlight, args: { sel: 'node:region', tone: accent } }
+      - say: |
+          Open EC2, Amazon's Elastic Compute Cloud, then Instances, then **Launch instances**. An **EC2 instance** is
+          one rented virtual computer. Give it a name, such as bdcc.
+        define: [ec2-instance]
+        do:
+          - { target: wizard, cmd: highlight, args: { sel: 'node:name', tone: accent } }
+      - say: |
+          Choose what it boots. An **AMI** (Amazon Machine Image) is a ready-made disk with an operating system on it.
+          The lecture picks Ubuntu, then Ubuntu 26.04 LTS. That choice also sets the login name: `ubuntu`.
+        define: [ami]
+        do:
+          - { target: wizard, cmd: highlight, args: { sel: 'node:ami', tone: accent } }
+      - say: |
+          Choose its size. The **instance type** t2.xlarge has 4 [[vcpu|vCPUs]], four processor threads that can run Spark tasks
+          side by side, and 16 GiB of memory. The console card also shows a price per hour.
+        define: [instance-type, vcpu]
+        show: [card]
+        do:
+          - { target: wizard, cmd: highlight, args: { sel: 'node:type', tone: accent } }
+      - say: |
+          That price is the **On-Demand rate**: dollars per hour while the instance runs, with no contract. AWS counts by
+          the second. You plan an 8-hour study day.
+        define: [on-demand-rate]
+        gate:
+          type: predict
+          question: At the rate on the card, what does 8 hours of running cost, in dollars?
+          answer: { value: 1.4848, tol: 0.01 }
+          explain: '$0.1856 \times 8 = 1.4848$, about 1.48 dollars. The rate times the running hours.'
+      - say: |
+          Rate times hours. Now drag the hours. How long can it run before the compute cost passes 4 dollars?
+        show: [hrs, cost]
+        gate:
+          type: when
+          prompt: Drag the hours until the compute cost is more than 4 dollars.
+          when: 'c.compute > 4'
+          hint: 'Divide 4 by the hourly rate.'
+      - say: |
+          About 22 hours: a full day. Under **Configure storage** the lecture sets 100 GiB. That is an **EBS volume**, a
+          network disk that holds Ubuntu and your files. It has its own monthly price, which comes in the last lesson.
+        set: { hours: 8 }
+        define: [ebs-volume]
+        do:
+          - { target: wizard, cmd: highlight, args: { sel: 'node:storage', tone: accent } }
+      - say: |
+          Click **Launch instance**, then View all instances. The **Instance state** column shows where it is in its
+          life: `pending` while AWS prepares it, then `running`. Wait for running.
+        define: [instance-state]
+        show: [states]
+        do:
+          - { target: wizard, cmd: highlight, args: { sel: 'node:go', tone: good } }
+      - say: Your turn. A different instance type, a different number of hours.
+        gate:
+          type: practice
+          template: compute-cost
+    takeaway: An EC2 instance is a rented computer. The AMI picks its system, the instance type its size and hourly rate.
+
+  # ================================================================== 2. Getting in: keys and SSH
+  - id: keys-and-locks
+    title: Keys, locks and the way in
+    goal: The computer is running far away. How do you get a terminal on it, and why does a downloaded file need its permissions changed?
+    skills: [key-ssh, chmod-octal]
+    data: [deck]
+    state: { mode: '644' }
+    derive:
+      - { fn: chmod, in: { mode: '@mode' }, out: c }
+    stage:
+      - id: doors
+        widget: Tree
+        props:
+          root:
+            id: in
+            label: '**A terminal on the instance**'
+            children:
+              - { id: browser, label: 'In the browser: Connect → EC2 Instance Connect', note: 'no key file needed' }
+              - id: sshway
+                label: 'From your own terminal: ssh (port 22)'
+                children:
+                  - { id: mac, label: 'Linux / Mac: the ssh command' }
+                  - { id: win, label: 'Windows: PuTTY' }
+                  - { id: jojie, label: 'Jojie: upload the .pem first' }
+      - id: keys
+        widget: Tree
+        region: side
+        hidden: true
+        props:
+          root:
+            id: pair
+            label: '**Key pair "bdcc"**'
+            children:
+              - { id: pub, label: 'Public key', note: 'on the instance, in ~/.ssh/authorized_keys' }
+              - { id: priv, label: 'Private key', note: 'on your computer, as bdcc.pem' }
+      - id: perms
+        widget: Matrix
+        hidden: true
+        props: { rows: '@c.matrix.rows', cols: '@c.matrix.cols', values: '@c.matrix.values', title: 'Mode {=c.mode} = {=c.rwx}', rowHeader: who }
+      - id: pick
+        widget: Choice
+        region: side
+        hidden: true
+        props:
+          label: chmod mode
+          options:
+            - { value: '644', label: '644' }
+            - { value: '640', label: '640' }
+            - { value: '755', label: '755' }
+            - { value: '600', label: '600' }
+            - { value: '400', label: '400' }
+        bind: { value: mode }
+      - id: verdict
+        widget: Readout
+        region: side
+        hidden: true
+        props:
+          items:
+            - { label: ssh says, value: '{=c.reason}', tone: accent }
+      - id: sshcode
+        widget: Code
+        region: bottom
+        hidden: true
+        props:
+          lang: bash
+          title: 'For Linux/Mac, in the folder with the key'
+          source: |
+            chmod 600 my_key.pem
+            ssh -i my_key.pem ubuntu@<public-dns>
+            # first time: answer yes to the fingerprint question
+    beats:
+      - say: |
+          Two ways in. The easy one: select the instance, click Connect, and **EC2 Instance Connect** opens a terminal on
+          it inside your browser. The other is **SSH** (Secure Shell): a program that opens an encrypted terminal on a
+          remote computer from your own.
+        define: [ec2-instance-connect, ssh]
+        do:
+          - { target: doors, cmd: highlight, args: { sel: ['node:browser', 'node:sshway'], tone: accent } }
+      - say: |
+          SSH logs you in without a password. While launching, you clicked "Create new key pair". A **key pair** is two
+          matching keys made together: what one locks, only the other unlocks.
+        define: [key-pair]
+        show: [keys]
+      - say: |
+          AWS puts the **public key** on the instance; anyone may see it. The **private key** comes to you. When ssh proves
+          it holds the private key, the instance lets you in. It is the only key that fits.
+        define: [public-key, private-key]
+        do:
+          - { target: keys, cmd: highlight, args: { sel: ['node:pub', 'node:priv'], tone: accent } }
+      - say: |
+          The private key arrives once, as a **PEM file**, `bdcc.pem`. AWS keeps no copy, so save it. Windows users point
+          PuTTY at it (older PuTTY wants a `.ppk` copy instead). To connect from Jojie, upload the file there first.
+        define: [pem-file]
+        do:
+          - { target: doors, cmd: highlight, args: { sel: ['node:win', 'node:jojie'], tone: accent } }
+      - say: |
+          Every file has a [[file-permission-mode|permission mode]], set with `chmod`: three digits for its owner, its group, and everyone else. Each digit adds
+          read 4, write 2, execute 1. A downloaded file is often `644`: you read and write, everyone else may read.
+        define: [file-permission-mode]
+        show: [perms]
+      - say: Your key file is at 644. You run `ssh -i bdcc.pem ubuntu@…`.
+        gate:
+          type: predict
+          question: What does ssh do with a private key file at mode 644?
+          options:
+            - 'Warns that the file is too open and ignores the key'
+            - 'Uses the key and logs you in'
+            - 'Asks for your AWS console password instead'
+            - 'Fixes the mode by itself, then logs you in'
+          answer: 0
+          optionFeedback:
+            1: Group and others can read it. ssh will not use a private key that other users can read.
+            2: The instance has no password login for ubuntu, and console passwords are not ssh logins.
+            3: ssh never changes your files; it only checks them.
+          explain: 'ssh checks the file first. Any permission for group or others makes it "too open", and the key is ignored, so the login fails.'
+      - say: |
+          On a shared computer such as Jojie, "others" are your classmates. A readable key lets any of them log in as
+          you. Pick a mode that ssh accepts.
+        show: [pick, verdict]
+        gate:
+          type: when
+          prompt: Choose a mode ssh will accept for the key.
+          when: 'c.sshAccepts'
+          hint: Group and others must get 0. The owner must at least read.
+      - say: |
+          The lecture uses `chmod 600`: owner read and write, nothing for anyone else. AWS's own guide uses `400`; both
+          pass. Now only the address is missing.
+        set: { mode: '600' }
+        show: [sshcode]
+      - say: |
+          Every computer online has an **IP address**, four numbers such as 192.0.2.10. On the instance page, click the
+          instance ID and copy its **Public IPv4 DNS**: a name that points to that address. Answer `yes` on the first connect.
+        define: [ip-address, public-dns]
+      - say: Practise reading permissions.
+        gate:
+          type: practice
+          template: chmod-octal
+    takeaway: The instance holds your public key; ssh proves you hold the private one, and refuses a key file others can read.
+
+  # ================================================================== 3. Install software
+  - id: install-chain
+    title: The install chain
+    goal: A fresh Ubuntu computer can't run a Spark notebook yet. What has to be installed, and why in that order?
+    skills: [install-chain]
+    state: { skip: none }
+    derive:
+      - { fn: installCheck, in: { skip: '@skip' }, out: ic }
+    stage:
+      - id: chain
+        widget: Matrix
+        props: { rows: '@ic.matrix.rows', cols: '@ic.matrix.cols', values: '@ic.matrix.values', title: 'Install steps', rowHeader: step }
+      - id: sym
+        widget: Readout
+        region: bottom
+        hidden: true
+        props:
+          items:
+            - { label: First sign of trouble, value: '{=ic.symptom}', tone: warn }
+      - id: skipper
+        widget: Choice
+        region: side
+        hidden: true
+        props:
+          label: Skip this step
+          style: dropdown
+          options:
+            - { value: none, label: 'nothing' }
+            - { value: repo, label: 'Anaconda key + apt source' }
+            - { value: conda, label: 'apt install conda' }
+            - { value: env, label: 'conda create -n bdcc' }
+            - { value: java, label: 'openjdk-17' }
+            - { value: spark, label: 'download + untar Spark' }
+            - { value: bashrc, label: '.bashrc exports' }
+            - { value: source, label: 'source .bashrc' }
+            - { value: pyspark, label: 'conda install pyspark' }
+            - { value: collab, label: 'jupyter-collaboration' }
+        bind: { value: skip }
+    beats:
+      - say: |
+          Fresh Ubuntu has almost nothing. Software comes through **apt**, Ubuntu's package manager: `sudo apt install x`
+          installs package x as the administrator. apt only knows the repositories on its list, and conda is not on it.
+          So the first lines save Anaconda's signing key, add its repository with `tee`, and run `apt update`.
+        define: [apt]
+        do:
+          - { target: chain, cmd: highlight, args: { sel: 'row:repo', tone: good } }
+      - say: |
+          Now `sudo apt install conda` works. **conda** manages Python packages. `conda create -n bdcc …` makes a
+          **conda environment** called bdcc: its own Python and packages, **JupyterLab** among them. JupyterLab is the
+          notebook program you will use from your browser.
+        define: [conda, conda-environment, jupyterlab]
+        do:
+          - { target: chain, cmd: highlight, args: { sel: ['row:conda', 'row:env'], tone: accent } }
+      - say: |
+          Spark is written for the **JVM**, the Java Virtual Machine. PySpark drives a JVM from Python, so the lecture
+          installs `openjdk-17-jre-headless`: Java 17's runtime, without screen and window parts a server doesn't need.
+        define: [jvm]
+        do:
+          - { target: chain, cmd: highlight, args: { sel: 'row:java', tone: accent } }
+      - say: |
+          `wget` downloads Spark and `tar xzvf` unpacks it into a folder. An **environment variable** is a named setting
+          the shell passes to programs: `SPARK_HOME` names that folder. **PATH** lists the folders searched for commands,
+          and `$SPARK_HOME/bin` goes in front.
+        define: [environment-variable, path-variable]
+        do:
+          - { target: chain, cmd: highlight, args: { sel: ['row:spark', 'row:bashrc'], tone: accent } }
+      - say: |
+          Typed once, those exports vanish when you log out. So they go at the end of **.bashrc**, the script every new
+          shell runs first. `source .bashrc` runs it in this shell now. Last, pyspark goes into bdcc, and
+          jupyter-collaboration adds shared editing.
+        define: [bashrc]
+        do:
+          - { target: chain, cmd: highlight, args: { sel: ['row:source', 'row:pyspark', 'row:collab'], tone: accent } }
+      - say: Suppose you skipped the Java step and ran everything else.
+        gate:
+          type: predict
+          question: When do you first notice that Java is missing?
+          options:
+            - 'When a notebook first starts a SparkSession'
+            - 'When `sudo apt install conda` runs'
+            - 'When `conda install pyspark` runs'
+            - 'Never: pyspark brings its own Java'
+          answer: 0
+          optionFeedback:
+            1: conda doesn't need Java.
+            2: Installing the pyspark package doesn't need Java; running Spark does.
+            3: The pyspark package needs a Java runtime already installed.
+          explain: Every install succeeds. The error comes only when Spark starts its JVM, the first time a notebook makes a SparkSession.
+      - say: |
+          Right: the failure waits until Spark runs. A chain fails at the first command that needs the missing piece,
+          which may be far from the step you skipped.
+        set: { skip: java }
+        show: [sym]
+      - say: Explore the chain. One step can be skipped without anything failing at all. Find it.
+        show: [skipper]
+        gate:
+          type: when
+          prompt: Pick a skipped step after which nothing fails.
+          when: 'ic.breaks == false and ic.skip != ''none'''
+          hint: Which step adds a feature that nothing else needs?
+      - say: Now put the commands in an order that works.
+        set: { skip: none }
+        gate:
+          type: practice
+          template: install-parsons
+      - say: Why bother with .bashrc?
+        gate:
+          type: reflect
+          prompt: Why write `export SPARK_HOME=…` in .bashrc instead of just typing it in the terminal?
+          model: |
+            An export typed in the terminal lasts only for that shell. After you log out, or in a new terminal, it is gone,
+            and Spark's commands are not found. .bashrc runs at the start of every new shell, so the variables come back
+            each time. `source .bashrc` applies them to the shell you already have open.
+    takeaway: 'Each step hands a piece to a later one: repository → conda → environment, Java → Spark → SPARK_HOME → pyspark.'
+
+  # ================================================================== 4. Run JupyterLab
+  - id: serve-jupyter
+    title: Serving Jupyter to the internet
+    goal: How do you start a notebook server that keeps running after you log out, and that your laptop can actually reach?
+    skills: [jupyter-serve]
+    state: { bindIp: localhost }
+    derive:
+      - { fn: jupyterServe, in: { bindIp: '@bindIp', tls: true }, out: js }
+    stage:
+      - id: cmds
+        widget: Code
+        props:
+          lang: bash
+          title: 'Set-up Jupyter security, then Run Jupyter'
+          source: |
+            screen
+            conda activate bdcc
+            openssl req -x509 -nodes -days 365 -newkey rsa:2048 \
+                -keyout jupyter.key -out jupyter.pem
+            jupyter lab password
+            jupyter lab --no-browser --ip 0.0.0.0 \
+                --certfile jupyter.pem --keyfile jupyter.key
+            # Ctrl+a, then d
+      - id: reach
+        widget: Readout
+        region: side
+        hidden: true
+        props:
+          items:
+            - { label: Jupyter accepts connections from, value: '{=js.reach}' }
+            - { label: Your laptop's browser, value: '{=js.fromLaptop}', tone: accent }
+      - id: bindpick
+        widget: Choice
+        region: side
+        hidden: true
+        props:
+          label: '--ip'
+          options:
+            - { value: localhost, label: 'left out (localhost)' }
+            - { value: 0.0.0.0, label: '0.0.0.0' }
+        bind: { value: bindIp }
+    beats:
+      - say: |
+          A program started in an ssh terminal stops when the connection closes. So the lecture first types `screen`.
+          A **screen session** keeps running on the instance after you disconnect, with Jupyter inside it.
+        define: [screen-session]
+        do:
+          - { target: cmds, cmd: highlight, args: { sel: ['line:1', 'line:2'], tone: accent } }
+      - say: |
+          Your notebook password will cross the internet, so it must be encrypted: **HTTPS**. HTTPS needs a certificate.
+          The lecture makes a **self-signed certificate**: made by you, not by an authority browsers trust.
+        define: [https, self-signed-certificate]
+        do:
+          - { target: cmds, cmd: highlight, args: { sel: ['line:3', 'line:4'], tone: accent } }
+      - say: |
+          `openssl req -x509`: make a finished certificate, not a request. `-nodes`: no passphrase on the key. `-days 365`:
+          valid a year. `-newkey rsa:2048`: a new 2048-bit RSA key. `-keyout` and `-out` name the two files.
+        do:
+          - { target: cmds, cmd: annotate, args: { sel: 'line:3', text: 'jupyter.key + jupyter.pem' } }
+      - say: |
+          `jupyter lab password` asks for a password twice and stores only a scrambled (hashed) form of it in `~/.jupyter`.
+          The browser will ask for it.
+        do:
+          - { target: cmds, cmd: highlight, args: { sel: 'line:5', tone: accent } }
+      - say: |
+          Many programs share one instance, so each waits on a numbered **port**; Jupyter's is 8888. The **listen address**
+          says which of the instance's own addresses it answers on. `--ip 0.0.0.0` means all of them. `--no-browser`:
+          there is no screen.
+        define: [network-port, listen-address]
+        do:
+          - { target: cmds, cmd: highlight, args: { sel: ['line:6', 'line:7'], tone: accent } }
+      - say: Suppose you forget `--ip 0.0.0.0`. Jupyter then listens only on localhost, the instance talking to itself.
+        gate:
+          type: predict
+          question: Your laptop's browser opens https://<public-dns>:8888. What happens?
+          options:
+            - 'The instance answers at once: connection refused'
+            - 'The login page appears'
+            - 'The browser waits a long time, then gives up'
+            - 'A certificate warning, then the login page'
+          answer: 0
+          optionFeedback:
+            1: Jupyter is not listening on the address your request arrives at.
+            2: Long silent waiting is a firewall dropping packets. Here the instance replies straight away.
+            3: The connection is refused before any certificate is sent.
+          explain: The request reaches the instance, but nothing listens on that address and port for outside callers, so the instance refuses it at once.
+      - say: |
+          That reply is **connection refused**: the computer answered, but no program accepts on that port. Now fix the
+          listen address.
+        define: [connection-refused]
+        show: [reach, bindpick]
+        gate:
+          type: when
+          prompt: Choose the --ip that lets your laptop reach Jupyter.
+          when: 'js.outside'
+          hint: Which address means "all of the instance's addresses"?
+      - say: |
+          Jupyter prints its address and keeps running. Press **Ctrl+a, then d** to detach. You can close ssh; `screen -r`
+          brings the session back later.
+        do:
+          - { target: cmds, cmd: highlight, args: { sel: 'line:8', tone: good } }
+      - say: One more why.
+        gate:
+          type: reflect
+          prompt: Why must Jupyter run inside screen, and not straight in your ssh terminal?
+          model: |
+            Programs started in an ssh terminal belong to that terminal and are stopped when the connection closes: Wi-Fi
+            drops, you close the laptop, or you log out. Jupyter is a server that must keep answering your browser, so it runs
+            inside screen, which lives on the instance and survives the disconnect. Detach with Ctrl+a d, reattach with screen -r.
+    takeaway: Run Jupyter inside screen, over HTTPS, with a password, listening on 0.0.0.0 port 8888.
+
+  # ================================================================== 5. Make the port publicly accessible
+  - id: firewall
+    title: Opening the door in the firewall
+    goal: Jupyter is running and listening. Why can't your browser reach it yet, and who else could, once you open it?
+    skills: [security-group]
+    state: { rs: wizard, port: 8888 }
+    derive:
+      - { fn: ruleSet, in: { name: '@rs' }, out: r }
+      - { fn: sgMatch, in: { rules: '@r.rules', port: '@port', sourceIp: 203.0.113.25 }, out: mine }
+      - { fn: sgMatch, in: { rules: '@r.rules', port: '@port', sourceIp: 198.51.100.77 }, out: theirs }
+    stage:
+      - id: rules
+        widget: Matrix
+        props: { rows: '@mine.matrix.rows', cols: '@mine.matrix.cols', values: '@mine.matrix.values', title: 'Inbound rules, checked for port {=port} from you', rowHeader: rule }
+      - id: verdicts
+        widget: Readout
+        region: side
+        hidden: true
+        props:
+          items:
+            - { label: 'You (203.0.113.25), port 8888', value: '{=mine.verdict}', tone: accent }
+            - { label: 'A stranger (198.51.100.77), port 8888', value: '{=theirs.verdict}', tone: warn }
+      - id: rspick
+        widget: Choice
+        region: side
+        hidden: true
+        props:
+          label: Rule sources
+          options:
+            - { value: deck, label: 'Anywhere-IPv4 (lecture)' }
+            - { value: narrow, label: 'My IP only' }
+        bind: { value: rs }
+    beats:
+      - say: |
+          Between the internet and your instance stands a **firewall**: a filter that lets some connections in and drops
+          the rest. On AWS each instance's firewall is its **security group**. The launch wizard made one with one rule:
+          SSH on port 22, from anywhere.
+        define: [firewall, security-group]
+      - say: |
+          Each **inbound rule** allows one kind of incoming connection: a type, a protocol (TCP here), a port range and a
+          source. A connection gets in if any rule matches it. Anything else is dropped.
+        define: [inbound-rule]
+        do:
+          - { target: rules, cmd: highlight, args: { sel: 'row:r1', tone: accent } }
+      - say: |
+          The source is a **CIDR block**, written address/n: the first n of the address's 32 bits are fixed. `/32` is one
+          address. `0.0.0.0/0` fixes nothing: every address on the internet. The console calls it Anywhere-IPv4.
+        define: [cidr-block]
+        do:
+          - { target: rules, cmd: highlight, args: { sel: 'cell:r1,source', tone: warn } }
+      - say: Jupyter is running with `--ip 0.0.0.0`. The group still has only the SSH rule.
+        gate:
+          type: predict
+          question: You open https://<public-dns>:8888. What does the browser do?
+          options:
+            - 'Waits with no answer, then gives up'
+            - 'Shows "connection refused" at once'
+            - 'Shows the Jupyter login page'
+            - 'Shows a certificate warning'
+          answer: 0
+          optionFeedback:
+            1: A refusal is a reply from the instance. Here the packets never reach it.
+            2: No rule matches port 8888, so the security group drops the request.
+            3: No connection is made, so no certificate is sent.
+          explain: No rule matches port 8888, so the security group drops the packets and sends nothing back. The browser waits, then gives up.
+      - say: |
+          That silent wait is a **connection time-out**. A firewall drops packets without a reply, so the caller only
+          learns by waiting. Compare a refusal, which comes back at once.
+        define: [connection-timeout]
+        show: [verdicts]
+      - say: |
+          The lecture's fix: Security tab → the security group → Edit inbound rules → Add rule, Custom TCP, port 8888,
+          source Anywhere-IPv4. Again for 4040, the **Spark UI**: the web page a running Spark application serves. Save rules.
+        set: { rs: deck }
+        define: [spark-ui]
+      - say: |
+          You are in now. So is everyone else: scanners try every open port, and only your password stops them. "My IP"
+          sets the source to your address /32. Narrow the rules so you get in and the stranger doesn't.
+        show: [rspick]
+        gate:
+          type: when
+          prompt: Let yourself in on 8888 while keeping the stranger out.
+          when: 'mine.allowed and not theirs.allowed'
+          hint: A source that holds exactly one address.
+      - say: |
+          Careful with SSH, though. The browser's EC2 Instance Connect comes from AWS's own addresses, so "My IP" on port
+          22 shuts it out; your own ssh still works. Replies need no outbound rule: the group remembers allowed connections.
+        set: { rs: deck }
+      - say: Two settings in this lesson look alike.
+        gate:
+          type: predict
+          question: Which setting decides which internet callers may even reach port 8888?
+          options:
+            - 'The inbound rule source 0.0.0.0/0'
+            - "Jupyter's --ip 0.0.0.0"
+            - 'Both mean the same, so either one is enough'
+            - 'The .pem file permissions'
+          answer: 0
+          optionFeedback:
+            1: --ip is where Jupyter listens on the instance. It does not filter callers.
+            2: They are checked in different places, and each one missing stops the browser.
+            3: The key file is only for ssh logins.
+          explain: The rule's source (in AWS's firewall) filters callers. --ip (on the instance) picks the addresses Jupyter listens on. Both must allow the connection.
+      - say: Count which connections get in.
+        gate:
+          type: practice
+          template: sg-count
+    takeaway: A security group drops everything no inbound rule allows; the source CIDR decides who may knock, and /0 means everyone.
+
+  # ================================================================== 6. Visit JupyterLab
+  - id: visit
+    title: Following one request
+    goal: You type an address into the browser. What does the request pass through, and what does each kind of failure look like?
+    skills: [request-path]
+    state: { fault: none, target: jupyter }
+    derive:
+      - { fn: scenario, in: { fault: '@fault', target: '@target' }, out: f }
+    stage:
+      - id: hops
+        widget: Matrix
+        props: { rows: '@f.matrix.rows', cols: '@f.matrix.cols', values: '@f.matrix.values', title: '{=f.shownUrl}', rowHeader: hop }
+      - id: player
+        widget: StepPlayer
+        region: bottom
+        hidden: true
+        props: { fn: scenario, in: { fault: none, target: jupyter }, roles: { hops: hops } }
+      - id: seen
+        widget: Readout
+        region: side
+        hidden: true
+        props:
+          items:
+            - { label: The browser shows, value: '{=f.symptom}', tone: accent }
+      - id: faultpick
+        widget: Choice
+        region: side
+        hidden: true
+        props:
+          label: What is wrong
+          style: dropdown
+          options:
+            - { value: http, label: 'typed http:// for Jupyter' }
+            - { value: stopped, label: 'instance stopped' }
+            - { value: no-rule, label: 'no inbound rule for 8888' }
+            - { value: localhost, label: 'Jupyter without --ip 0.0.0.0' }
+            - { value: old-dns, label: 'old DNS name after a restart' }
+        bind: { value: fault }
+    beats:
+      - say: |
+          Back on the instance page, copy the Public IPv4 DNS. The lecture's URL is `https://` + that name + `:8888`. The
+          scheme says HTTPS, the name finds the instance, and the port after the colon picks Jupyter.
+      - say: Play one healthy visit, hop by hop.
+        show: [player]
+        gate:
+          type: event
+          prompt: Play the visit to the end.
+          target: player
+          event: done
+      - say: |
+          Every hop passed, with one warning. The browser can't check a self-signed certificate, so it warns. It is your
+          own certificate, so continue (Advanced → proceed), then type the password you set.
+        do:
+          - { target: hops, cmd: highlight, args: { sel: 'row:tls', tone: warn } }
+      - say: A classmate types the address with `http://` instead of `https://`.
+        hide: [player]
+        gate:
+          type: predict
+          question: Which hop fails?
+          options:
+            - 'The HTTPS handshake: Jupyter expects HTTPS'
+            - 'The security group'
+            - 'The name lookup'
+            - 'The instance state'
+          answer: 0
+          optionFeedback:
+            1: The rule is about port 8888, and the port is still 8888.
+            2: The name is the same; only the scheme changed.
+            3: The instance is still running.
+          explain: Everything up to the listener is the same. Jupyter was started with a certificate, so it expects HTTPS and the plain request fails.
+      - say: The request got all the way to Jupyter, then failed on the protocol.
+        set: { fault: http }
+        show: [seen]
+      - say: |
+          Different faults stop the request at different hops, and the browser shows a different symptom. Find a fault
+          whose symptom is a refusal.
+        show: [faultpick]
+        gate:
+          type: when
+          prompt: Pick the fault that makes the browser say "connection refused".
+          when: 'f.outcome == ''refused'''
+          hint: A refusal needs the request to reach a running instance where nothing listens for outside callers.
+      - say: |
+          A **refusal** means the request reached the instance. A **time-out** means it never did: stopped instance, missing
+          rule, or an old name. That one difference tells you where to look. The Spark UI on 4040 also answers only while
+          a SparkSession runs.
+        set: { fault: none }
+      - say: Which port for which job?
+        gate:
+          type: practice
+          template: which-port
+      - say: Think about debugging.
+        gate:
+          type: reflect
+          prompt: Your browser can't open Jupyter. How does "time-out" versus "connection refused" tell you where to look?
+          model: |
+            A time-out means no reply came back: the packets were dropped before any program saw them. Check that the
+            instance is running, the public DNS name is current, and an inbound rule allows the port from your address. A
+            refusal means the instance replied but nothing listened: check that Jupyter is running, started with --ip 0.0.0.0, on that port.
+    takeaway: 'Name → running → security group → listener → HTTPS → page. A time-out fails before the instance, a refusal at it.'
+
+  # ================================================================== 7. Stopping and starting
+  - id: stop-or-terminate
+    title: Stop, start, or terminate
+    goal: You are done for today. What keeps costing money while you sleep, and what changes when you come back?
+    skills: [instance-lifecycle, ec2-cost]
+    data: [deck, rates]
+    state: { actions: [], runHours: 730 }
+    derive:
+      - { fn: lifecycle, in: { actions: '@actions' }, out: lc }
+      - { fn: ec2Cost, in: { rate: '@deck.linuxRate', runHours: '@runHours', storageGiB: '@deck.storageGiB', storageRate: '@rates.storageRate', ipv4Rate: '@rates.ipv4Rate', hoursPerMonth: '@rates.hoursPerMonth' }, out: bill }
+      - { fn: ec2Cost, in: { rate: '@deck.linuxRate', runHours: 0, storageGiB: '@deck.storageGiB', storageRate: '@rates.storageRate', ipv4Rate: '@rates.ipv4Rate', hoursPerMonth: '@rates.hoursPerMonth' }, out: idle }
+    stage:
+      - id: timeline
+        widget: Matrix
+        props: { rows: '@lc.matrix.rows', cols: '@lc.matrix.cols', values: '@lc.matrix.values', title: 'The instance over time', rowHeader: step }
+      - id: idlebill
+        widget: Readout
+        region: side
+        hidden: true
+        props:
+          items:
+            - { label: 'Stopped all month (USD)', value: '@idle.total', format: 2, tone: warn }
+      - id: hrs
+        widget: Slider
+        region: side
+        hidden: true
+        props: { label: 'Running hours this month', min: 0, max: 730, step: 10 }
+        bind: { value: runHours }
+      - id: monthbill
+        widget: Readout
+        region: side
+        hidden: true
+        props:
+          items:
+            - { label: 'Compute (USD)', value: '@bill.compute', format: 2 }
+            - { label: 'Storage (USD)', value: '@bill.storage', format: 2 }
+            - { label: 'Public IPv4 (USD)', value: '@bill.ipv4', format: 2 }
+            - { label: 'Month total (USD)', value: '@bill.total', format: 2, tone: accent }
+    beats:
+      - say: |
+          The lecture's advice: stop instances when you are not using them. Stopped instances are not billed for compute.
+          But your 100 GiB volume still exists. AWS's example storage rate is 0.08 dollars per GB-month.
+      - say: You stop the instance and forget it for a whole month.
+        gate:
+          type: predict
+          question: What does that stopped month cost, in dollars? (No Elastic IP; the public IP is auto-assigned.)
+          answer: { value: 8, tol: 0.01 }
+          explain: '$100 \times 0.08 = 8$ dollars. Compute is zero and the auto-assigned public IP is released, but the volume is billed.'
+      - say: |
+          Eight dollars for a computer you never used. Stopped is cheap, not free.
+        show: [idlebill]
+      - say: |
+          Inside AWS's network the instance also has a **private IP address**, used only within AWS. Watch both addresses as
+          you stop it tonight.
+        set: { actions: [stop] }
+        define: [private-ip-address]
+        gate:
+          type: predict
+          question: You start it again tomorrow morning. What has changed?
+          options:
+            - 'The public IP and public DNS name; the private IP and your files are the same'
+            - 'Nothing at all'
+            - 'Your files on the volume are gone'
+            - 'The private IP; the public IP is the same'
+          answer: 0
+          optionFeedback:
+            1: The public address was released when it stopped.
+            2: The EBS volume keeps your files across stop and start.
+            3: The other way round.
+          explain: A stop releases the auto-assigned public IP and the start gets a new one, so the DNS name changes. The private IP and the volume stay.
+      - say: |
+          A new public address, so yesterday's URL and ssh command point nowhere. Copy the new Public IPv4 DNS each time.
+        set: { actions: [stop, start] }
+      - say: |
+          To keep one address, reserve an **Elastic IP** and attach it. Its price is 0.005 dollars an hour you hold it,
+          stopped or not. A stopped month with one costs 8 + 3.65 = 11.65 dollars.
+        define: [elastic-ip]
+      - say: |
+          At the end of the course, **terminate** the instance: it goes shutting-down → terminated, its root volume is
+          deleted, and their charges end. An Elastic IP stays in your account until you release it. There is no way back,
+          so save your notebooks first.
+        set: { actions: [stop, terminate] }
+        define: [terminate-instance]
+      - say: |
+          Back to a working month. Left running all month, the bill is large. Bring it under 30 dollars by running fewer hours.
+        set: { actions: [] }
+        show: [hrs, monthbill]
+        gate:
+          type: when
+          prompt: Drag the running hours until the month total is below 30 dollars.
+          when: 'bill.total < 30'
+          hint: Storage is fixed; compute and the public IP shrink with the hours.
+      - say: Now a full month's bill on fresh numbers.
+        gate:
+          type: practice
+          template: month-cost
+      - say: The semester is ending.
+        gate:
+          type: reflect
+          prompt: Your last BDCC exam is next week. Should you stop or terminate your instance today? Explain what each would cost and keep.
+          model: |
+            Stop it today: compute charges end but the volume keeps the installed stack and notebooks, for a small storage
+            charge, and you can start it for revision. After the exam, download anything you need and terminate it:
+            the instance and its root volume are deleted and their charges end (release any Elastic IP too).
+    takeaway: Stop to pause (storage still billed, new public address on start); terminate to end everything for good.

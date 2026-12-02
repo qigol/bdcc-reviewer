@@ -1,0 +1,1157 @@
+templates:
+  # ================================================================== launch and cost
+  - id: compute-cost
+    type: numeric
+    skills: [ec2-cost]
+    difficulty: 1
+    tags: [math]
+    generator: computeQ
+    lessonRef: { tab: intuition, id: rent-a-computer }
+    prompt: |
+      An instance type's [[on-demand-rate]] is {=rate|4} dollars per hour. You run the instance for {=hours} hours,
+      then stop it. What is the compute cost in dollars? Give 2 decimal places.
+    answer: { var: compute, tol: 0.011 }
+    hints:
+      - Compute is billed only for the hours the instance runs.
+      - Multiply the hourly rate by the running hours.
+    explanation: |
+      $ {=rate|4} \times {=hours} = {=compute|2f}$ dollars. While stopped, no compute is billed.
+
+  - id: month-cost
+    type: numeric
+    skills: [ec2-cost]
+    difficulty: 2
+    tags: [math]
+    generator: costQ
+    lessonRef: { tab: math-code, id: launch-cost }
+    prompt: |
+      A {=rate|4}-dollar-per-hour instance runs {=hoursPerDay} hours a day for {=days} days this month and is stopped
+      the rest of the time. Its [[ebs-volume]] is {=storageGiB} GiB at {=storageRate} dollars per GB-month, and its
+      auto-assigned public IPv4 address costs {=ipv4Rate|3} dollars per hour while attached. What is the month's total, in
+      dollars, to 2 decimal places?
+    answer: { var: total, tol: 0.011 }
+    hints:
+      - Three charges, each billed for a different stretch of time.
+      - Compute and the public IP count running hours; storage counts the whole month.
+      - 'Running hours: {=hoursPerDay} × {=days} = {=runHours}.'
+    explanation: |
+      Compute $ {=rate|4} \times {=runHours} = {=compute|2f}$, storage $ {=storageGiB} \times {=storageRate} = {=storage|2f}$,
+      IPv4 $ {=ipv4Rate|3} \times {=runHours} = {=ipv4|2f}$. Total $= {=total|2f}$ dollars.
+
+  - id: stopped-cost
+    type: numeric
+    skills: [instance-lifecycle, ec2-cost]
+    difficulty: 1
+    tags: [math]
+    generator: costQ
+    lessonRef: { tab: intuition, id: stop-or-terminate }
+    prompt: |
+      You **stop** your instance and leave it stopped for a whole month. Its [[ebs-volume]] is {=storageGiB} GiB at
+      {=storageRate} dollars per GB-month; the On-Demand rate is {=rate|4} dollars per hour, and the public IP is
+      auto-assigned (not an [[elastic-ip]]). What does the month cost, in dollars, to 2 decimal places?
+    answer: { var: stoppedPart, tol: 0.011 }
+    hints:
+      - Which charges end when the instance stops, and which do not?
+      - The volume keeps your files, so it keeps being billed.
+    explanation: |
+      Compute stops and the auto-assigned public IP is released, but the volume stays:
+      $ {=storageGiB} \times {=storageRate} = {=stoppedPart|2f}$ dollars.
+
+  - id: savings-cost
+    type: numeric
+    skills: [ec2-cost]
+    difficulty: 2
+    tags: [math]
+    generator: costQ
+    lessonRef: { tab: math-code, id: launch-cost }
+    prompt: |
+      Same set-up as an always-on instance: {=rate|4} dollars per hour, {=storageGiB} GiB at {=storageRate} per
+      GB-month, public IPv4 at {=ipv4Rate|3} per hour while running, 730 hours in the month. Instead, you run it only
+      {=runHours} hours and stop it the rest. How many dollars do you save compared with leaving it on? 2 decimal places.
+    answer: { var: savings, tol: 0.011 }
+    hints:
+      - Compute both monthly bills, then subtract.
+      - Storage is the same in both bills, so it cancels.
+    explanation: |
+      Always on: {=alwaysOn|2f}. Your month: {=total|2f}. Savings $= {=alwaysOn|2f} - {=total|2f} = {=savings|2f}$ dollars,
+      which is $({=rate|4} + {=ipv4Rate|3}) \times$ the stopped hours.
+
+  - id: bill-handcalc
+    type: hand-calc
+    skills: [ec2-cost]
+    difficulty: 3
+    tags: [math]
+    generator: costQ
+    lessonRef: { tab: math-code, id: launch-cost }
+    prompt: |
+      Work out the month's bill line by line. The instance costs {=rate|4} dollars per hour and runs
+      {=hoursPerDay} hours a day on {=days} days. The volume is {=storageGiB} GiB at {=storageRate} per GB-month. The
+      auto-assigned public IPv4 costs {=ipv4Rate|3} per hour while attached. Give each amount in dollars to 2 decimal places.
+    steps:
+      - prompt: Compute charge
+        answer: { var: compute, tol: 0.011 }
+        hint: 'Running hours first: {=hoursPerDay} × {=days}.'
+      - prompt: Storage charge
+        answer: { var: storage, tol: 0.011 }
+        hint: GiB times the monthly rate, for the whole month.
+      - prompt: Public IPv4 charge
+        answer: { var: ipv4, tol: 0.011 }
+        hint: Billed only while it is attached to a running instance.
+      - prompt: Total
+        answer: { var: total, tol: 0.011 }
+        hint: Add the three lines.
+    hints:
+      - Each line has its own rate and its own number of hours.
+    explanation: |
+      {=compute|2f} + {=storage|2f} + {=ipv4|2f} = {=total|2f} dollars.
+
+  - id: budget-hours
+    type: numeric
+    skills: [ec2-cost]
+    difficulty: 3
+    tags: [application]
+    generator: budgetQ
+    lessonRef: { tab: math-code, id: launch-cost }
+    prompt: |
+      A thesis group has {=budget} dollars of AWS credit for the month. Their instance costs {=rate|4} dollars per hour,
+      its volume is {=storageGiB} GiB at {=storageRate} per GB-month, and its public IPv4 costs {=ipv4Rate|3} per running
+      hour. How many hours can it run this month? Round to the nearest whole hour.
+    answer: { var: roundedHours, tol: 0 }
+    hints:
+      - Some of the budget is gone before the instance runs at all.
+      - Pay the month's storage first, then divide what is left by the cost of one running hour.
+    explanation: |
+      Storage $= {=storageGiB} \times {=storageRate} = {=storage|2f}$, leaving {=left|2f}. One running hour costs
+      $ {=rate|4} + {=ipv4Rate|3} = {=perHour|4}$. Hours $= {=left|2f} / {=perHour|4} = {=hours|2} \approx {=roundedHours}$.
+
+  - id: bill-find-error
+    type: find-error
+    skills: [ec2-cost]
+    difficulty: 3
+    tags: [math]
+    generator: costErrorQ
+    lessonRef: { tab: math-code, id: launch-cost }
+    prompt: |
+      A classmate estimated the month for an instance at {=rate|4} dollars per hour that ran {=runHours} hours, with a
+      {=storageGiB} GiB volume at 0.08 per GB-month and an auto-assigned public IPv4 at 0.005 per attached hour. Find the
+      first wrong line.
+    steps: '@steps'
+    wrong: '@wrong'
+    fixPrompt: What should that line's amount be, in dollars (2 decimal places)?
+    fix: { var: fixVal, tol: 0.011 }
+    hints:
+      - Check what span of time each line multiplies by.
+    explanation: |
+      Compute and the auto-assigned IP count only the {=runHours} running hours; storage counts the whole month. Right
+      lines: {=rightCompute|2f}, {=rightStorage|2f}, {=rightIpv4|2f}, total {=rightTotal|2f} dollars.
+
+  - id: launch-choices-match
+    type: match
+    skills: [ec2-launch]
+    difficulty: 1
+    tags: [term]
+    lessonRef: { tab: intuition, id: rent-a-computer }
+    prompt: Match each launch choice to what it decides.
+    pairs:
+      - ['AMI (Ubuntu 26.04 LTS)', 'The operating system and starting software']
+      - ['Instance type (t2.xlarge)', 'How many vCPUs and how much memory, and the hourly price']
+      - ['Key pair', 'Which private key can log in']
+      - ['Configure storage (100 GiB)', 'The size of the disk that keeps your files']
+      - ['Region', 'Which data-center location the instance runs in']
+    hints:
+      - 'Think of buying a computer: system, size, lock, disk, location.'
+    explanation: The AMI is the software, the type is the hardware size and price, the key pair is the lock, storage is the disk, and the region is where it all lives.
+
+  - id: ami-mcq
+    type: mcq
+    skills: [ec2-launch]
+    difficulty: 1
+    tags: [intuition]
+    lessonRef: { tab: intuition, id: rent-a-computer }
+    prompt: In the launch form you pick Ubuntu and "Ubuntu 26.04 LTS". What have you chosen?
+    options:
+      - The machine image the instance starts from, which sets its operating system
+      - The instance type, which sets the memory and CPUs
+      - The region the instance runs in
+      - The program you will use to log in
+    answer: 0
+    optionFeedback:
+      1: The instance type (t2.xlarge) is a separate choice on the next part of the form.
+      2: The region is picked at the top of the console before launching.
+      3: You log in with ssh or the browser; the image only decides the user name (ubuntu).
+    variants:
+      - prompt: Two classmates launch t2.xlarge instances; one picks the Ubuntu AMI, the other Amazon Linux. What differs?
+        options:
+          - The operating system and preinstalled software, including the login user name
+          - The number of vCPUs and the memory
+          - The hourly price for the same instance type and operating system
+          - Nothing; the AMI is only a label
+        answer: 0
+        optionFeedback:
+          1: Same instance type means the same vCPUs and memory.
+          2: The price follows the instance type and OS licence; Ubuntu and Amazon Linux are both billed at the Linux rate.
+          3: The AMI is a real disk image; it decides what the instance boots.
+      - prompt: Which login user name goes with an instance launched from the Ubuntu AMI?
+        options: ['`ubuntu`', '`root`', '`ec2-user`', 'Your AWS account email']
+        answer: 0
+        optionFeedback:
+          1: Direct root login is disabled; you log in as ubuntu and use sudo.
+          2: ec2-user is the name on Amazon Linux images.
+          3: The account email signs in to the console, not to the instance.
+    hints:
+      - 'AMI stands for Amazon Machine Image.'
+    explanation: The AMI is a ready-made disk image. It decides the operating system and its default user (`ubuntu` for Ubuntu).
+
+  - id: instance-type-mcq
+    type: mcq
+    skills: [ec2-launch]
+    difficulty: 2
+    tags: [intuition]
+    lessonRef: { tab: intuition, id: rent-a-computer }
+    prompt: Why does the lecture pick t2.xlarge (4 vCPUs, 16 GiB) rather than the smallest, cheapest type for a Spark notebook?
+    options:
+      - Spark runs in a JVM and keeps data in memory, and tasks run in parallel on the vCPUs
+      - A bigger type is the only way to get a public IP address
+      - Small types cannot run Ubuntu
+      - Bigger types are billed only while a notebook cell is running
+    answer: 0
+    optionFeedback:
+      1: Every type can get a public IP; size has nothing to do with it.
+      2: The AMI, not the type, decides the operating system; small types run Ubuntu fine.
+      3: Every type is billed for every second it is running, busy or idle.
+    variants:
+      - prompt: Your notebook crashes with an out-of-memory error on a t2.medium (4 GiB). Which change targets that directly?
+        options:
+          - Stop it, change the instance type to one with more memory, and start it again
+          - Add a second inbound rule for port 8888
+          - Make the EBS volume bigger
+          - Launch it in another region
+        answer: 0
+        optionFeedback:
+          1: Inbound rules control who may connect, not memory.
+          2: Disk is not memory; a bigger volume holds more files but not more in RAM.
+          3: The same type has the same memory in every region.
+    hints:
+      - 'What does Spark need lots of?'
+    explanation: Spark keeps working data in the JVM's memory and runs tasks in parallel, so memory and vCPUs decide what it can do.
+
+  - id: deck-flow-order
+    type: order
+    skills: [ec2-launch, request-path]
+    difficulty: 1
+    tags: [intuition]
+    lessonRef: { tab: intuition, id: rent-a-computer }
+    prompt: Put the lecture's five big steps in order.
+    items:
+      - Launch an EC2 instance
+      - Install the software (conda, Java, Spark, PySpark)
+      - Run JupyterLab
+      - Make the port publicly accessible
+      - Visit JupyterLab in the browser
+    hints:
+      - 'You need a computer before software, and a server before visitors.'
+    explanation: Rent the machine, install the stack, start the server, open the firewall for its port, then visit it.
+
+  # ================================================================== keys and ssh
+  - id: pem-lost-mcq
+    type: mcq
+    skills: [key-ssh]
+    difficulty: 1
+    tags: [intuition]
+    lessonRef: { tab: intuition, id: keys-and-locks }
+    prompt: You deleted `bdcc.pem` from your laptop. Can you download it again from the AWS console?
+    options:
+      - No; AWS kept only the public key, so the private key is gone
+      - Yes, from the Key pairs page
+      - Yes, but only from the region where you made it
+      - Yes, if the instance is stopped first
+    answer: 0
+    optionFeedback:
+      1: The Key pairs page lists names and fingerprints, not private keys.
+      2: No region keeps a copy; AWS never stored the private key.
+      3: Stopping changes nothing about keys.
+    variants:
+      - prompt: A teammate needs to ssh into the group's instance. What do you give them?
+        options:
+          - A copy of the private key file, sent privately, which they also chmod 600
+          - The public key, so they can log in with it
+          - Your AWS console password
+          - The instance's private IP address only
+        answer: 0
+        optionFeedback:
+          1: The public key is the lock on the instance, not a way in; logging in needs the private key.
+          2: Console passwords are not ssh logins, and sharing them is unsafe.
+          3: An address is not a credential; the private key proves who you are.
+      - prompt: Which file stays on the instance, and which on your laptop?
+        options:
+          - Public key on the instance; private key (.pem) on your laptop
+          - Private key on the instance; public key on your laptop
+          - Both keys on the instance
+          - Both keys stay with AWS
+        answer: 0
+        optionFeedback:
+          1: The secret half never leaves you; the instance holds only the public half.
+          2: If the private key were on the instance, anyone who reached its disk could log in.
+          3: AWS keeps only the public key; you download the private key once.
+    hints:
+      - 'Which half of the key pair does AWS keep?'
+    explanation: AWS stores the public key and places it on the instance. The private key is downloaded once, and AWS keeps no copy.
+
+  - id: ssh-code
+    type: code-fill
+    lang: bash
+    skills: [key-ssh, chmod-octal]
+    difficulty: 1
+    tags: [code]
+    lessonRef: { tab: math-code, id: ssh-key }
+    prompt: Complete the lecture's Linux/Mac commands to log in to an Ubuntu instance.
+    code: |
+      chmod __BLANK_1__ my_key.pem
+      ssh __BLANK_2__ my_key.pem __BLANK_3__@<public-dns>
+    blanks:
+      '1': { accept: ['600', '400'], hint: 'Owner may read and write; nobody else anything.' }
+      '2': { accept: ['-i'], hint: 'The flag that names the identity (key) file.' }
+      '3': { accept: ['ubuntu'], hint: 'The default user of the Ubuntu AMI.' }
+    hints:
+      - 'Lock the key file first, then tell ssh which key and which user.'
+    explanation: '`chmod 600` makes the key private; `-i` names the key file; `ubuntu` is the Ubuntu AMI''s user. (AWS''s own docs use 400, which works too.)'
+
+  - id: connect-two-tier
+    type: two-tier
+    skills: [key-ssh, security-group]
+    difficulty: 2
+    tags: [intuition]
+    lessonRef: { tab: intuition, id: keys-and-locks }
+    prompt: You edit the SSH rule's source from Anywhere-IPv4 to "My IP". Does the console's **EC2 Instance Connect** button still work?
+    options: ['No, it can no longer connect', 'Yes, nothing changes', 'Yes, but only after a reboot']
+    answer: 0
+    reasons:
+      - Instance Connect reaches port 22 from AWS's own service addresses, which are not your IP
+      - Instance Connect does not use port 22 at all
+      - Security group changes only apply after a reboot
+    reasonAnswer: 0
+    optionFeedback:
+      1: The browser terminal still needs to get in on port 22.
+      2: Rule changes apply at once, with no reboot.
+    reasonFeedback:
+      1: It does use SSH on port 22 behind the scenes.
+      2: Security group changes apply immediately to running instances.
+    hints:
+      - 'Where does the Instance Connect connection come from?'
+    explanation: Instance Connect connects over SSH from AWS's service, so a rule that admits only your address shuts it out. Your own `ssh` from that address still works.
+
+  - id: chmod-octal
+    type: numeric
+    skills: [chmod-octal]
+    difficulty: 1
+    tags: [math]
+    generator: chmodQ
+    lessonRef: { tab: intuition, id: keys-and-locks }
+    prompt: '`ls -l` shows a key file''s permissions as `{=rwx}`. Which three-digit mode gives exactly these permissions with `chmod`?'
+    answer: { var: mode, tol: 0 }
+    hints:
+      - Split the nine letters into three groups of three - owner, group, others.
+      - In each group add r = 4, w = 2, x = 1.
+    explanation: |
+      `{=ownerStr}` → {=ownerDigit}, `{=groupStr}` → {=groupDigit}, `{=otherStr}` → {=otherDigit}, so the mode is {=mode}.
+
+  - id: chmod-handcalc
+    type: hand-calc
+    skills: [chmod-octal]
+    difficulty: 2
+    tags: [math]
+    generator: chmodQ
+    lessonRef: { tab: math-code, id: ssh-key }
+    prompt: 'Turn `{=rwx}` into a mode, one digit at a time.'
+    steps:
+      - prompt: 'The owner digit (from `{=ownerStr}`)'
+        answer: { var: ownerDigit, tol: 0 }
+        hint: r = 4, w = 2, x = 1; add the ones that are present.
+      - prompt: 'The group digit (from `{=groupStr}`)'
+        answer: { var: groupDigit, tol: 0 }
+        hint: A dash adds 0.
+      - prompt: 'The others digit (from `{=otherStr}`)'
+        answer: { var: otherDigit, tol: 0 }
+        hint: Same rule, last three letters.
+    hints:
+      - 'Owner first, then group, then others.'
+    explanation: 'The mode is {=mode}. {=verdict}: {=reason}.'
+
+  - id: chmod-verdict-mcq
+    type: mcq
+    skills: [chmod-octal, key-ssh]
+    difficulty: 2
+    tags: [intuition]
+    generator: chmodQ
+    lessonRef: { tab: intuition, id: keys-and-locks }
+    prompt: '`ls -l bdcc.pem` shows `{=rwx}` and you own the file. What does `ssh -i bdcc.pem ubuntu@<public-dns>` do with the key?'
+    options:
+      - Uses the key and logs in
+      - Warns that the file is too open and ignores the key
+      - Asks you to run chmod on the instance instead
+      - Uses the key only if you connect with PuTTY
+    answer: 0
+    shuffle: false
+    optionFeedback:
+      0: Look at the group and others letters. Any r, w or x there makes the file too open.
+      1: Group and others have only dashes here, so the file is private enough.
+      2: The check is on your copy of the private key, on your own computer.
+      3: The rule is ssh's own check on your private key file; PuTTY is just another client.
+    hints:
+      - 'Only the owner may have any permission on a private key.'
+    explanation: 'Mode {=mode}: {=reason}.'
+
+  # ================================================================== install chain
+  - id: install-parsons
+    type: order
+    code: true
+    skills: [install-chain]
+    difficulty: 2
+    tags: [code]
+    lessonRef: { tab: intuition, id: install-chain }
+    prompt: Build the install sequence on a fresh Ubuntu instance, in an order that works. Two lines don't belong.
+    items:
+      - 'echo "deb [...] https://repo.anaconda.com/pkgs/misc/debrepo/conda stable main" | sudo tee -a /etc/apt/sources.list.d/conda.list'
+      - 'sudo apt update'
+      - 'sudo apt install conda'
+      - 'conda create -n bdcc jupyterlab python ipykernel notebook numpy pandas matplotlib'
+      - 'sudo apt-get install openjdk-17-jre-headless'
+      - 'tar xzvf <downloaded file>'
+      - 'source .bashrc'
+      - 'conda install -n bdcc -c conda-forge pyspark'
+    distractors:
+      - 'conda install -n bdcc pyspark   # before conda create'
+      - 'sudo apt install pyspark'
+    hints:
+      - apt must know the repository before it can install conda.
+      - An environment must exist before you install into it.
+    explanation: |
+      Repository, update, conda, then the bdcc environment; Java and Spark next; reload `.bashrc` so `SPARK_HOME` and
+      `PATH` apply; then pyspark into bdcc. Installing into bdcc before it exists fails, and Ubuntu's apt has no pyspark package.
+
+  - id: java-why-mcq
+    type: mcq
+    skills: [install-chain]
+    difficulty: 1
+    tags: [intuition]
+    lessonRef: { tab: intuition, id: install-chain }
+    prompt: Why does a PySpark notebook need `openjdk-17-jre-headless` installed?
+    options:
+      - Spark itself runs in a Java Virtual Machine; PySpark starts one behind the scenes
+      - Jupyter is written in Java
+      - Java is needed to download files with wget
+      - conda refuses to install without Java
+    answer: 0
+    optionFeedback:
+      1: Jupyter is a Python program.
+      2: wget is its own small program; it needs no Java.
+      3: conda installs fine without Java; the failure comes later, when Spark starts.
+    variants:
+      - prompt: What does "headless" mean in `openjdk-17-jre-headless`?
+        options:
+          - A Java runtime without the parts for screens and windows, which a server doesn't need
+          - A Java runtime that cannot run programs
+          - Java without a version number
+          - Java that runs only inside Jupyter
+        answer: 0
+        optionFeedback:
+          1: It runs programs fine; it only leaves out graphics libraries.
+          2: The version is right there in the name, 17.
+          3: Any program on the instance can use it.
+      - prompt: You skipped the Java step. When do you first notice?
+        options:
+          - When a notebook first starts a SparkSession and Spark cannot find Java
+          - When `sudo apt install conda` runs
+          - When `conda create -n bdcc ...` runs
+          - Never; PySpark bundles its own Java
+        answer: 0
+        optionFeedback:
+          1: Installing conda does not need Java.
+          2: Creating an environment does not need Java.
+          3: The pyspark package does not bring a Java runtime; it needs one installed.
+    hints:
+      - 'What language family is Spark written in?'
+    explanation: Spark is written in Scala and runs on the JVM. PySpark is a Python front end that starts that JVM, so a Java runtime must be installed.
+
+  - id: skip-symptom-match
+    type: match
+    skills: [install-chain]
+    difficulty: 2
+    tags: [code]
+    lessonRef: { tab: math-code, id: install-stack }
+    prompt: Each line names a step someone skipped. Match it to the first problem they see.
+    pairs:
+      - ['Adding the Anaconda key and apt source', 'apt cannot find a package called conda']
+      - ['`conda create -n bdcc ...`', 'conda says the environment bdcc does not exist']
+      - ['Installing openjdk-17', 'The first SparkSession fails: no Java runtime']
+      - ['`conda install -n bdcc ... pyspark`', '`import pyspark` fails with ModuleNotFoundError']
+      - ['`source .bashrc`', 'This shell has no SPARK_HOME until you log in again']
+    hints:
+      - 'Each step provides something a later step uses.'
+    explanation: Every step supplies something the next ones need; skipping one breaks the first command that uses it.
+
+  - id: bashrc-code
+    type: code-fill
+    lang: bash
+    skills: [install-chain]
+    difficulty: 2
+    tags: [code]
+    lessonRef: { tab: math-code, id: install-stack }
+    prompt: Complete the lines added to `.bashrc`, and the command that applies them to the current shell.
+    code: |
+      export SPARK_HOME=/home/ubuntu/spark-x.y.z-bin-hadoop3
+      export PATH=$SPARK_HOME/__BLANK_1__:$__BLANK_2__
+      __BLANK_3__ .bashrc
+    blanks:
+      '1': { accept: ['bin'], hint: 'The folder of Spark''s commands.' }
+      '2': { accept: ['PATH'], hint: 'Keep the old list after the new folder.' }
+      '3': { accept: ['source', '.'], hint: 'Runs a script in this shell.' }
+    hints:
+      - 'PATH is a list of folders separated by colons.'
+    explanation: Put `$SPARK_HOME/bin` in front of the old `$PATH`, then `source .bashrc` so this shell sees both variables. (The Spark folder name depends on the version you downloaded.)
+
+  # ================================================================== serving Jupyter
+  - id: openssl-code
+    type: code-fill
+    lang: bash
+    skills: [jupyter-serve]
+    difficulty: 2
+    tags: [code]
+    lessonRef: { tab: math-code, id: run-jupyter }
+    prompt: Complete the lecture's command that makes a self-signed certificate and its key for Jupyter.
+    code: |
+      openssl req __BLANK_1__ -nodes -days __BLANK_2__ -newkey rsa:2048 -keyout jupyter.key -out jupyter.pem
+    blanks:
+      '1': { accept: ['-x509'], hint: 'Makes a finished certificate, not a request to an authority.' }
+      '2': { accept: ['365'], hint: 'How long it stays valid, in days.' }
+    hints:
+      - 'The lecture''s certificate lasts a year.'
+    explanation: '`-x509` outputs a self-signed certificate instead of a signing request; `-days 365` makes it valid for a year (the default is only 30).'
+
+  - id: jupyter-code
+    type: code-fill
+    lang: bash
+    skills: [jupyter-serve]
+    difficulty: 1
+    tags: [code]
+    lessonRef: { tab: math-code, id: run-jupyter }
+    prompt: Complete the lecture's command that starts JupyterLab so your laptop can reach it over HTTPS.
+    code: |
+      jupyter lab --no-browser --ip __BLANK_1__ --certfile __BLANK_2__ --keyfile jupyter.key
+    blanks:
+      '1': { accept: ['0.0.0.0'], hint: 'Listen on every address of the instance.' }
+      '2': { accept: ['jupyter.pem'], hint: 'The certificate file openssl wrote with -out.' }
+    hints:
+      - 'Which file did openssl write with -out?'
+    explanation: '`--ip 0.0.0.0` makes Jupyter accept connections from outside; `--certfile jupyter.pem` and `--keyfile jupyter.key` turn on HTTPS.'
+
+  - id: screen-mcq
+    type: mcq
+    skills: [jupyter-serve]
+    difficulty: 1
+    tags: [intuition]
+    lessonRef: { tab: intuition, id: serve-jupyter }
+    prompt: Why does the lecture start Jupyter inside `screen` and then press Ctrl+a, d?
+    options:
+      - So Jupyter keeps running after you close the ssh connection
+      - So Jupyter uses all four vCPUs
+      - So the browser trusts the certificate
+      - So the security group opens port 8888
+    answer: 0
+    optionFeedback:
+      1: screen does not change how much CPU a program uses.
+      2: Trust comes from the certificate, not from the terminal it runs in.
+      3: Ports are opened in the security group, in the console.
+    variants:
+      - prompt: You started `jupyter lab` in a plain ssh terminal (no screen) and closed your laptop. What happens to Jupyter?
+        options:
+          - It stops when the ssh connection closes, so the page stops working
+          - It keeps running because the instance is still running
+          - It moves itself into a screen session
+          - It restarts on port 8889
+        answer: 0
+        optionFeedback:
+          1: The instance runs on, but programs tied to the closed terminal are stopped.
+          2: Nothing moves a program into screen by itself.
+          3: Nothing restarts it.
+      - prompt: You detached with Ctrl+a, d yesterday. How do you see Jupyter's output again after logging back in?
+        options: ['`screen -r`', '`jupyter lab` again', '`source .bashrc`', '`sudo apt update`']
+        answer: 0
+        optionFeedback:
+          1: That would try to start a second server; the first is still running.
+          2: That reloads settings; it doesn't show the running session.
+          3: That refreshes the package lists.
+    hints:
+      - 'What happens to a terminal''s programs when the terminal goes away?'
+    explanation: Programs in a plain ssh terminal end when it closes. screen keeps a session alive on the instance; Ctrl+a, d detaches and `screen -r` reattaches.
+
+  - id: jupyter-find-error
+    type: find-error
+    code: true
+    skills: [jupyter-serve, request-path]
+    difficulty: 3
+    tags: [code]
+    lessonRef: { tab: math-code, id: run-jupyter }
+    prompt: |
+      Inbound rules allow 8888 from Anywhere-IPv4 and the instance is running, but your browser gets "connection refused"
+      at `https://<public-dns>:8888`. Click the first line with the mistake.
+    steps:
+      - 'screen'
+      - 'conda activate bdcc'
+      - 'openssl req -x509 -nodes -days 365 -newkey rsa:2048 -keyout jupyter.key -out jupyter.pem'
+      - 'jupyter lab password'
+      - 'jupyter lab --no-browser --certfile jupyter.pem --keyfile jupyter.key'
+    wrong: 4
+    stepFeedback:
+      0: screen only keeps the session alive; it affects nothing the browser sees.
+      1: Activating bdcc is right; JupyterLab is installed there.
+      2: The certificate is fine; a bad certificate gives a warning, not a refusal.
+      3: A password matters only after the page loads.
+    hints:
+      - 'A refusal means the packet arrived but no program accepted it on that address.'
+    explanation: Without `--ip 0.0.0.0` Jupyter listens on localhost only, so connections from outside are refused even though the security group lets them in.
+
+  # ================================================================== security group
+  - id: cidr-size
+    type: numeric
+    skills: [security-group]
+    difficulty: 2
+    tags: [math]
+    generator: cidrQ
+    lessonRef: { tab: math-code, id: sg-match }
+    prompt: 'An inbound rule''s source is `{=cidr}`. How many IPv4 addresses may connect through it?'
+    answer: { var: size, tol: 0 }
+    hints:
+      - The number after the slash counts fixed bits out of 32.
+      - The free bits can take any value.
+    explanation: '$32 - {=prefix} = {=hostBits}$ free bits, so $2^{ {=hostBits} } = {=size}$ addresses.'
+
+  - id: sg-count
+    type: numeric
+    skills: [security-group]
+    difficulty: 3
+    tags: [math]
+    generator: sgCountQ
+    lessonRef: { tab: intuition, id: firewall }
+    prompt: |
+      A security group has these inbound rules (all TCP):
+
+      {=rulesTable}
+
+      Four connection tries arrive:
+
+      {=triesTable}
+
+      How many of them does the security group let in?
+    answer: { var: allowed, tol: 0 }
+    hints:
+      - A try gets in only if one rule matches **both** its port and its source.
+      - '`/32` is a single address; `/24` covers every address with the same first three numbers.'
+    explanation: '{=which}: {=allowed} let in.'
+
+  - id: listen-vs-source-mcq
+    type: mcq
+    skills: [security-group, jupyter-serve]
+    difficulty: 2
+    tags: [intuition]
+    lessonRef: { tab: intuition, id: firewall }
+    prompt: The lecture uses `--ip 0.0.0.0` for Jupyter and the source `0.0.0.0/0` for the inbound rule. What does each decide?
+    options:
+      - '`--ip 0.0.0.0`: Jupyter accepts on every address of the instance. `0.0.0.0/0`: any internet address may knock'
+      - Both say the same thing, so one of them can be left out
+      - '`--ip 0.0.0.0` opens port 8888 in the security group; `0.0.0.0/0` sets Jupyter''s address'
+      - '`--ip 0.0.0.0` hides Jupyter from the internet; `0.0.0.0/0` blocks everyone'
+    answer: 0
+    optionFeedback:
+      1: They are checked at different places. Either one missing stops the browser.
+      2: Swapped. The flag is read by Jupyter on the instance; the rule lives in AWS's firewall.
+      3: Both mean "everything", one for the instance's own addresses, one for sources on the internet.
+    variants:
+      - prompt: The 8888 rule exists, but Jupyter was started without `--ip 0.0.0.0`. What does your browser see?
+        options: ['Connection refused', 'A time-out', 'The login page', 'A certificate warning, then the page']
+        answer: 0
+        optionFeedback:
+          1: A time-out means no answer; here the instance answers that nothing listens for outside callers.
+          2: Jupyter is only listening to the instance itself.
+          3: The connection is refused before any certificate is sent.
+      - prompt: Jupyter runs with `--ip 0.0.0.0`, but the 8888 rule was never added. What does your browser see?
+        options: ['A time-out', 'Connection refused', 'The login page', 'A certificate warning, then the page']
+        answer: 0
+        optionFeedback:
+          1: Refused means the packet reached the instance; here the firewall drops it first, silently.
+          2: The firewall never lets the request reach Jupyter.
+          3: No connection is made, so no certificate is sent.
+    hints:
+      - 'One is read by Jupyter, the other by AWS''s firewall.'
+    explanation: '`--ip 0.0.0.0` is where Jupyter listens (all of the instance''s addresses). `0.0.0.0/0` is which callers the firewall admits (all internet addresses). Both are needed.'
+
+  - id: sg-stateful-mcq
+    type: mcq
+    skills: [security-group]
+    difficulty: 2
+    tags: [intuition]
+    lessonRef: { tab: math-code, id: sg-match }
+    prompt: The lecture adds only **inbound** rules. How do Jupyter's replies get back to your browser?
+    options:
+      - The security group is stateful, so replies to an allowed connection go out automatically
+      - They don't; you must also add an outbound rule for 8888
+      - Replies travel through the Instance Connect service
+      - The browser reads the reply from the EBS volume
+    answer: 0
+    optionFeedback:
+      1: Outbound traffic is allowed by default, and replies to allowed inbound traffic are always let out.
+      2: Instance Connect is only the console's terminal.
+      3: Browsers talk to programs over the network, not to disks.
+    hints:
+      - 'Does the firewall remember connections it let in?'
+    explanation: Security groups track connections. A reply to an allowed inbound connection is allowed out whatever the outbound rules say.
+
+  - id: transfer-db-mcq
+    type: mcq
+    skills: [security-group]
+    difficulty: 3
+    tags: [application]
+    lessonRef: { tab: intuition, id: firewall }
+    prompt: A café's ordering app runs a PostgreSQL database on an instance, port 5432. The developer adds Custom TCP 5432 from Anywhere-IPv4 "to make testing easy". What is the best fix?
+    options:
+      - Change the source to the app server's address (or the developer's /32), keeping 5432 closed to everyone else
+      - Leave the source and rely on the database password alone
+      - Add an outbound rule that blocks 5432
+      - Move the rule to port 8888, which is safer
+    answer: 0
+    optionFeedback:
+      1: A password helps, but every internet scanner can still try it. Narrow the source first.
+      2: Outbound rules don't stop strangers connecting in.
+      3: The port number doesn't make anything safe; the source range does.
+    variants:
+      - prompt: A group's JupyterLab is open on 8888 to 0.0.0.0/0 with a password. Three members work from home with fixed addresses. What narrows the risk most simply?
+        options:
+          - Replace the source with three /32 rules, one per member's address
+          - Change Jupyter's port to 9999 and keep 0.0.0.0/0
+          - Remove the password, since the port is unusual
+          - Add a deny rule for strangers
+        answer: 0
+        optionFeedback:
+          1: Scanners try every port; a new number hides nothing.
+          2: The password is the last line of defense; never remove it.
+          3: Security groups have only allow rules.
+      - prompt: A Streamlit dashboard on an instance listens on port 8501. Teammates get a time-out. What do you add?
+        options:
+          - An inbound Custom TCP rule for 8501, with their addresses as the source
+          - An inbound rule for 8888
+          - An outbound rule for 8501
+          - Nothing; time-outs mean the app crashed
+        answer: 0
+        optionFeedback:
+          1: 8888 is Jupyter's port; the dashboard listens on 8501.
+          2: Inbound connections need an inbound rule.
+          3: A crashed app gives "refused", not a time-out; a time-out points at the firewall.
+    hints:
+      - 'Which part of a rule decides who may connect?'
+    explanation: The source CIDR decides who can even try to connect. Narrow it to the addresses that need access.
+
+  # ================================================================== the request path
+  - id: which-port
+    type: numeric
+    skills: [request-path]
+    difficulty: 1
+    tags: [intuition]
+    generator: portQ
+    lessonRef: { tab: intuition, id: visit }
+    prompt: 'On the lecture''s instance you want to {=what}. Which port does that connection go to?'
+    answer: { var: port, tol: 0 }
+    hints:
+      - Each program on the instance listens on its own port.
+      - 'SSH, Jupyter and the Spark UI each have a different number.'
+    explanation: 'SSH uses 22, JupyterLab 8888, and the Spark UI 4040. Here: {=port}.'
+
+  - id: symptom-mcq
+    type: mcq
+    skills: [request-path]
+    difficulty: 3
+    tags: [intuition]
+    generator: faultQ
+    lessonRef: { tab: math-code, id: request-path }
+    prompt: |
+      The lecture's set-up has one thing wrong: {=why} You open `{=url}`. What does the browser show?
+    options:
+      - The page loads (after a certificate warning for Jupyter)
+      - Nothing comes back, and it times out
+      - '"Connection refused" at once'
+      - A protocol or secure-connection error
+    answer: 0
+    shuffle: false
+    optionFeedback:
+      0: Something on the path fails, so the page cannot load.
+      1: A time-out needs the packets to be dropped (firewall, stopped instance, old address). Check where this fault stops them.
+      2: A refusal needs the request to reach a running instance where nothing listens. Check where this fault stops it.
+      3: A protocol error needs a program to answer in a different protocol (http vs https).
+    hints:
+      - 'Walk the path - name, instance, firewall, listener, HTTPS - and stop at the fault.'
+    explanation: '{=symptom}'
+
+  - id: request-order
+    type: order
+    skills: [request-path]
+    difficulty: 1
+    tags: [intuition]
+    lessonRef: { tab: intuition, id: visit }
+    prompt: Put the path of a browser request to `https://<public-dns>:8888` in order.
+    items:
+      - The name is looked up and gives the instance's public IP
+      - The packets reach the running instance's network
+      - The security group checks port 8888 against its inbound rules
+      - JupyterLab, listening on 0.0.0.0:8888, accepts the connection
+      - The HTTPS handshake uses the self-signed certificate (the browser warns)
+      - JupyterLab sends its login page
+    hints:
+      - 'The firewall checks before any program sees the packet.'
+    explanation: Name lookup, the instance, the firewall, the listening program, encryption, then the page.
+
+  - id: transfer-port-mcq
+    type: mcq
+    skills: [request-path, security-group]
+    difficulty: 2
+    tags: [application]
+    lessonRef: { tab: intuition, id: visit }
+    prompt: A friend runs a Flask API on an instance with `flask run --host 0.0.0.0 --port 5000`. The security group allows only 22. Their phone app gets a time-out. Which change fixes it?
+    options:
+      - Add an inbound TCP rule for 5000 with a suitable source
+      - Restart Flask with `--host 127.0.0.1`
+      - Add an inbound rule for 8888
+      - Stop and start the instance
+    answer: 0
+    optionFeedback:
+      1: 127.0.0.1 is localhost; outside callers would then be refused as well.
+      2: 8888 is Jupyter's port; the API listens on 5000.
+      3: That changes the public address and still leaves 5000 closed.
+    variants:
+      - prompt: Your notebook's SparkSession is stopped, and the 4040 rule exists. What does `http://<public-dns>:4040` give?
+        options: ['Connection refused', 'A time-out', 'The Spark UI', 'A certificate warning']
+        answer: 0
+        optionFeedback:
+          1: The firewall lets 4040 in, so the instance answers.
+          2: The Spark UI lives only while a SparkSession runs.
+          3: The Spark UI is plain HTTP, and nothing is listening anyway.
+      - prompt: After stopping and starting the instance, your saved bookmark `https://<old-public-dns>:8888` times out. What do you do?
+        options:
+          - Copy the new Public IPv4 DNS from the instance page and use it
+          - Add a new 8888 rule
+          - Make a new certificate
+          - Run `chmod 600` on the key again
+        answer: 0
+        optionFeedback:
+          1: The rule is still there; the address changed.
+          2: The certificate is still valid; the browser never reached the instance.
+          3: Key permissions matter for ssh, not for the browser.
+    hints:
+      - 'Time-out usually means the firewall, a stopped instance or an old address.'
+    explanation: Find the layer that fails. A time-out points at the firewall, a stopped instance or an old address; a refusal points at the listening program.
+
+  # ================================================================== lifecycle
+  - id: stop-multi
+    type: multi
+    skills: [instance-lifecycle]
+    difficulty: 1
+    tags: [intuition]
+    lessonRef: { tab: intuition, id: stop-or-terminate }
+    prompt: Your instance has been **stopped** for a week. Which of these are you still billed for?
+    options:
+      - The EBS volume
+      - An Elastic IP attached to it
+      - Instance hours (compute)
+      - The auto-assigned public IP address
+    answer: [0, 1]
+    optionFeedback:
+      0: The volume still exists and holds your files, so it is billed.
+      1: An Elastic IP is billed every hour you hold it, stopped or not.
+      2: Stopped instances are not billed for compute.
+      3: The auto-assigned public IP is released when the instance stops.
+    hints:
+      - 'What still exists while the instance is stopped?'
+    explanation: Stopping ends compute charges and releases the auto-assigned public IP. The EBS volume and any Elastic IP remain, so both are still billed.
+
+  - id: lifecycle-mcq
+    type: mcq
+    skills: [instance-lifecycle]
+    difficulty: 2
+    tags: [intuition]
+    lessonRef: { tab: math-code, id: stop-start }
+    prompt: You stop the instance overnight and start it in the morning (no Elastic IP). What has changed?
+    options:
+      - Its public IP and public DNS name; the private IP and the files on EBS are the same
+      - Nothing at all
+      - The files on the EBS volume are gone
+      - The private IP; the public IP stays
+    answer: 0
+    optionFeedback:
+      1: The public address is released on stop and a new one is given on start.
+      2: The EBS volume keeps your files across stop and start.
+      3: The other way round.
+    variants:
+      - prompt: Which action can never be undone?
+        options: ['Terminate', 'Stop', 'Reboot', 'Detach a key pair']
+        answer: 0
+        optionFeedback:
+          1: A stopped instance can be started again.
+          2: A reboot keeps the same instance running.
+          3: Not a lecture action, and keys can be changed again anyway.
+      - prompt: The console shows the instance as "pending". What is happening?
+        options:
+          - It is starting up and will be running shortly
+          - It is being deleted
+          - It is stopped and waiting for you
+          - It is waiting for payment
+        answer: 0
+        optionFeedback:
+          1: Deleting shows "shutting-down", then "terminated".
+          2: That would show "stopped".
+          3: Billing doesn't create a state.
+    hints:
+      - 'Which addresses belong to the instance itself, and which are lent?'
+    explanation: An auto-assigned public IP is released on stop, so the public DNS name changes. The private IP and the EBS volume stay.
+
+  - id: month-case
+    type: case
+    skills: [ec2-cost, instance-lifecycle]
+    difficulty: 3
+    tags: [application]
+    generator: costQ
+    lessonRef: { tab: application, id: thesis-box }
+    prompt: |
+      **A study group's month.** Their instance costs {=rate|4} dollars per hour and ran {=runHours} hours this month.
+      Its volume is {=storageGiB} GiB at {=storageRate} dollars per GB-month, and the public IPv4 is auto-assigned at
+      {=ipv4Rate|3} per attached hour. Give amounts in dollars to 2 decimal places.
+    parts:
+      - type: numeric
+        prompt: What did compute cost?
+        answer: { var: compute, tol: 0.011 }
+        explanation: '$ {=rate|4} \times {=runHours} = {=compute|2f}$.'
+      - type: numeric
+        prompt: What is the whole month's bill?
+        answer: { var: total, tol: 0.011 }
+        explanation: '{=compute|2f} + {=storage|2f} + {=ipv4|2f} = {=total|2f}.'
+      - type: numeric
+        prompt: Next month they leave it stopped all month. What will it cost?
+        answer: { var: stoppedPart, tol: 0.011 }
+        explanation: 'Only the volume: {=stoppedPart|2f}.'
+      - type: mcq
+        prompt: The project is over, and they hold no Elastic IP. Which action brings the bill to zero?
+        options: ['Terminate the instance (its root volume is deleted)', 'Stop the instance', 'Reboot the instance', 'Remove the 8888 inbound rule']
+        answer: 0
+        optionFeedback:
+          1: Stopped instances still pay for their volume.
+          2: A reboot keeps everything running.
+          3: Rules are free; the instance and volume are what cost.
+        explanation: Only terminating deletes the instance and its root volume.
+    hints:
+      - 'Running hours for compute and IP, the whole month for storage.'
+    explanation: Compute {=compute|2f}, total {=total|2f}, a stopped month {=stoppedPart|2f}; with no Elastic IP held, terminating stops all charges.
+
+  - id: stop-terminate-explain
+    type: explain
+    skills: [instance-lifecycle]
+    difficulty: 2
+    tags: [intuition]
+    lessonRef: { tab: intuition, id: stop-or-terminate }
+    prompt: Explain when you would **stop** the course instance and when you would **terminate** it, and what each costs afterwards.
+    model: |
+      Stop it at the end of every work session: compute billing ends, the auto-assigned public IP is released, and the
+      EBS volume keeps the installed stack and notebooks, so you pay only storage (and any Elastic IP). Starting again
+      gives a new public DNS name. Terminate it when the course is over and your files are saved elsewhere: the instance
+      and its root volume are deleted, their charges end, and nothing can be restarted. Release any Elastic IP too, or it keeps billing.
+    checklist:
+      - Stopping ends compute charges but keeps the EBS volume, which is still billed
+      - A restarted instance has a new public IP and DNS name
+      - Terminating deletes the instance and its root volume for good
+      - Save your work before terminating
+    hints:
+      - 'Think about what each action keeps.'
+    explanation: Stop to pause and keep your set-up; terminate to end everything once your files are safe.
+
+  # ================================================================== mock exam (exam.yaml); one examQ draw per attempt
+  - id: exam-bill
+    type: case
+    skills: [ec2-cost, instance-lifecycle]
+    difficulty: 3
+    tags: [application]
+    generator: examQ
+    lessonRef: { tab: math-code, id: launch-cost }
+    prompt: |
+      {=team}'s instance costs {=rate|4} dollars per running hour. This month it ran {=hoursPerDay} hours a day on
+      {=days} days ({=runHours} hours) and was stopped the rest of the 730-hour month. Its EBS volume is {=storageGiB} GiB
+      at {=storageRate} dollars per GB-month. Its public IPv4 is auto-assigned, at {=ipv4Rate|3} dollars per attached hour.
+      Give dollars to 2 decimal places.
+    parts:
+      - type: numeric
+        prompt: What did compute cost this month?
+        answer: { var: compute, tol: 0.011 }
+        hints: ['Rate times running hours.']
+        explanation: '$ {=rate|4} \times {=runHours} = {=compute|2f}$.'
+      - type: numeric
+        prompt: What is the month's total bill?
+        answer: { var: total, tol: 0.011 }
+        hints: ['Compute + storage (whole month) + IPv4 (running hours).']
+        explanation: '{=compute|2f} + {=storage|2f} + {=ipv4|2f} = {=total|2f}.'
+      - type: numeric
+        prompt: Next month the instance stays stopped the whole time. What will that month cost?
+        answer: { var: stoppedPart, tol: 0.011 }
+        hints: ['Which charge survives a stop?']
+        explanation: 'Only the volume: $ {=storageGiB} \times {=storageRate} = {=stoppedPart|2f}$.'
+    hints:
+      - Each line of the bill has its own hours.
+    explanation: Compute {=compute|2f}, total {=total|2f}; a stopped month costs only the volume, {=stoppedPart|2f}.
+
+  - id: exam-key
+    type: case
+    skills: [chmod-octal, key-ssh]
+    difficulty: 3
+    tags: [application]
+    generator: examQ
+    lessonRef: { tab: math-code, id: ssh-key }
+    prompt: |
+      A teammate of {=team} uploads the key to Jojie. `ls -l bdcc.pem` there shows `{=rwx}`, and they own the file.
+      They run `ssh -i bdcc.pem ubuntu@<public-dns>`.
+    parts:
+      - type: numeric
+        prompt: 'Which three-digit `chmod` mode gives exactly `{=rwx}`?'
+        answer: { var: mode, tol: 0 }
+        hints: ['Owner, group, others; r = 4, w = 2, x = 1.']
+        explanation: '`{=rwx}` is {=mode}.'
+      - type: numeric
+        prompt: How many permission bits do the group and others have between them? (ssh refuses the key if this is more than 0.)
+        answer: { var: looseBits, tol: 0 }
+        hints: ['Count the letters in the last six characters.']
+        explanation: 'Group and others hold {=looseBits} between them: {=verdict}, because {=reason}.'
+    hints:
+      - Private keys must be private to their owner.
+    explanation: 'Mode {=mode}: {=verdict}. `chmod 600 bdcc.pem` always fixes it.'
+
+  - id: exam-firewall
+    type: case
+    skills: [security-group]
+    difficulty: 3
+    tags: [application]
+    generator: examQ
+    lessonRef: { tab: math-code, id: sg-match }
+    prompt: |
+      {=team}'s security group has these inbound rules (all TCP):
+
+      {=rulesTable}
+
+      Four connection tries arrive:
+
+      {=triesTable}
+    parts:
+      - type: numeric
+        prompt: How many of the four tries does the security group let in?
+        answer: { var: allowed, tol: 0 }
+        hints: ['One rule must match both the port and the source.']
+        explanation: '{=which}.'
+      - type: numeric
+        prompt: 'How many IPv4 addresses does rule 2''s source `{=cidr}` cover?'
+        answer: { var: size, tol: 0 }
+        hints: ['$2^{32-n}$ for a /n block.']
+        explanation: '$2^{ {=hostBits} } = {=size}$ addresses.'
+    hints:
+      - Check port first, then whether the address is inside the source block.
+    explanation: '{=which}. Rule 2 covers {=size} addresses.'
+
+  - id: exam-ops
+    type: case
+    skills: [install-chain, instance-lifecycle]
+    difficulty: 3
+    tags: [application]
+    generator: examQ
+    lessonRef: { tab: math-code, id: install-stack }
+    prompt: |
+      The lecture's install steps, in order, then the first use:
+
+      {=stepsList}
+
+      A member of {=team} rebuilt the instance but **skipped step {=skipStep}**; every other step was typed as shown.
+      Later the instance went through: **{=actionsText}** (no Elastic IP).
+    parts:
+      - type: numeric
+        prompt: Which numbered step (1-10) is the first to fail?
+        answer: { var: failStep, tol: 0 }
+        hints: ['What does the skipped step hand to later steps? Find the first one that needs it.']
+        explanation: 'Skipping step {=skipStep} ({=skipWhat}) first shows at step {=failStep}: {=symptom}'
+      - type: numeric
+        prompt: How many different public IPv4 addresses has the instance had, counting the one from launch?
+        answer: { var: distinctPublic, tol: 0 }
+        hints: ['A stop releases the public address; each start gets a new one. A reboot keeps it.']
+        explanation: '{=distinctPublic} addresses. The private address {=privateIp} never changed.'
+    hints:
+      - Each step gives something to a later one.
+    explanation: 'First failure at step {=failStep}; {=distinctPublic} public addresses over {=actionsText}.'
+
+  - id: exam-identify
+    type: code-fill
+    lang: text
+    skills: [ec2-launch, jupyter-serve, security-group]
+    difficulty: 2
+    tags: [term]
+    lessonRef: { tab: intuition, id: serve-jupyter }
+    prompt: Identification. Fill in each blank with the term.
+    code: |
+      1. The ready-made disk image that sets an instance's operating system: __BLANK_1__
+      2. AWS's firewall attached to an instance, made of inbound rules: __BLANK_2__
+      3. The terminal tool that keeps Jupyter running after you log out: __BLANK_3__
+      4. The jupyter lab flag value that makes it listen on every address: --ip __BLANK_4__
+      5. The port of the Spark UI: __BLANK_5__
+    blanks:
+      '1': { accept: ['AMI', 'Amazon Machine Image', 'machine image'], hint: 'A...' }
+      '2': { accept: ['security group', 'SG'], hint: 'S... g...' }
+      '3': { accept: ['screen', 'GNU screen'], hint: 's...' }
+      '4': { accept: ['0.0.0.0'], hint: '0...' }
+      '5': { accept: ['4040'], hint: '40..' }
+    hints:
+      - All five appear in the lecture's steps, in this order.
+    explanation: AMI, security group, screen, `--ip 0.0.0.0`, 4040.
+
+  - id: exam-flags-mcq
+    type: mcq
+    skills: [jupyter-serve]
+    difficulty: 2
+    tags: [code]
+    lessonRef: { tab: math-code, id: run-jupyter }
+    prompt: 'In `openssl req -x509 -nodes -days 365 -newkey rsa:2048 -keyout jupyter.key -out jupyter.pem`, what does `-nodes` do?'
+    options:
+      - Leaves the private key without a passphrase, so Jupyter can read it unattended
+      - Makes a self-signed certificate instead of a signing request
+      - Sets how long the certificate is valid
+      - Creates a new 2048-bit RSA key
+    answer: 0
+    optionFeedback:
+      1: That is `-x509`.
+      2: That is `-days 365`.
+      3: That is `-newkey rsa:2048`.
+    variants:
+      - prompt: 'In `jupyter lab --no-browser --ip 0.0.0.0 --certfile jupyter.pem --keyfile jupyter.key`, what does `--no-browser` do?'
+        options:
+          - Starts the server without trying to open a browser on the instance, which has no screen
+          - Blocks browsers that have not entered the password
+          - Turns off HTTPS
+          - Listens on localhost only
+        answer: 0
+        optionFeedback:
+          1: The password protects logins; --no-browser has nothing to do with it.
+          2: HTTPS comes from --certfile and --keyfile.
+          3: Listening is set by --ip.
+        explanation: '`--no-browser` stops Jupyter trying to open a browser on the instance, which has no screen; you browse from your laptop.'
+      - prompt: 'In `conda install -n bdcc -c conda-forge pyspark`, what do `-n` and `-c` say?'
+        options:
+          - '-n: which environment to install into; -c: which channel to download from'
+          - '-n: no confirmation; -c: clean the cache first'
+          - '-n: the package name; -c: the version'
+          - '-n: the number of CPUs; -c: the cluster'
+        answer: 0
+        optionFeedback:
+          1: Those are other commands (-y skips confirmation; conda clean clears the cache).
+          2: The package name is the last word, pyspark.
+          3: conda has no CPU or cluster options here.
+        explanation: '`-n bdcc` names the environment to install into; `-c conda-forge` names the channel to download from.'
+    hints:
+      - Read each flag's name as an abbreviation.
+    explanation: '`-nodes` means "no DES": the key is written unencrypted, so the server can start without a passphrase prompt.'

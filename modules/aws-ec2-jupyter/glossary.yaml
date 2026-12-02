@@ -1,0 +1,294 @@
+terms:
+  # ---------------------------------------------------------------- renting a computer
+  - id: server
+    term: Server
+    short: A computer that runs all the time and answers requests sent to it over a network, such as web pages or logins.
+    long: Your EC2 [[ec2-instance|instance]] becomes a server once [[jupyterlab]] runs on it and waits for your browser.
+    related: [ec2-instance, network-port]
+  - id: aws-region
+    term: AWS Region
+    aka: [region]
+    short: A geographic area where AWS runs its data centers, such as N. Virginia or Singapore; you pick it before launching anything.
+    long: |
+      An [[ec2-instance|instance]], its [[ebs-volume|volume]] and its [[security-group]] all live in one region. Prices
+      differ between regions, and the console shows only the current region's instances, so a "missing" instance is often
+      in another region.
+    related: [ec2-instance, on-demand-rate]
+  - id: ec2-instance
+    term: EC2 instance
+    aka: [instance, EC2]
+    short: A virtual computer you rent from Amazon's Elastic Compute Cloud (EC2) service and pay for by the second while it runs.
+    long: |
+      Launching one means choosing an [[ami]], an [[instance-type]], a [[key-pair]], an [[ebs-volume]] and a
+      [[security-group]]. Its [[instance-state]] decides whether it is billed.
+    related: [ami, instance-type, ebs-volume, instance-state, aws-region]
+  - id: ami
+    term: AMI (Amazon Machine Image)
+    aka: [Amazon Machine Image, machine image]
+    short: A ready-made disk image that decides the operating system and starting software of a new instance, such as Ubuntu 26.04 LTS.
+    long: |
+      The lecture picks the Ubuntu AMI. It also decides the login name: `ubuntu` for Ubuntu images. See [[ssh]].
+    related: [ec2-instance, instance-type]
+  - id: instance-type
+    term: Instance type
+    short: The size of the rented computer, naming its number of virtual CPUs, its memory and its hourly price, such as t2.xlarge.
+    long: |
+      t2.xlarge has 4 [[vcpu|vCPUs]] and 16 GiB of memory. Spark keeps data in memory inside the [[jvm]], so memory
+      matters more than for a small web page. The type sets the [[on-demand-rate]].
+    related: [vcpu, on-demand-rate, ec2-instance]
+  - id: vcpu
+    term: vCPU (virtual CPU)
+    aka: [virtual CPU]
+    short: One processor thread the instance may use; more vCPUs let Spark run more tasks at the same time.
+    related: [instance-type]
+  - id: on-demand-rate
+    term: On-Demand rate
+    aka: [hourly rate, On-Demand pricing]
+    short: The price per hour of a running instance with no commitment, billed per second; zero while the instance is stopped.
+    formula: '\text{compute cost} = \text{rate} \times \text{running hours}'
+    long: The console card for t2.xlarge showed 0.1856 USD per hour for Linux. Storage on the [[ebs-volume]] is billed separately.
+    related: [instance-type, ebs-volume, instance-state]
+  - id: ebs-volume
+    term: EBS volume
+    aka: [EBS, Elastic Block Store, root volume]
+    short: A network disk attached to the instance that holds its operating system and files, and keeps them while the instance is stopped.
+    formula: '\text{storage cost} = \text{GiB} \times \text{rate per GB-month}'
+    long: |
+      The lecture sets the root volume to 100 GiB (gp3). It is billed every month it exists, even while the instance is
+      stopped, and it is deleted when you [[terminate-instance|terminate]] the instance.
+    related: [ec2-instance, terminate-instance, on-demand-rate]
+  - id: instance-state
+    term: Instance state
+    short: Where an instance is in its life, such as pending, running, stopping, stopped or terminated; only running is billed for compute.
+    long: |
+      Launching goes pending → running. Stop goes stopping → stopped; start goes back through pending. Terminate goes
+      shutting-down → terminated, and there is no way back. See [[terminate-instance]] and [[elastic-ip]].
+    related: [ec2-instance, on-demand-rate, terminate-instance]
+  # ---------------------------------------------------------------- getting in
+  - id: ssh
+    term: SSH (Secure Shell)
+    aka: [Secure Shell, ssh command]
+    short: A program that opens an encrypted text terminal on a remote computer, proving who you are with a key instead of a password.
+    long: |
+      `ssh -i my_key.pem ubuntu@<public-dns>` uses the [[private-key]] in the [[pem-file]] to log in as `ubuntu` at the
+      [[public-dns]] name, on [[network-port|port]] 22. On Windows, PuTTY is an SSH program.
+    related: [key-pair, pem-file, public-dns, ec2-instance-connect]
+  - id: ec2-instance-connect
+    term: EC2 Instance Connect
+    aka: [Instance Connect]
+    short: A Connect button in the AWS console that opens a terminal on the instance inside your browser, with no key file of yours.
+    long: |
+      It sends a temporary key to the instance and connects over port 22, so the [[security-group]] must let AWS's
+      Instance Connect service in. Narrowing SSH to your own address breaks it. It uses [[ssh]] behind the scenes.
+    related: [ssh, security-group]
+  - id: key-pair
+    term: Key pair
+    short: Two matching keys made together; whatever one key locks only the other can unlock, so holding the private one proves who you are.
+    long: |
+      AWS keeps the [[public-key]] and puts it on the instance. You download the [[private-key]] once as a [[pem-file]].
+      AWS keeps no copy, so a lost file cannot be downloaded again.
+    related: [public-key, private-key, pem-file]
+  - id: public-key
+    term: Public key
+    short: The half of a key pair that may be shown to anyone; the instance stores it to check that you hold the matching private key.
+    long: On Ubuntu it is written into `~/.ssh/authorized_keys` for the `ubuntu` user. See [[key-pair]].
+    related: [key-pair, private-key]
+  - id: private-key
+    term: Private key
+    short: The secret half of a key pair; anyone with a copy can log in as you, so only you may read it.
+    long: That is why [[ssh]] refuses a key file whose [[file-permission-mode|permissions]] let other users read it.
+    related: [key-pair, public-key, pem-file, file-permission-mode]
+  - id: pem-file
+    term: PEM file (.pem)
+    aka: [.pem, PEM]
+    short: The text file that holds your private key, downloaded once when you create the key pair, such as bdcc.pem.
+    long: |
+      Keep it private: `chmod 600` it before using it with [[ssh]]. Older PuTTY versions want the `.ppk` format instead,
+      which the key-pair dialog can also produce.
+    related: [private-key, file-permission-mode, ssh]
+  - id: file-permission-mode
+    term: File permission mode (chmod)
+    aka: [chmod, permissions, file mode]
+    short: Three digits saying what the owner, the group and everyone else may do to a file; each digit adds read 4, write 2, execute 1.
+    formula: '\text{digit} = 4r + 2w + 1x'
+    long: |
+      `600` is `rw-------`: the owner may read and write, nobody else may do anything. [[ssh]] ignores a [[private-key]]
+      file whose group or others digits are not 0.
+    related: [private-key, pem-file]
+  - id: ip-address
+    term: IP address
+    aka: [IPv4 address, IP]
+    short: The number that identifies a computer on a network, written as four numbers from 0 to 255, such as 192.0.2.10.
+    long: An instance has a private one inside AWS and a public one on the internet. See [[public-dns]] and [[private-ip-address]].
+    related: [public-dns, private-ip-address, cidr-block]
+  - id: public-dns
+    term: Public IPv4 DNS
+    aka: [public DNS, public DNS name, instance DNS]
+    short: The internet name AWS gives a running instance, such as ec2-…compute-1.amazonaws.com, which points to its current public IP address.
+    long: |
+      You type it in [[ssh]] and in the browser URL. It is built from the public [[ip-address]], so it changes when a
+      stopped instance is started again, unless you use an [[elastic-ip]].
+    related: [ip-address, ssh, elastic-ip]
+  # ---------------------------------------------------------------- install
+  - id: apt
+    term: apt (package manager)
+    aka: [apt-get, package manager]
+    short: Ubuntu's installer, which downloads software packages from listed repositories; sudo apt install x installs package x as the administrator.
+    long: |
+      apt only installs from repositories it knows. The lecture first adds Anaconda's signing key and repository, so
+      `sudo apt install conda` can find [[conda]].
+    related: [conda, jvm]
+  - id: conda
+    term: conda
+    short: A package and environment manager for Python and data-science tools, used here to install JupyterLab and pyspark.
+    long: It keeps each project's packages in its own [[conda-environment]]. The lecture installs conda itself with [[apt]].
+    related: [conda-environment, apt, jupyterlab]
+  - id: conda-environment
+    term: Conda environment
+    aka: [environment, env]
+    short: A separate folder of Python and packages with its own name, such as bdcc, so one project's versions don't disturb another's.
+    long: |
+      `conda create -n bdcc …` makes it, `conda install -n bdcc …` adds to it, and `conda activate bdcc` switches the
+      shell to it. [[jupyterlab]] and pyspark must be in the same environment.
+    related: [conda, jupyterlab]
+  - id: jupyterlab
+    term: JupyterLab
+    short: A notebook program that runs on a server and shows its notebooks, files and terminals in your web browser.
+    long: |
+      Started with `jupyter lab`, it listens on [[network-port|port]] 8888. The lecture protects it with HTTPS and a
+      password. See [[listen-address]].
+    related: [conda-environment, network-port, https, listen-address]
+  - id: jvm
+    term: JVM (Java Virtual Machine)
+    aka: [Java Virtual Machine, Java runtime, JRE]
+    short: The program that runs Java and Scala code; Spark runs inside it, so a Java runtime must be installed first.
+    long: |
+      The lecture installs `openjdk-17-jre-headless`: Java 17, runtime only (JRE), without the parts for screens and
+      windows ("headless"). PySpark is a Python front end that starts a JVM behind the scenes.
+    related: [apt, environment-variable]
+  - id: environment-variable
+    term: Environment variable
+    short: A named setting that the shell passes to every program it starts, such as SPARK_HOME, the folder where Spark lives.
+    long: |
+      `export SPARK_HOME=/home/ubuntu/spark-…` sets one for this shell and the programs it starts. Written in
+      [[bashrc]], it is set again in every new shell. [[path-variable|PATH]] is the most important one.
+    related: [path-variable, bashrc]
+  - id: path-variable
+    term: PATH
+    aka: [PATH variable]
+    short: The environment variable that lists the folders the shell searches, in order, when you type a command name.
+    long: |
+      `export PATH=$SPARK_HOME/bin:$PATH` puts Spark's `bin` folder first, so commands such as `spark-submit` are found.
+      A missing folder means "command not found". See [[environment-variable]].
+    related: [environment-variable, bashrc]
+  - id: bashrc
+    term: .bashrc
+    aka: [bashrc]
+    short: A script in your home folder that every new interactive shell runs first; settings written there come back each time you log in.
+    long: |
+      Editing it changes only *future* shells. `source .bashrc` runs it in the current shell now. See
+      [[environment-variable]].
+    related: [environment-variable, path-variable]
+  # ---------------------------------------------------------------- serving
+  - id: screen-session
+    term: screen session
+    aka: [screen, GNU screen]
+    short: A terminal session that keeps running on the server after you disconnect; Ctrl+a then d detaches, and screen -r comes back.
+    long: |
+      Programs started in a plain [[ssh]] terminal are stopped when the connection closes. Inside `screen`, [[jupyterlab]]
+      keeps serving after you log out.
+    related: [ssh, jupyterlab]
+  - id: https
+    term: HTTPS
+    short: Web traffic sent through an encrypted connection (TLS), so passwords and notebooks can't be read on the way; URLs start with https://.
+    long: |
+      The server proves its identity with a certificate. Jupyter turns HTTPS on with `--certfile` and `--keyfile`; the
+      lecture's certificate is a [[self-signed-certificate]].
+    related: [self-signed-certificate, jupyterlab]
+  - id: self-signed-certificate
+    term: Self-signed certificate
+    short: An HTTPS certificate that its owner made and signed, not a trusted authority; it still encrypts, but browsers show a warning.
+    long: |
+      `openssl req -x509 -nodes -days 365 -newkey rsa:2048 -keyout jupyter.key -out jupyter.pem` makes one, valid for a year,
+      with an unencrypted 2048-bit RSA key. The browser warning is expected; check the address, then proceed. See [[https]].
+    related: [https]
+  - id: network-port
+    term: Port
+    aka: [network port, port number]
+    short: A number from 0 to 65535 that picks which program on a computer receives a connection, such as 22 for SSH or 8888 for Jupyter.
+    long: |
+      One [[server]] runs many programs: [[ssh]] on 22, [[jupyterlab]] on 8888, the [[spark-ui]] on 4040. A URL names
+      the port after a colon. An [[inbound-rule]] opens ports.
+    related: [server, listen-address, inbound-rule]
+  - id: listen-address
+    term: Listen address (--ip)
+    aka: [bind address, --ip 0.0.0.0]
+    short: Which of the server's own network addresses a program accepts connections on; 0.0.0.0 means all of them, localhost means only itself.
+    long: |
+      Started without `--ip 0.0.0.0`, Jupyter listens on localhost only, so your laptop gets [[connection-refused]] even
+      when the [[security-group]] allows the port. Not the same as a rule's `0.0.0.0/0` [[cidr-block|source]].
+    related: [network-port, connection-refused, cidr-block]
+  - id: connection-refused
+    term: Connection refused
+    short: The computer answered at once that no program accepts connections on that port, so the request got there but nothing was listening.
+    long: Compare [[connection-timeout]], where no answer comes back at all. A refusal points at the [[listen-address]] or a program that is not running.
+    related: [connection-timeout, listen-address, network-port]
+  # ---------------------------------------------------------------- the firewall
+  - id: firewall
+    term: Firewall
+    short: A filter that decides which network connections may reach a computer and silently drops the rest.
+    related: [security-group, connection-timeout]
+  - id: security-group
+    term: Security group
+    aka: [SG]
+    short: AWS's firewall for an instance, a list of allow rules for which ports and sources may connect; anything not listed is dropped.
+    long: |
+      It holds [[inbound-rule|inbound rules]] (and outbound ones, all allowed by default). It is stateful: replies to an
+      allowed connection go back out automatically. The launch wizard's group already allows SSH on 22 from anywhere.
+    related: [firewall, inbound-rule, cidr-block]
+  - id: inbound-rule
+    term: Inbound rule
+    short: One allow line of a security group, giving a protocol, a port range and a source; a connection is let in if any rule matches.
+    long: The lecture adds Custom TCP on 8888 and on 4040, source Anywhere-IPv4 (`0.0.0.0/0`). See [[cidr-block]].
+    related: [security-group, network-port, cidr-block]
+  - id: cidr-block
+    term: CIDR block
+    aka: [CIDR, source range]
+    short: A range of IP addresses written address/n, where the first n bits are fixed; /32 is one address and /0 is every address.
+    formula: '\text{addresses} = 2^{\,32-n}'
+    long: |
+      `0.0.0.0/0` (Anywhere-IPv4) lets in all $2^{32}$ addresses, the whole internet. `203.0.113.25/32` (My IP) lets in
+      one. Narrower sources mean fewer strangers can even try your password. See [[inbound-rule]].
+    related: [inbound-rule, ip-address, security-group]
+  - id: connection-timeout
+    term: Connection time-out
+    aka: [timeout, time-out]
+    short: No answer comes back at all, so the browser or ssh waits and then gives up; typical of a firewall dropping packets.
+    long: |
+      A missing [[inbound-rule]], a stopped instance or an old [[public-dns]] name all look like this. Compare
+      [[connection-refused]].
+    related: [connection-refused, firewall, security-group]
+  - id: spark-ui
+    term: Spark UI
+    aka: [Spark web UI]
+    short: The web page a running Spark application serves on port 4040, showing its jobs, stages and executors.
+    long: It exists only while a SparkSession is running. It speaks plain HTTP, so the URL is `http://<public-dns>:4040`.
+    related: [network-port, inbound-rule]
+  # ---------------------------------------------------------------- stopping and starting
+  - id: private-ip-address
+    term: Private IP address
+    aka: [private IPv4 address]
+    short: The instance's address inside AWS's own network, reachable only from inside it; it stays the same when you stop and start.
+    related: [ip-address, public-dns]
+  - id: elastic-ip
+    term: Elastic IP
+    aka: [EIP, Elastic IP address]
+    short: A public IP address you reserve in your account and attach to an instance, so it keeps the same address across stops and starts.
+    long: It is billed every hour you hold it, even while the instance is stopped. Without one, the [[public-dns]] name changes on each start.
+    related: [public-dns, ip-address, instance-state]
+  - id: terminate-instance
+    term: Terminate (an instance)
+    aka: [terminate, terminated]
+    short: Delete the instance for good; by default its root volume is deleted too, so their billing stops and nothing can be restarted.
+    long: An [[elastic-ip]] stays in your account after termination and keeps billing until you release it. Compare stopping, which keeps the [[ebs-volume]] (and its bill) so you can start again later. See [[instance-state]].
+    related: [instance-state, ebs-volume]

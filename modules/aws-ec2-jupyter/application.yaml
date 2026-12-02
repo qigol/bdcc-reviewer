@@ -1,0 +1,235 @@
+intro: |
+  Course projects outgrow laptops quickly. Renting a server for a few hours a week is cheap, *if* the group launches it
+  right, keeps the key private, opens only the doors it needs, and remembers to stop it. This case walks one group through
+  a month on one shared instance, using every step of the lecture.
+case:
+  id: thesis-box
+  title: One shared Spark box for a study group
+  story: |
+    Three BDCC classmates, Ana, Ben and Carla, share one t2.xlarge in us-east-1 for their final project. They have
+    **30 dollars** of AWS credit for the month. They follow the lecture: Ubuntu, 100 GiB gp3, key pair `bdcc`, the
+    install chain, Jupyter in screen with HTTPS, and inbound rules for 8888 and 4040. Then problems start arriving.
+    Use the example rates: 0.1856 dollars per running hour, 0.08 per GB-month, 0.005 per hour for an attached public IPv4.
+  data: [deck, rates]
+  derive:
+    - { fn: budgetHours, in: { budget: 30, rate: '@deck.linuxRate', storageGiB: '@deck.storageGiB', storageRate: '@rates.storageRate', ipv4Rate: '@rates.ipv4Rate' }, out: bh }
+    - { fn: scenario, in: { fault: old-dns, target: jupyter }, out: stale }
+  cells:
+    - id: budget
+      title: How long can it run?
+      say: |
+        Before launching, Carla wants to know how many hours the instance can run this month on 30 dollars. The volume
+        exists all month. The public IP is auto-assigned and is released whenever they stop the instance.
+      stage:
+        - id: bh-out
+          widget: Readout
+          hidden: true
+          props:
+            items:
+              - { label: Storage for the month (USD), value: '@bh.storage', format: 2 }
+              - { label: One running hour (USD), value: '@bh.perHour', format: 4 }
+              - { label: Running hours the budget buys, value: '@bh.hours', format: 0, tone: good }
+      decision:
+        prompt: About how many running hours does 30 dollars buy?
+        type: mcq
+        options:
+          - About 115 hours
+          - About 157 hours
+          - About 162 hours
+          - About 730 hours
+        answer: 0
+        shuffle: false
+        optionFeedback:
+          1: That divides all 30 dollars by the running cost. The month's storage (8 dollars) is paid first.
+          2: That is 30 divided by the instance rate alone. Storage comes first, and each hour also pays for the public IP.
+          3: That is the whole month. Running non-stop costs about 147 dollars.
+        model: |
+          Storage first: 100 × 0.08 = 8 dollars, leaving 22. Each running hour costs 0.1856 + 0.005 = 0.1906 dollars,
+          so 22 / 0.1906 ≈ 115 hours: roughly 4 hours a day. They must stop it every evening.
+    - id: key
+      title: Sharing the key
+      say: |
+        Ben works from Jojie, the school's shared server. He uploads `bdcc.pem` and runs `ssh -i bdcc.pem ubuntu@…`.
+        ssh prints a warning that the private key file is unprotected, that its permissions are 0644 and too open, and
+        that the key will be ignored. The login fails.
+      decision:
+        prompt: What should Ben do?
+        type: mcq
+        options:
+          - Run `chmod 600 bdcc.pem` on Jojie, then ssh again
+          - Ask Ana to create a new key pair in the console
+          - Add an inbound rule for port 22 from Jojie
+          - Run the ssh command with sudo
+        answer: 0
+        optionFeedback:
+          1: The key itself is fine; only the file's permissions on Jojie are wrong. (A new key pair can't be added to a running instance from the launch form anyway.)
+          2: The connection never left Jojie. ssh refused to use the key file before connecting.
+          3: sudo doesn't loosen ssh's check, and running ssh as root is a bad habit.
+        model: |
+          The upload left the file at 644, so every Jojie user could read it, and ssh refuses such a key. `chmod 600` makes
+          it readable only by Ben. On a shared server this matters: "others" are real classmates.
+    - id: pyspark
+      title: The missing module
+      say: |
+        Carla reinstalled packages after an error. Now, in a notebook running in the bdcc environment, the cell
+        `from pyspark.sql import SparkSession` fails with `ModuleNotFoundError: No module named 'pyspark'`. Java is installed,
+        and `echo $SPARK_HOME` in the terminal prints the Spark folder.
+      decision:
+        prompt: Which command fixes it?
+        type: mcq
+        options:
+          - '`conda install -n bdcc -c conda-forge pyspark`'
+          - '`sudo apt-get install openjdk-17-jre-headless`'
+          - '`source .bashrc`'
+          - 'Add an inbound rule for port 4040'
+        answer: 0
+        optionFeedback:
+          1: Java is already installed, and missing Java gives a different error when Spark starts.
+          2: SPARK_HOME is already set, and it doesn't put the pyspark library into bdcc.
+          3: Ports matter to browsers, not to Python imports.
+        model: |
+          The notebook's Python is bdcc's, and the pyspark library isn't in bdcc. Installing it there (`-n bdcc`, from the
+          conda-forge channel) fixes the import. ModuleNotFoundError is about Python packages, not Java, PATH or ports.
+    - id: rules
+      title: Who may knock
+      say: |
+        Their inbound rules allow 8888 and 4040 from Anywhere-IPv4. Ana reads that bots scan the whole internet for open
+        Jupyter servers. The three of them work from home, at addresses 203.0.113.25, 203.0.113.60 and 198.51.100.12.
+      stage:
+        - id: idea
+          widget: Text
+          props:
+            body: |
+              A rule's source is a CIDR block. `/32` is exactly one address; `0.0.0.0/0` is all $2^{32}$ of them.
+      decision:
+        prompt: What should the 8888 rule look like?
+        type: mcq
+        options:
+          - Three rules, sources 203.0.113.25/32, 203.0.113.60/32 and 198.51.100.12/32
+          - One rule with source 203.0.113.0/24
+          - Keep 0.0.0.0/0 and remove the Jupyter password, since the port is unusual
+          - One rule with source 0.0.0.0/32
+        answer: 0
+        optionFeedback:
+          1: That admits 256 addresses and still misses Carla's, which starts 198.51.100.
+          2: Scanners try every port. The password is the last protection; keep it, and narrow the source.
+          3: 0.0.0.0/32 is one meaningless address, so it admits nobody.
+        model: |
+          One /32 rule per member lets exactly their three addresses in and drops everyone else. Keep the password and
+          HTTPS too. If a home address changes, update the rule ("My IP" fills in the current one).
+    - id: monday
+      title: The Monday URL
+      say: |
+        On Friday they stopped the instance, which ended every program on it, screen and Jupyter included. On Monday Ben
+        starts it, logs in with Instance Connect, and starts Jupyter again in screen with `--ip 0.0.0.0`. Then he opens his
+        bookmark, `https://<Friday's public DNS>:8888`. The page spins for a long time, then fails. The rules are unchanged.
+      stage:
+        - id: stale-out
+          widget: Readout
+          hidden: true
+          props:
+            items:
+              - { label: Where it stops, value: '{=stale.failAt}' }
+              - { label: What the browser shows, value: '{=stale.symptom}', tone: warn }
+      decision:
+        prompt: What is wrong?
+        type: mcq
+        options:
+          - The public DNS name changed when the instance started; copy the new one
+          - The certificate expired over the weekend
+          - Jupyter forgot its password
+          - The rules must be saved again after every start
+        answer: 0
+        optionFeedback:
+          1: The certificate lasts 365 days, and an expired one gives a warning, not a time-out.
+          2: The hashed password is stored in ~/.jupyter on the volume, which was kept.
+          3: Rules stay attached to the security group until you change them.
+        model: |
+          A time-out means the request never reached a listening program. After a stop the auto-assigned public IP is
+          released, and the start gave a new one, so Friday's name points elsewhere. An Elastic IP would keep one address,
+          for 0.005 dollars an hour, stopped or not.
+    - id: done
+      title: After the final exam
+      say: |
+        The exam is over. Their notebooks are pushed to GitHub. The instance is stopped, and the volume still costs
+        8 dollars a month.
+      decision:
+        prompt: What should they do with the instance now?
+        type: mcq
+        options:
+          - Terminate it; the root volume is deleted, so its charges end
+          - Leave it stopped; stopped instances are free
+          - Reboot it so the bill resets
+          - Delete the inbound rules; that ends the charges
+        answer: 0
+        optionFeedback:
+          1: Stopped instances still pay for their EBS volume.
+          2: A reboot only restarts the operating system.
+          3: Rules cost nothing; the volume is what costs.
+        model: |
+          With their work saved elsewhere, terminating ends the instance and volume charges (they hold no Elastic IP; one
+          would have to be released separately). Stopping was right during the term, because it
+          kept the installed stack for a few dollars a month. Now that storage has nothing left to protect.
+    - id: explain
+      title: Explain the whole set-up
+      say: |
+        Carla writes a README for the next group. It must say why each piece exists, not just which buttons to click.
+      decision:
+        prompt: In three or four sentences, explain how a browser on a laptop ends up talking to JupyterLab on the instance.
+        type: open
+        model: |
+          The browser looks up the instance's public DNS name and sends an HTTPS request to port 8888. The security group
+          lets it in because an inbound rule allows TCP 8888 from the caller's address. Jupyter, started in screen with
+          `--ip 0.0.0.0`, is listening on that port. It answers with its self-signed certificate, which the browser warns
+          about, then asks for the password.
+atScale:
+  title: Beyond one hand-built instance
+  body: |
+    The lecture builds one instance by hand: good for learning what each piece does. Teams that do this often change
+    three things.
+
+    - **Fewer open doors.** Instead of opening 8888 to the internet, keep only SSH and use an SSH tunnel:
+      `ssh -i bdcc.pem -L 8888:localhost:8888 ubuntu@<public-dns>`, then browse `https://localhost:8888`. The traffic
+      rides inside the SSH connection. AWS Systems Manager Session Manager can even remove the need for port 22.
+    - **Scripts instead of clicks.** The same launch can be written as a template, such as CloudFormation or Terraform,
+      or as a "user data" script that runs the install chain on first boot. Then every launch is identical.
+    - **A managed cluster.** One t2.xlarge is a single computer running Spark on its 4 vCPUs. For data that needs many
+      machines, services such as Amazon EMR start a whole Spark cluster with the software preinstalled, and shut it down
+      when the job ends.
+
+    These go beyond the lecture: treat them as directions to explore, not exam content.
+  code:
+    - lang: bash
+      title: An SSH tunnel instead of a public 8888 rule (beyond the lecture)
+      source: |
+        # On your laptop: forward local port 8888 through SSH to Jupyter on the instance
+        ssh -i bdcc.pem -L 8888:localhost:8888 ubuntu@<public-dns>
+        # Jupyter can then listen on localhost only (no --ip 0.0.0.0), and no 8888 inbound rule is needed.
+        # Browse: https://localhost:8888
+tradeoffs:
+  title: Choices in the set-up
+  columns: [Choice, Gains, Costs]
+  rows:
+    - ['EC2 Instance Connect (browser)', 'No key file or SSH program; one click', 'Needs port 22 open to AWS''s service addresses; browser-only']
+    - ['SSH with the .pem key', 'Works from any terminal (Linux, Mac, PuTTY, Jojie)', 'You must guard the key and chmod 600 it']
+    - ['8888 from Anywhere-IPv4 (lecture)', 'Works from any network, no updates', 'Every scanner can reach the login page; the password is the only lock']
+    - ['8888 from your /32 only', 'Strangers are dropped before reaching Jupyter', 'Breaks when your home address changes']
+    - ['Stop when idle', 'Compute billing ends; the set-up is kept', 'Storage still billed; a new public DNS each start']
+    - ['Terminate', 'Instance and root-volume charges end (release any Elastic IP too)', 'The volume and everything installed are gone for good']
+    - ['Elastic IP', 'The same address after every start', 'Billed every hour you hold it, even while stopped']
+connections:
+  - module: spark-df-basics
+    note: |
+      That module runs Spark on Databricks, where the cluster is already set up for you. This one builds the machine
+      yourself, so you can see what Databricks hides: the JVM, SPARK_HOME, pyspark and the notebook server.
+explainBack:
+  prompt: |
+    Explain to a classmate who missed the lecture how to get from "nothing" to a working JupyterLab on AWS, and how to
+    avoid an unexpected bill.
+  rubric:
+    - 'Launch: Ubuntu AMI, t2.xlarge, a key pair, 100 GiB storage, wait for running'
+    - 'Connect: chmod 600 the .pem, then ssh -i to ubuntu@ the public DNS (or Instance Connect)'
+    - 'Install: conda and the bdcc environment, Java, Spark with SPARK_HOME and PATH, pyspark in bdcc'
+    - 'Serve: screen, a self-signed certificate, a password, jupyter lab with --ip 0.0.0.0, then detach'
+    - 'Open the port: an inbound rule for 8888 (and 4040), ideally from your own address only'
+    - 'Cost: stop when idle (storage still billed), terminate when done'
