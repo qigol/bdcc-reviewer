@@ -1,0 +1,546 @@
+sections:
+  # =================================================================== 1. day parts
+  - id: day-part-column
+    title: 'A day-part column from the local hour'
+    skills: [day-part-buckets]
+    summary: |
+      Keep the March requests that have a time, read the local hour from the text, and let a `F.when` chain pick
+      the first rule that holds. `otherwise` catches the rest. Then `groupBy('day_part').count()` gives one
+      [[row]] per day part.
+    keyFormula: '\text{part}(h) = \begin{cases} \text{morning} & 6 \le h < 12 \\ \text{afternoon} & 12 \le h < 18 \\ \text{evening} & 18 \le h < 22 \\ \text{night} & \text{otherwise} \end{cases}'
+    data: [edgarlogs]
+    derive:
+      - { fn: logSheet, in: { logs: '@edgarlogs', upTo: 0 }, out: ls }
+      - { fn: dayPartCounts, in: { logs: '@edgarlogs' }, out: dp }
+      - { fn: realCell, in: { key: e.daypart }, out: rc }
+    live:
+      - id: table
+        widget: Matrix
+        props: { rows: '@ls.rows', cols: '@ls.cols', values: '@ls.values', rowHeader: row, title: 'The 30 log rows: local hour and day part' }
+      - id: out
+        widget: Text
+        props:
+          body: |
+            Real output of the cell:
+            {=rc.out}
+    steps:
+      - tex: |
+          \anchor{filter}{\text{time} \neq \text{NULL} \;\wedge\; \text{time starts with } \texttt{2025-03}}
+        say: Two rows are from February and one has no time. They never reach the day-part rules.
+      - tex: |
+          \anchor{hour}{h} = \text{int}(\text{time}[12..13])
+        say: '$h$ is the local hour: characters 12 and 13 of the text, before the offset.'
+      - tex: |
+          \anchor{when}{\text{part}(h)} = \text{the first rule that holds, else night}
+        say: The rules are tried in order. Each part includes its start hour and stops before its end hour.
+      - tex: |
+          \anchor{group}{n_{\text{morning}} = {=dp.morning}, \; n_{\text{afternoon}} = {=dp.afternoon}, \; n_{\text{evening}} = {=dp.evening}, \; n_{\text{night}} = {=dp.night}}
+        say: 'Group by the new column and count. Step through all 30 rows.'
+    code:
+      lang: python
+      title: Day parts of the March requests (real cell)
+      source: |
+        """Count the March 2025 requests per part of the day, by local hour."""
+        from pyspark.sql import functions as F
+
+        march = logs.filter(F.col('time').isNotNull()  # @a:filter
+                            & F.col('time').startswith('2025-03'))  # @a:filter
+        hour = F.substring('time', 12, 2).cast('int')  # @a:hour
+        # @a when
+        day_part = (F.when((hour >= 6) & (hour < 12), 'morning')
+                     .when((hour >= 12) & (hour < 18), 'afternoon')
+                     .when((hour >= 18) & (hour < 22), 'evening')
+                     .otherwise('night'))
+        # @end
+        parts = march.withColumn('day_part', day_part)
+        parts.groupBy('day_part').count().orderBy('day_part').show()  # @a:group
+    extraCode:
+      - lang: python
+        title: 'The UTC trap: hour() on a parsed timestamp (real counts 8, 5, 5, 9)'
+        source: |
+          utc_hour = F.hour(F.to_timestamp('time'))   # the offset is applied: UTC hour
+          utc_part = (F.when((utc_hour >= 6) & (utc_hour < 12), 'morning')
+                       .when((utc_hour >= 12) & (utc_hour < 18), 'afternoon')
+                       .when((utc_hour >= 18) & (utc_hour < 22), 'evening')
+                       .otherwise('night'))
+          march.withColumn('day_part', utc_part).groupBy('day_part').count().orderBy('day_part').show()
+    links:
+      - { anchor: filter, label: 'March rows with a time', say: 'Filter first, so the rules only see rows that count.' }
+      - { anchor: hour, label: 'the local hour', say: 'Read from the text, so the offset is never applied.' }
+      - { anchor: when, label: 'the first rule that holds', say: '`otherwise` gives the rest a value instead of NULL.' }
+      - { anchor: group, label: 'one row per day part', say: '`orderBy(''day_part'')` sorts the names alphabetically.' }
+    trace: { fn: dayPartTrace, in: { logs: '@edgarlogs' } }
+    examples: [real-filter-count, real-daypart, real-daypart-utc, real-no-otherwise, real-hours, utc-hour-row4, boundary-18, log-walk]
+    pitfalls:
+      - '`F.hour(F.to_timestamp(''time''))` returns the UTC hour in a UTC session, so 06:12 at -05:00 becomes 11.'
+      - 'Reading with `inferSchema=True` turns `time` into a timestamp, and the local hour is gone before you start.'
+      - 'Leaving out `otherwise` turns the night rows into NULL (6 of them here).'
+    examTip: 'State the boundaries as `>= start` and `< end`, and check one boundary hour (12, 18, 22) by hand.'
+    tryIt: [daypart-count, when-fill]
+
+  # =================================================================== 2. extracting ids
+  - id: extract-ids
+    title: 'regexp_extract: a company id and an extension from a path'
+    skills: [extract-fields]
+    summary: |
+      A [[regular-expression]] with one capture group copies part of the path into a new column. When it does not
+      match, Spark returns the empty string, not [[null-value|NULL]]. `replace('', None)` fixes that, so `count`
+      and later rankings skip those rows.
+    keyFormula: '\text{cik} = \text{capture group 1 of the pattern}, \qquad \text{no match} \Rightarrow \text{empty text} \to \text{NULL}'
+    data: [edgarlogs]
+    derive:
+      - { fn: pathSheet, in: { logs: '@edgarlogs', upTo: 0 }, out: ps }
+      - { fn: groupAgg, in: { logs: '@edgarlogs' }, out: ga }
+      - { fn: realCells, in: { keys: [e.empty, e.nullify] }, out: rc }
+    live:
+      - id: table
+        widget: Matrix
+        props: { rows: '@ps.rows', cols: '@ps.cols', values: '@ps.values', rowHeader: row, title: 'The 27 March paths (start shortened to data/)' }
+      - id: out
+        widget: Text
+        props:
+          body: |
+            Real cells after the extraction:
+            {=rc.md}
+    steps:
+      - tex: |
+          \anchor{cik}{\text{cik}} = \text{the digits between } \texttt{data/} \text{ and the next } \texttt{/}
+        say: '`(\d+)` is the capture group: one or more digits. Group 1 is what comes back.'
+      - tex: |
+          \anchor{ext}{\text{ext}} = \text{the letters after the last dot, at the very end}
+        say: '`$` means "end of the text", so a folder path ending in `/` has no extension.'
+      - tex: |
+          \anchor{nullify}{\text{(empty)} \to \text{NULL}}: \quad \text{count(cik)} = {=ga.withCik}, \; \text{count(extension)} = {=ga.withExt} \text{ of } {=ga.total}
+        say: 'After `replace`, counts skip the rows with nothing to extract.'
+    code:
+      lang: python
+      title: Extracting cik and extension (real cells)
+      source: |
+        """Pull the company id and file extension out of each request path."""
+        ids = parts.select(
+            'day_part', 'size',
+            F.regexp_extract('uri_path', r'^/Archives/edgar/data/(\d+)/', 1).alias('cik'),  # @a:cik
+            F.regexp_extract('uri_path', r'\.(\w+)$', 1).alias('extension'))  # @a:ext
+        ids = ids.replace('', None, subset=['cik', 'extension'])  # @a:nullify
+        ids.select(F.count('*').alias('rows'),
+                   F.count('cik').alias('with_cik'),
+                   F.count('extension').alias('with_ext')).show()
+    extraCode:
+      - lang: python
+        title: 'substring_index keeps paths without a dot whole (real run e.subidx)'
+        source: |
+          (parts.select(F.substring_index('uri_path', '.', -1).alias('ext'))
+                .distinct().orderBy('ext').show(truncate=False))
+          # /cgi-bin/browse-edgar and the folder path come back as they are
+    links:
+      - { anchor: cik, label: 'capture group 1', say: 'No match gives empty text.' }
+      - { anchor: ext, label: 'extension at the end', say: 'A folder path has none.' }
+      - { anchor: nullify, label: 'empty text to NULL', say: 'Only NULLs are skipped by count and mode.' }
+    trace: { fn: extractTrace, in: { logs: '@edgarlogs' } }
+    examples: [real-extract, real-empty, real-nullify, real-subidx, extract-folder, path-walk]
+    pitfalls:
+      - '`regexp_extract` returns `''''`, not NULL, on no match: without `replace`, `count(''cik'')` is 27, not 23.'
+      - '`substring_index(path, ''.'', -1)` returns the whole path when there is no dot.'
+    examTip: 'After any extraction, count the empty strings once (`F.col(c) == ''''`) before you trust a count.'
+    tryIt: [with-cik, regexp-fill]
+
+  # =================================================================== 3. groupBy and agg
+  - id: agg-per-part
+    title: 'groupBy and agg: several summaries per day part'
+    skills: [group-agg]
+    summary: |
+      [[group-by]] puts each request in its day part; `agg` then computes several [[aggregation|aggregations]] at
+      once: `count('*')` rows, [[count-distinct]] companies, `sum` and `avg` of the size. Each gets an [[alias]].
+    keyFormula: '\bar{s}_g = \frac{1}{n_g} \sum_{i \in g} s_i, \qquad \text{ciks}_g = \big|\{\, c_i \ne \text{NULL} : i \in g \,\}\big|'
+    data: [edgarlogs]
+    derive:
+      - { fn: aggSheet, in: { logs: '@edgarlogs', upTo: 0 }, out: as }
+      - { fn: groupAgg, in: { logs: '@edgarlogs' }, out: ga }
+      - { fn: realCells, in: { keys: [e.agg, e.agg_noalias] }, out: rc }
+    live:
+      - id: table
+        widget: Matrix
+        props: { rows: '@as.rows', cols: '@as.cols', values: '@as.values', rowHeader: day_part, title: 'Running totals per day part' }
+      - id: out
+        widget: Text
+        props:
+          body: |
+            Real cells, with and without aliases:
+            {=rc.md}
+    steps:
+      - tex: |
+          \anchor{group}{g} = \text{the rows whose day\_part is the same}
+        say: Each row lands in exactly one group.
+      - tex: |
+          \anchor{sums}{n_g = \textstyle\sum_{i \in g} 1, \quad S_g = \sum_{i \in g} s_i, \quad \text{ciks}_g = |\{c_i\}|}
+        say: 'One pass: each row adds 1 to the count, its size to the sum, and its cik to a set (NULL skipped).'
+      - tex: |
+          \anchor{avg}{\bar{s}_{\text{morning}}} = \frac{ {=ga.by.morning.bytes} }{ {=ga.by.morning.requests} } = {=ga.by.morning.avg}
+        say: 'The average is the sum divided by the count, per group.'
+    code:
+      lang: python
+      title: Four summaries per day part (real cell)
+      source: |
+        """Summarise the requests of each day part."""
+        (ids.groupBy('day_part')  # @a:group
+            # @a sums
+            .agg(F.count('*').alias('requests'),
+                 F.countDistinct('cik').alias('ciks'),
+                 F.sum('size').alias('bytes'),
+            # @end
+                 F.avg('size').alias('avg_size'))  # @a:avg
+            .orderBy('day_part')
+            .show())
+    links:
+      - { anchor: group, label: 'one group per day part' }
+      - { anchor: sums, label: 'count, distinct ciks, sum', say: '`countDistinct` skips NULL and repeats.' }
+      - { anchor: avg, label: 'average size', say: 'sum / count of the group.' }
+    trace: { fn: aggTrace, in: { logs: '@edgarlogs' } }
+    examples: [real-agg, agg-walk]
+    pitfalls:
+      - '`count(''cik'')` counts non-NULL values; `countDistinct(''cik'')` counts **different** non-NULL values.'
+      - 'Without `.alias`, the columns are called `count(DISTINCT cik)` and `avg(size)`.'
+    examTip: 'Put every summary in one `agg(...)`; several `groupBy` calls would each read the data again.'
+    tryIt: [group-avg, count-distinct, agg-fill]
+
+  # =================================================================== 4. top value per group
+  - id: top-cik-window
+    title: 'The most frequent cik per day part: count, window, row_number'
+    skills: [top-per-group]
+    summary: |
+      Count each (day_part, cik) pair. A [[window-function]] partitioned by day part and ordered by count (high
+      first), then cik (the [[tie-break]]), lets [[row-number]] give exactly one row per day part the number 1.
+    keyFormula: '\text{rn}_i = 1 + \big|\{\, j \in g : n_j > n_i \;\vee\; (n_j = n_i \wedge c_j < c_i) \,\}\big|'
+    data: [edgarlogs]
+    derive:
+      - { fn: rankSheet, in: { logs: '@edgarlogs', upTo: 0, cols: [row_number] }, out: rs }
+      - { fn: realCell, in: { key: e.rownum }, out: rc }
+    live:
+      - id: table
+        widget: Matrix
+        props: { rows: '@rs.rows', cols: '@rs.cols', values: '@rs.values', rowHeader: '#', title: 'Counts per (day_part, cik), NULL ciks dropped' }
+      - id: out
+        widget: Text
+        props:
+          body: |
+            Real output:
+            {=rc.out}
+    steps:
+      - tex: |
+          \anchor{counts}{n_{g,c}} = \text{requests in day part } g \text{ for cik } c
+        say: 'One row per pair: the input to the window.'
+      - tex: |
+          \anchor{rn}{\text{rn}_i} = 1 + \#\{\text{rows of the same part that sort before } i\}
+        say: Sort inside each day part by count (high first), then cik (low first), and number the rows.
+      - tex: |
+          \anchor{keep}{\text{rn}_i = 1}
+        say: 'One winner per day part. Morning''s tie at 3 goes to the smaller cik. Step through the 11 rows.'
+    code:
+      lang: python
+      title: Top cik per day part (real cell)
+      source: |
+        """Keep the most frequent cik of each day part (ties: the smallest cik)."""
+        from pyspark.sql import Window
+
+        counts = ids.dropna(subset=['cik']).groupBy('day_part', 'cik').count()  # @a:counts
+        by_count = Window.partitionBy('day_part').orderBy(F.desc('count'), 'cik')
+        (counts.withColumn('rn', F.row_number().over(by_count))  # @a:rn
+               .filter('rn = 1')  # @a:keep
+               .orderBy('day_part').show())
+    links:
+      - { anchor: counts, label: 'count per pair', say: 'Drop NULL ciks first, or NULL can win a day part.' }
+      - { anchor: rn, label: 'row_number in each window' }
+      - { anchor: keep, label: 'keep number 1' }
+    trace: { fn: windowTrace, in: { logs: '@edgarlogs' } }
+    examples: [real-pairs-all, real-rownum-null, real-rownum, rank-walk]
+    pitfalls:
+      - 'Without `dropna`, the evening''s 3 `/cgi-bin/` rows form a NULL group that beats cik 1099303 (2).'
+      - 'Without the cik tie-break, the morning winner between two ciks at 3 is not fixed.'
+    examTip: 'Write the window as partitionBy(group).orderBy(desc(count), value): the value is the tie-break.'
+    tryIt: [top-cik, window-fill, top-parsons]
+
+  # =================================================================== 5. rank family
+  - id: rank-family
+    title: 'row_number, rank and dense_rank on ties'
+    skills: [rank-ties]
+    summary: |
+      Over the same windows ordered by count, [[rank-function|rank]] gives tied rows the same number and skips the
+      next; [[dense-rank]] does not skip. Shortcuts: [[max-by]] returns one value from a top row, with no
+      tie-break; [[most-frequent-value|mode]] returns the lowest tied value with `deterministic=True`.
+    keyFormula: '\text{rank}_i = 1 + |\{ j \in g : n_j > n_i \}|, \qquad \text{dense}_i = 1 + |\{ n_j : j \in g,\ n_j > n_i \}|'
+    data: [edgarlogs]
+    derive:
+      - { fn: rankSheet, in: { logs: '@edgarlogs', upTo: 0, cols: [rank, dense_rank] }, out: rs }
+      - { fn: realCells, in: { keys: [e.rank1, e.maxby, e.mode] }, out: rc }
+    live:
+      - id: table
+        widget: Matrix
+        props: { rows: '@rs.rows', cols: '@rs.cols', values: '@rs.values', rowHeader: '#', title: 'Counts per (day_part, cik)' }
+      - id: out
+        widget: Text
+        props:
+          body: |
+            Real cells: rank = 1, max_by and mode.
+            {=rc.md}
+    steps:
+      - tex: |
+          \anchor{rank}{\text{rank}_i} = 1 + \#\{\text{rows with a higher count}\}
+        say: 'Morning: counts 3, 3, 1 give ranks 1, 1, 3.'
+      - tex: |
+          \anchor{dense}{\text{dense}_i} = 1 + \#\{\text{different higher counts}\}
+        say: 'The same counts give 1, 1, 2: no gap after the tie. Step through all 11 rows.'
+    code:
+      lang: python
+      title: Three numberings side by side (real cell)
+      source: |
+        """Number the counts of each day part three ways."""
+        count_only = Window.partitionBy('day_part').orderBy(F.desc('count'))
+        (counts.withColumn('row_number', F.row_number().over(by_count))
+               .withColumn('rank', F.rank().over(count_only))  # @a:rank
+               .withColumn('dense_rank', F.dense_rank().over(count_only))  # @a:dense
+               .orderBy('day_part', F.desc('count'), 'cik')
+               .show())
+    extraCode:
+      - lang: python
+        title: 'The shortcuts (real cells e.maxby and e.mode)'
+        source: |
+          counts.groupBy('day_part').agg(F.max_by('cik', 'count').alias('top_cik'))   # morning: 1099202 this run
+          ids.groupBy('day_part').agg(F.mode('cik', deterministic=True).alias('mode_lowest'))  # morning: 1099101
+    links:
+      - { anchor: rank, label: 'rank: ties share, then skip' }
+      - { anchor: dense, label: 'dense_rank: ties share, no skip' }
+    trace: { fn: rankTrace, in: { logs: '@edgarlogs' } }
+    examples: [real-ranks, real-rank1, real-maxby, real-mode]
+    pitfalls:
+      - '`filter(''rank = 1'')` can return two rows for one day part (morning here).'
+      - '`max_by` returned 1099202 for the morning tie, while `row_number` with the cik tie-break returned 1099101.'
+    examTip: 'One row per group, reproducible: row_number with a tie-break. All tied rows: rank.'
+    tryIt: [rank-last, dense-last, rank-match]
+
+  # =================================================================== 6. joins
+  - id: join-count-articles
+    title: 'Join mentions with PHL events, then count articles'
+    skills: [join-types]
+    summary: |
+      Filter the events to PHL, then an inner [[join]] on `GlobalEventID` keeps the mentions of those events. An
+      article that mentions two PHL events now has two rows, so count articles with [[count-distinct]] and average
+      tone per article before averaging per source.
+    keyFormula: '\text{articles}_s = \big|\{\, \text{id}_m : m \in M_s,\ \text{event}(m) \in E_{\text{PHL}} \,\}\big|'
+    data: [gdeltmentions, gdeltevents]
+    derive:
+      - { fn: joinSheet, in: { mentions: '@gdeltmentions', events: '@gdeltevents', upTo: 0 }, out: js }
+      - { fn: sourceStats, in: { mentions: '@gdeltmentions', events: '@gdeltevents' }, out: st }
+      - { fn: realCells, in: { keys: [g.count_vs_distinct, g.tone_articles] }, out: rc }
+    live:
+      - id: table
+        widget: Matrix
+        props: { rows: '@js.rows', cols: '@js.cols', values: '@js.values', rowHeader: mention, title: 'The 17 mentions and their matching PHL event' }
+      - id: out
+        widget: Text
+        props:
+          body: |
+            Real cells after the join:
+            {=rc.md}
+    steps:
+      - tex: |
+          \anchor{phl}{E_{\text{PHL}}} = \{\, e : \text{Actor1Code}_e = \text{PHL} \;\vee\; \text{Actor2Code}_e = \text{PHL} \,\}
+        say: Seven of the ten events have PHL on one side.
+      - tex: |
+          \anchor{join}{M \bowtie E_{\text{PHL}}} = \{\, (m, e) : \text{event}(m) = \text{GlobalEventID}_e \,\}
+        say: '$\bowtie$ ("join") pairs each mention with its matching event; no match, no row.'
+      - tex: |
+          \anchor{distinct}{\text{articles}_{\text{balita}}} = {=st.list.1.articles} \ne {=st.list.1.mentions} = \text{rows}
+        say: 'Count distinct addresses. Step through the 17 mentions.'
+    code:
+      lang: python
+      title: Mentions of PHL events, rows vs articles (real cells)
+      source: |
+        """Count rows and distinct articles per source for the PHL events."""
+        phl = events.filter((F.col('Actor1Code') == 'PHL') | (F.col('Actor2Code') == 'PHL'))  # @a:phl
+        joined = mentions.join(phl, 'GlobalEventID')  # @a:join
+        (joined.groupBy('MentionSourceName')
+               .agg(F.count('*').alias('mentions'),
+                    F.countDistinct('MentionIdentifier').alias('articles'))  # @a:distinct
+               .orderBy(F.desc('articles'), 'MentionSourceName')
+               .show())
+    extraCode:
+      - lang: python
+        title: 'Average per article, then per source (real cell g.tone_articles)'
+        source: |
+          per_article = (joined.groupBy('MentionSourceName', 'MentionIdentifier')
+                               .agg(F.avg('MentionDocTone').alias('tone')))
+          per_article.groupBy('MentionSourceName').agg(F.avg('tone').alias('avg_tone')).show()
+          # balita.example: -2.75 per article, -2.875 if you average the joined rows
+    links:
+      - { anchor: phl, label: 'the PHL events' }
+      - { anchor: join, label: 'inner join on GlobalEventID' }
+      - { anchor: distinct, label: 'distinct articles', say: 'Rows overcount articles that mention two events.' }
+    trace: { fn: joinTrace, in: { mentions: '@gdeltmentions', events: '@gdeltevents' } }
+    examples: [real-phl, real-inner, real-count-distinct, real-tone-naive, real-tone-articles, balita-tone, join-walk, real-semi]
+    pitfalls:
+      - '`count(''*'')` after the join counts mentions: metrowire has 3 rows but 1 article.'
+      - 'Averaging the joined rows weights an article by how many PHL events it mentions.'
+    examTip: 'Ask "one row per what?" after every join; then count the thing you mean with countDistinct.'
+    tryIt: [inner-rows, articles-numeric, tone-hand]
+
+  # =================================================================== 7. join pitfalls
+  - id: join-safely
+    title: 'Keys with different names, duplicate columns and lost rows'
+    skills: [join-pitfalls]
+    summary: |
+      When the keys have different names, join on a condition; both key columns stay. When they share a name, a
+      condition keeps two columns of that name, an [[ambiguous-reference]]. A filter on a right column after a
+      [[left-join]] drops the unmatched rows. A [[broadcast-join]] changes only the plan.
+    keyFormula: 'E_{\text{PHL}} \bowtie_{\text{left}} C \quad \text{on } \text{EventRootCode} = \text{code}'
+    data: [gdeltevents, cameoroots]
+    derive:
+      - { fn: keysSheet, in: { events: '@gdeltevents' }, out: ks }
+      - { fn: realCells, in: { keys: [g.cameo, g.ambig, g.left_filter] }, out: rc }
+      - { fn: planExcerpt, in: { key: g.plan_bhj }, out: pb }
+    live:
+      - id: table
+        widget: Matrix
+        props: { rows: '@ks.rows', cols: '@ks.cols', values: '@ks.values', rowHeader: '#', title: 'The 7 PHL events, looking up each root code' }
+      - id: out
+        widget: Text
+        props:
+          body: |
+            Real cells:
+            {=rc.md}
+
+            With `F.broadcast(phl)`:
+            {=pb.out}
+    steps:
+      - tex: |
+          \anchor{cond}{\text{EventRootCode}_e = \text{code}_c}
+        say: 'Different names: write the equality between two Column objects.'
+      - tex: |
+          \anchor{both}{\text{columns} = (\dots, \text{EventRootCode}, \text{code}, \text{name})}
+        say: 'Both keys survive. Step through the 7 events.'
+    code:
+      lang: python
+      title: Joining on keys with different names (real cell)
+      source: |
+        """Look up the name of each PHL event's root code."""
+        cameo = spark.createDataFrame(
+            [('01', 'Make public statement'), ('04', 'Consult'),
+             ('05', 'Engage in diplomatic cooperation'), ('11', 'Disapprove'),
+             ('13', 'Threaten'), ('14', 'Protest')],
+            'code STRING, name STRING')
+        (phl.join(cameo, phl.EventRootCode == cameo.code, 'left')  # @a:cond
+            .select('GlobalEventID', 'EventRootCode', 'code', 'name')  # @a:both
+            .orderBy('GlobalEventID').show(truncate=False))
+    links:
+      - { anchor: cond, label: 'the join condition' }
+      - { anchor: both, label: 'both key columns stay' }
+    trace: { fn: keysTrace, in: { events: '@gdeltevents', cameo: '@cameoroots' } }
+    examples: [real-cameo, real-left, real-left-filter, left-filter-counts, real-dup]
+    pitfalls:
+      - '`mentions.join(events, mentions.GlobalEventID == events.GlobalEventID)` keeps two `GlobalEventID` columns; selecting it fails.'
+      - '`left.filter(F.col(''EventRootCode'') != ''04'')` drops the NULL row too: 17 → 11, not 12.'
+    examTip: 'Same key name: join on the string. Different names: write the condition and drop the extra key if needed.'
+    tryIt: [keys-fill, left-filter, ambiguous-multi]
+
+  # =================================================================== 8. SQL
+  - id: sql-cte
+    title: 'The same report in Spark SQL, built by a function'
+    skills: [sql-queries]
+    summary: |
+      A Python function returns [[sql]] text. Two [[cte|CTEs]] name the steps: the actor's events, then one row
+      per article with its average tone. The final SELECT groups by source, rounds, names columns with
+      [[backticks]], orders and keeps 3. [[case-when|CASE WHEN]] inside `AVG` gives the share of negative articles.
+    keyFormula: '\text{neg}_s = \frac{1}{A_s} \sum_{a \in s} [\text{tone}_a < 0]'
+    data: [gdeltmentions, gdeltevents]
+    derive:
+      - { fn: sourceTable, in: { mentions: '@gdeltmentions', events: '@gdeltevents' }, out: stab }
+      - { fn: realCell, in: { key: s.cte }, out: rc }
+    live:
+      - id: table
+        widget: Matrix
+        props: { rows: '@stab.rows', cols: '@stab.cols', values: '@stab.values', rowHeader: '#', title: 'Per source, before LIMIT 3' }
+      - id: out
+        widget: Text
+        props:
+          body: |
+            Real output of `spark.sql(source_tone('PHL')).show()`:
+            {=rc.out}
+    steps:
+      - tex: |
+          \anchor{cte1}{\text{actor\_events}} = \{\, e : \text{Actor1Code}_e = a \vee \text{Actor2Code}_e = a \,\}
+        say: The first CTE uses the function's argument, inside quotes.
+      - tex: |
+          \anchor{cte2}{\text{tone}_a} = \text{AVG of the article's rows}
+        say: The second CTE makes one row per article.
+      - tex: |
+          \anchor{final}{A_s = \text{COUNT}(*), \; \bar t_s = \text{ROUND}(\text{AVG}(\text{tone}), 2)}
+        say: 'One row per source. islandpost: 1.125 rounds to 1.13.'
+      - tex: |
+          \anchor{limit}{\text{ORDER BY } A_s \text{ DESC, name} \;\to\; \text{LIMIT } 3}
+        say: 'Step through: 7 events, 10 articles, 4 sources, 3 kept.'
+    code:
+      lang: sql
+      title: source_tone(actor) returns this text; spark.sql runs it (real cell)
+      source: |
+        WITH actor_events AS (  -- @a:cte1
+            SELECT GlobalEventID FROM events
+            WHERE Actor1Code = '{actor}' OR Actor2Code = '{actor}'
+        ),
+        articles AS (  -- @a:cte2
+            SELECT m.MentionSourceName, m.MentionIdentifier,
+                   AVG(m.MentionDocTone) AS tone
+            FROM mentions m
+            JOIN actor_events e ON m.GlobalEventID = e.GlobalEventID
+            GROUP BY m.MentionSourceName, m.MentionIdentifier
+        )
+        -- @a final
+        SELECT MentionSourceName,
+               COUNT(*) AS Articles,
+               ROUND(AVG(tone), 2) AS `Average Tone`,
+               ROUND(AVG(CASE WHEN tone < 0 THEN 1 ELSE 0 END), 2) AS `Negative Share`
+        FROM articles
+        GROUP BY MentionSourceName
+        -- @end
+        ORDER BY Articles DESC, MentionSourceName  -- @a:limit
+        LIMIT 3  -- @a:limit
+    extraCode:
+      - lang: python
+        title: The Python around it (real cells s.cte and s.cte_type)
+        source: |
+          def source_tone(actor):
+              return f"""
+              WITH actor_events AS (
+                  SELECT GlobalEventID FROM events
+                  WHERE Actor1Code = '{actor}' OR Actor2Code = '{actor}'
+              ),
+              articles AS (
+                  SELECT m.MentionSourceName, m.MentionIdentifier,
+                         AVG(m.MentionDocTone) AS tone
+                  FROM mentions m
+                  JOIN actor_events e ON m.GlobalEventID = e.GlobalEventID
+                  GROUP BY m.MentionSourceName, m.MentionIdentifier
+              )
+              SELECT MentionSourceName,
+                     COUNT(*) AS Articles,
+                     ROUND(AVG(tone), 2) AS `Average Tone`,
+                     ROUND(AVG(CASE WHEN tone < 0 THEN 1 ELSE 0 END), 2) AS `Negative Share`
+              FROM articles
+              GROUP BY MentionSourceName
+              ORDER BY Articles DESC, MentionSourceName
+              LIMIT 3
+              """
+
+          spark.sql(source_tone('PHL')).show()
+          type(source_tone('PHL'))   # <class 'str'> (real cell s.cte_type)
+    links:
+      - { anchor: cte1, label: 'CTE 1: the actor''s events' }
+      - { anchor: cte2, label: 'CTE 2: one row per article' }
+      - { anchor: final, label: 'per source, rounded, renamed' }
+      - { anchor: limit, label: 'order, then keep 3' }
+    trace: { fn: sqlTrace, in: { mentions: '@gdeltmentions', events: '@gdeltevents' } }
+    examples: [real-sql-cte, real-sql-having, real-sql-counts, real-sql-rownum, real-sql-hint]
+    pitfalls:
+      - '`WHERE Actor1Code = {actor}` without quotes fails with UNRESOLVED_COLUMN `PHL`.'
+      - '`WHERE COUNT(...) >= 3` fails (INVALID_WHERE_CONDITION); use HAVING.'
+      - '`WHERE rn = 1` in the same SELECT that defines `rn` fails; filter it in the next CTE.'
+    examTip: 'Print the function''s text once before running it: quoting mistakes are easy to see there.'
+    tryIt: [having-mcq, sql-rownum-fill, sql-order]

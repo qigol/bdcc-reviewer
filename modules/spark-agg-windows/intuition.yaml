@@ -1,0 +1,993 @@
+scenes:
+  # =================================================================== 1. day parts
+  - id: day-parts
+    title: Morning, afternoon, evening, night
+    goal: A log says when each download happened. How do we sort the downloads into parts of the day, by the clock where they happened?
+    skills: [day-part-buckets]
+    data: [edgarlogs]
+    state: { logUpTo: 0, hourMode: local }
+    derive:
+      - { fn: logSheet, in: { logs: '@edgarlogs', upTo: '@logUpTo' }, out: ls }
+      - { fn: dayPartCounts, in: { logs: '@edgarlogs', mode: '@hourMode' }, out: dpm }
+      - { fn: realCell, in: { key: e.head }, out: head }
+      - { fn: realCells, in: { keys: [e.hours] }, out: hours }
+      - { fn: realCell, in: { key: e.daypart }, out: dp }
+      - { fn: realCells, in: { keys: [e.daypart_utc] }, out: utc }
+      - { fn: realCells, in: { keys: [e.no_otherwise] }, out: noOther }
+      - { fn: realCells, in: { keys: [e.infer] }, out: infer }
+    stage:
+      - id: sheet
+        widget: Matrix
+        props: { rows: '@ls.rows', cols: '@ls.cols', values: '@ls.values', rowHeader: row, title: 'logs: 30 requests (time shown without the year)' }
+      - id: head
+        widget: Text
+        region: side
+        props:
+          body: |
+            `logs.show(4, truncate=False)`, a real run:
+            {=head.out}
+      - id: hours
+        widget: Text
+        region: side
+        hidden: true
+        props: { body: '@hours.md' }
+      - id: when-code
+        widget: Code
+        region: side
+        hidden: true
+        props: { source: '@dp.code', lang: python, title: 'The day-part rules' }
+      - id: player
+        widget: StepPlayer
+        region: bottom
+        hidden: true
+        props: { fn: logWalk, in: { logs: '@edgarlogs' }, roles: { sheet: sheet }, speed: 2 }
+      - id: dp-out
+        widget: Text
+        region: side
+        hidden: true
+        props:
+          body: |
+            Real output:
+            {=dp.out}
+      - id: mode
+        widget: Choice
+        region: side
+        hidden: true
+        props:
+          label: Hour used by the rules
+          style: segmented
+          options:
+            - { value: local, label: 'local: substring of the text' }
+            - { value: utc, label: 'UTC: hour(to_timestamp(time))' }
+        bind: { value: hourMode }
+      - id: counts
+        widget: Readout
+        region: side
+        hidden: true
+        props:
+          items:
+            - { label: afternoon, value: '@dpm.afternoon' }
+            - { label: evening, value: '@dpm.evening' }
+            - { label: morning, value: '@dpm.morning' }
+            - { label: night, value: '@dpm.night' }
+      - id: utc-out
+        widget: Text
+        region: side
+        hidden: true
+        props: { body: '@utc.md' }
+      - id: no-other
+        widget: Text
+        region: side
+        hidden: true
+        props: { body: '@noOther.md' }
+      - id: infer-out
+        widget: Text
+        region: side
+        hidden: true
+        props: { body: '@infer.md' }
+      - id: tips
+        widget: Callout
+        region: side
+        hidden: true
+        props:
+          kind: tip
+          title: Working on big logs
+          body: |
+            Try every step on a small piece first (`logs.limit(1000)` or one day's file), and never print
+            a whole result: `show(5)` or `count()` instead of `toPandas()` on millions of rows.
+    beats:
+      - say: |
+          `logs` is a **DataFrame**: a table that Spark can spread over many computers. Each **row** is one download
+          request to a filings archive. Each **column** is one named field: `ip`, `time`, `uri_path` (the file asked
+          for) and `size` in bytes.
+        define: [dataframe, row, column]
+      - say: |
+          Look at row 4: `03-03 06:12:40-05:00`. The `-05:00` at the end is the **UTC offset**: local clocks were
+          5 hours behind world time (UTC). The hour as written, 06, is the local hour.
+        define: [utc-offset]
+        gate:
+          type: predict
+          question: 'What hour is row 4''s request in UTC?'
+          answer: { value: 11 }
+          explain: 'Local clocks are 5 hours behind, so UTC is 6 + 5 = 11. The same moment, two clock readings.'
+      - say: |
+          A real run shows both. `F.substring('time', 12, 2)` copies characters 12–13, the local hour.
+          `F.hour(F.to_timestamp('time'))` parses the text, applies the offset, and returns the UTC hour.
+        show: [hours]
+      - say: |
+          The rules use the **local** hour: morning 6–11, afternoon 12–17, evening 18–21, night otherwise. `F.when`
+          tries them in order; `otherwise` catches what is left.
+        hide: [head, hours]
+        show: [when-code]
+        gate:
+          type: predict
+          question: 'Row 8 was logged at exactly `18:00:00` local time. Which day part does it get?'
+          options: [evening, afternoon, night, morning]
+          answer: 0
+          optionFeedback:
+            '1': 'Afternoon is `hour < 18`; 18 is not less than 18.'
+            '2': 'Night is only what no rule catches; `hour >= 18` and `hour < 22` both hold.'
+            '3': 'Morning ends before 12.'
+          explain: 'Each part includes its start hour and stops before its end hour: 18 is the first hour of the evening.'
+      - say: Count along. February rows and the row without a time are filtered out first; every other row gets its hour and its part.
+        show: [player]
+        gate:
+          type: event
+          prompt: Play all 30 rows.
+          target: player
+          event: done
+      - say: The real run agrees with your tally, part by part. `orderBy('day_part')` sorts the names alphabetically.
+        show: [dp-out]
+        gate:
+          type: practice
+          template: daypart-count
+      - say: |
+          Now switch the rules to the UTC hour, the one `hour()` returns on a parsed timestamp, and watch the counts.
+        hide: [when-code]
+        show: [mode, counts]
+        gate:
+          type: when
+          prompt: Switch the hour to UTC.
+          when: "hourMode == 'utc'"
+          hint: Pick the second option.
+      - say: |
+          Most rows move about five hours later, so the counts change: the real run below. Reading the file with
+          `inferSchema=True` does the same damage earlier: `time` becomes a timestamp, already in UTC.
+        show: [utc-out, infer-out]
+      - say: |
+          One more trap. Without `otherwise`, a row that no rule catches gets **Null**: a missing value, printed
+          `NULL`.
+        hide: [utc-out, infer-out, mode, counts]
+        set: { hourMode: local }
+        define: [null-value]
+        gate:
+          type: predict
+          question: 'We drop `.otherwise(''night'')`. What happens to the 6 night requests?'
+          options:
+            - 'They get day_part NULL and form their own group'
+            - 'They are still labelled night'
+            - 'They are removed from the table'
+            - 'Spark raises an error'
+          answer: 0
+          optionFeedback:
+            '1': 'Nothing labels them night any more.'
+            '2': '`withColumn` never removes rows; it only fills a value.'
+            '3': 'A `when` chain without `otherwise` is legal; unmatched rows just get NULL.'
+          explain: 'The real run shows a NULL group of 6.'
+      - say: Why read the hour from the text at all?
+        show: [no-other, tips]
+        gate:
+          type: reflect
+          prompt: 'In your own words: why does `F.substring(''time'', 12, 2)` give the right day parts here, while `F.hour(F.to_timestamp(''time''))` does not?'
+          model: |
+            The rule is about local clock time, and the text already holds the local hour before its offset. Parsing
+            the text turns it into one instant in time; Spark then reads its hour in the session's time zone, UTC,
+            which is 4 or 5 hours later here. Same moment, different clock, so different day parts.
+    takeaway: Read the local hour from the text, try the rules in order, and always end the chain with otherwise.
+
+  # =================================================================== 2. ids from paths
+  - id: ids-from-paths
+    title: Company ids hidden in paths
+    goal: Each request names a file path. How do we pull the company number and the file type out of that text?
+    skills: [extract-fields]
+    data: [edgarlogs]
+    state: { pathUpTo: 0 }
+    derive:
+      - { fn: pathSheet, in: { logs: '@edgarlogs', upTo: '@pathUpTo' }, out: ps }
+      - { fn: realCell, in: { key: e.extract }, out: ex }
+      - { fn: realCells, in: { keys: [e.empty] }, out: empty }
+      - { fn: realCells, in: { keys: [e.nullify] }, out: nul }
+      - { fn: realCells, in: { keys: [e.subidx] }, out: sub }
+    stage:
+      - id: sheet
+        widget: Matrix
+        props: { rows: '@ps.rows', cols: '@ps.cols', values: '@ps.values', rowHeader: row, title: 'The 27 March paths (start shortened to data/)' }
+      - id: ex-code
+        widget: Code
+        region: side
+        props: { source: '@ex.code', lang: python, title: 'Two patterns, two new columns' }
+      - id: ex-out
+        widget: Text
+        region: side
+        hidden: true
+        props:
+          body: |
+            Real output (first 8 rows):
+            {=ex.out}
+      - id: player
+        widget: StepPlayer
+        region: bottom
+        hidden: true
+        props: { fn: pathWalk, in: { logs: '@edgarlogs' }, roles: { sheet: sheet }, speed: 2 }
+      - id: empty-out
+        widget: Text
+        region: side
+        hidden: true
+        props: { body: '@empty.md' }
+      - id: nul-out
+        widget: Text
+        region: side
+        hidden: true
+        props: { body: '@nul.md' }
+      - id: sub-out
+        widget: Text
+        region: side
+        hidden: true
+        props: { body: '@sub.md' }
+    beats:
+      - say: |
+          Archive paths look like `data/1099101/…/form10k.htm`: the company id (a CIK) comes right after `data/`,
+          and the file type after the last dot. A **regular expression** describes such a pattern. The part in
+          brackets, the capture group, is what `regexp_extract` copies out.
+        define: [regular-expression]
+      - say: |
+          `(\d+)` means "one or more digits". `\.(\w+)$` means "a dot, then letters or digits, then the end of the
+          text".
+        gate:
+          type: predict
+          question: 'Row 20 is the folder path `data/1099202/…/` (it ends with a slash). What does the extension pattern return?'
+          options:
+            - 'The empty text `''''`'
+            - '`NULL`'
+            - 'The folder number'
+            - 'An error, because there is no match'
+          answer: 0
+          optionFeedback:
+            '1': '`regexp_extract` never returns NULL for a non-NULL input; it returns empty text when nothing matches.'
+            '2': '`$` needs the dot and letters at the very end; this path ends with `/`.'
+            '3': 'No match is not an error for `regexp_extract`.'
+          explain: 'No match gives `''''`, the empty string. It looks blank in `show()`, unlike NULL, which prints `NULL`.'
+      - say: Count along. Each path is tried against both patterns; the `/cgi-bin/` pages hold no company at all.
+        show: [player, ex-out]
+        gate:
+          type: event
+          prompt: Play all 27 paths.
+          target: player
+          event: done
+      - say: Four paths gave no company id. They hold empty text, which is a value.
+        gate:
+          type: predict
+          question: 'Before any fix, what does `F.count(''cik'')` return over the 27 rows?'
+          options: ['27', '23', '4', '0']
+          answer: 0
+          optionFeedback:
+            '1': 'That would need the four empty values to be NULL. They are empty text, which count does count.'
+            '2': 'That counts the empty ones only.'
+            '3': 'Every row has a value: a company id or empty text.'
+          explain: 'count skips only NULL. The real run counts 4 empty strings and 0 NULLs.'
+      - say: |
+          The real check. `replace('', None, subset=[...])` turns the empty text into NULL; then `count('cik')` gives
+          23 and `count('extension')` 22 (the folder path has a company but no extension).
+        show: [empty-out, nul-out]
+        hide: [ex-out]
+        gate:
+          type: practice
+          template: with-cik
+      - say: |
+          A shortcut you will see: `F.substring_index('uri_path', '.', -1)`, "everything after the last dot". On a
+          path with no dot it returns the whole path, as the real run shows.
+        show: [sub-out]
+        hide: [empty-out]
+    takeaway: regexp_extract returns empty text on no match; turn it into NULL before counting or ranking.
+
+  # =================================================================== 3. summaries
+  - id: summaries
+    title: Several summaries per day part
+    goal: How many requests came in each part of the day, from how many different companies, and how big were they?
+    skills: [group-agg]
+    data: [edgarlogs]
+    state: { aggUpTo: 0, aggAvg: 0 }
+    derive:
+      - { fn: idsView, in: { logs: '@edgarlogs' }, out: iv }
+      - { fn: aggSheet, in: { logs: '@edgarlogs', upTo: '@aggUpTo', avgUpTo: '@aggAvg' }, out: as }
+      - { fn: realCells, in: { keys: [e.agg] }, out: agg }
+      - { fn: realCells, in: { keys: [e.agg_noalias] }, out: noalias }
+    stage:
+      - id: ids
+        widget: Matrix
+        props: { rows: '@iv.rows', cols: '@iv.cols', values: '@iv.values', rowHeader: row, title: 'ids: day part, cik (NULL after replace) and size' }
+      - id: totals
+        widget: Matrix
+        region: side
+        props: { rows: '@as.rows', cols: '@as.cols', values: '@as.values', rowHeader: day_part, title: 'Running totals' }
+      - id: player
+        widget: StepPlayer
+        region: bottom
+        hidden: true
+        props: { fn: aggWalk, in: { logs: '@edgarlogs' }, roles: { sheet: totals }, speed: 2 }
+      - id: agg-out
+        widget: Text
+        region: side
+        hidden: true
+        props: { body: '@agg.md' }
+      - id: noalias-out
+        widget: Text
+        region: side
+        hidden: true
+        props: { body: '@noalias.md' }
+    beats:
+      - say: |
+          **groupBy** puts rows with the same day part together. An **aggregation** then turns each group into one
+          number, such as a count or an average. `agg(...)` takes several at once.
+        define: [group-by, aggregation]
+      - say: The morning has 8 requests. Find them in the table and use their sizes.
+        gate:
+          type: predict
+          question: 'What is `avg(size)` for the morning, in bytes?'
+          answer: { value: 10500 }
+          explain: '$12000 + 3000 + 45000 + 9000 + 2000 + 1000 + 4000 + 8000 = 84000$, and $84000 / 8 = 10500$.'
+      - say: |
+          **countDistinct** counts how many *different* values a group has. Repeats count once, and NULL does not
+          count at all.
+        define: [count-distinct]
+        gate:
+          type: predict
+          question: 'What is `countDistinct(''cik'')` for the morning?'
+          options: ['3', '4', '8', '7']
+          answer: 0
+          optionFeedback:
+            '1': 'The NULL cik (the `/cgi-bin/` row) is not a company.'
+            '2': 'That counts rows; 1099101 and 1099202 appear three times each.'
+            '3': 'That is `count(''cik'')`: non-NULL values, repeats included.'
+          explain: 'Morning ciks: 1099101, 1099202, 1099303 and one NULL. Three different companies.'
+      - say: Count along. Each row updates its own day part only.
+        show: [player]
+        gate:
+          type: event
+          prompt: Play all 27 rows and the four averages.
+          target: player
+          event: done
+      - say: The real run, one row per day part.
+        show: [agg-out]
+        gate:
+          type: practice
+          template: group-avg
+      - say: |
+          Each summary got a name with `.alias(...)`. An **alias** is a new name for a result column. Without one,
+          Spark names it after the formula, like `count(DISTINCT cik)`.
+        define: [alias]
+        show: [noalias-out]
+        hide: [agg-out]
+      - say: Two counts that look alike.
+        gate:
+          type: reflect
+          prompt: 'The morning has 8 requests and one has no company. What do `count(''*'')`, `count(''cik'')` and `countDistinct(''cik'')` each give, and why?'
+          model: |
+            `count('*')` counts rows: 8. `count('cik')` counts the non-NULL ciks: 7, because the `/cgi-bin/` row has
+            none. `countDistinct('cik')` counts different non-NULL ciks: 3, because 1099101 and 1099202 repeat.
+    takeaway: groupBy makes the groups; agg computes several named summaries per group, and NULLs are skipped by counts of a column.
+
+  # =================================================================== 4. top per group
+  - id: top-per-group
+    title: The favourite company of each day part
+    goal: Which company was asked for most often in each part of the day?
+    skills: [top-per-group]
+    data: [edgarlogs]
+    state: { rankUpTo: 0 }
+    derive:
+      - { fn: idsView, in: { logs: '@edgarlogs' }, out: iv }
+      - { fn: rankSheet, in: { logs: '@edgarlogs', upTo: '@rankUpTo', cols: [row_number] }, out: rs }
+      - { fn: realCells, in: { keys: [e.pairs_all] }, out: nulls }
+      - { fn: realCells, in: { keys: [e.rownum_null, e.rownum] }, out: rn }
+    stage:
+      - id: ids
+        widget: Matrix
+        props: { rows: '@iv.rows', cols: '@iv.cols', values: '@iv.values', rowHeader: row, title: 'ids: day part and cik of every request' }
+      - id: nulls-out
+        widget: Text
+        region: side
+        hidden: true
+        props: { body: '@nulls.md' }
+      - id: sheet
+        widget: Matrix
+        region: side
+        hidden: true
+        props: { rows: '@rs.rows', cols: '@rs.cols', values: '@rs.values', rowHeader: '#', title: 'Counts per (day_part, cik), NULLs dropped' }
+      - id: player
+        widget: StepPlayer
+        region: bottom
+        hidden: true
+        props: { fn: rankWalk, in: { logs: '@edgarlogs' }, roles: { sheet: sheet }, speed: 1.5 }
+      - id: rn-out
+        widget: Text
+        region: side
+        hidden: true
+        props: { body: '@rn.md' }
+    beats:
+      - say: |
+          Step one: count requests per (day_part, cik) with `groupBy('day_part', 'cik').count()`. Step two: keep the
+          biggest count in each day part. Try it on the evening first.
+        gate:
+          type: predict
+          question: 'We count per (day_part, cik) **without** dropping NULL ciks, then keep the biggest count. What wins the evening?'
+          options: ['NULL, the three /cgi-bin/ requests', '1099303', '1099404', 'A tie between NULL and 1099303']
+          answer: 0
+          optionFeedback:
+            '1': '1099303 has 2 evening requests; the three `/cgi-bin/` rows with no company make a bigger group.'
+            '2': '1099404 has only 1.'
+            '3': 'NULL has 3 and 1099303 has 2; no tie.'
+          explain: '`groupBy` makes NULL a group of its own, and it can win. The real counts show it: NULL 3, 1099303 2.'
+      - say: |
+          So drop the NULLs first: `ids.dropna(subset=['cik'])`. Now the ranking. A **window function** looks at the
+          rows of the same group, here the same day part, and computes a value for each row without merging them.
+        show: [nulls-out]
+        define: [window-function]
+      - say: |
+          **row_number** numbers each window's rows 1, 2, 3 in the window's order, never repeating a number. We order
+          by count, highest first; keeping number 1 keeps the winner.
+        hide: [nulls-out]
+        show: [sheet]
+        define: [row-number]
+      - say: |
+          The morning has a tie: 1099101 and 1099202 both have 3. A **tie-break** is a second sort key; here
+          `orderBy(F.desc('count'), 'cik')` sorts tied rows by cik, smallest first.
+        define: [tie-break]
+        gate:
+          type: predict
+          question: 'Which morning cik gets row number 1?'
+          options: ['1099101', '1099202', 'Both', 'Neither: row_number fails on ties']
+          answer: 0
+          optionFeedback:
+            '1': 'The tie-break sorts the cik ascending, so the smaller one comes first.'
+            '2': 'row_number never repeats a number within a window.'
+            '3': 'Ties are exactly what a tie-break settles.'
+          explain: 'Count 3 = 3, so the cik decides: 1099101 < 1099202.'
+      - say: Count along all 11 counts. A new day part starts a new window at 1.
+        show: [player]
+        gate:
+          type: event
+          prompt: Play all 11 rows.
+          target: player
+          event: done
+      - say: 'The real runs: without `dropna` the evening goes to NULL; with it, one real company per day part.'
+        show: [rn-out]
+        gate:
+          type: practice
+          template: top-cik
+    takeaway: Count per pair, drop NULLs, number each group's rows by count with a tie-break, and keep number 1.
+
+  # =================================================================== 5. ties
+  - id: ties
+    title: When two companies tie
+    goal: When two companies are asked for equally often, which one does each method report?
+    skills: [rank-ties]
+    data: [edgarlogs]
+    state: { rankFn: row_number, rankShown: 0 }
+    derive:
+      - { fn: rankSheet, in: { logs: '@edgarlogs', upTo: '@rankShown', cols: [rank, dense_rank] }, out: rs }
+      - { fn: topPerGroup, in: { logs: '@edgarlogs', method: '@rankFn' }, out: top }
+      - { fn: realCells, in: { keys: [e.ranks] }, out: ranks }
+      - { fn: realCells, in: { keys: [e.maxby] }, out: maxby }
+      - { fn: realCells, in: { keys: [e.mode] }, out: mode }
+    stage:
+      - id: sheet
+        widget: Matrix
+        props: { rows: '@rs.rows', cols: '@rs.cols', values: '@rs.values', rowHeader: '#', title: 'Counts per (day_part, cik)' }
+      - id: ranks-out
+        widget: Text
+        region: side
+        hidden: true
+        props: { body: '@ranks.md' }
+      - id: fn
+        widget: Choice
+        region: side
+        hidden: true
+        props:
+          label: Keep rows where this column = 1
+          style: segmented
+          options:
+            - { value: row_number, label: row_number }
+            - { value: rank, label: rank }
+            - { value: dense_rank, label: dense_rank }
+        bind: { value: rankFn }
+      - id: kept
+        widget: Readout
+        region: side
+        hidden: true
+        props:
+          items:
+            - { label: 'rows kept (4 day parts)', value: '@top.kept' }
+            - { label: 'morning keeps', value: '@top.morning' }
+      - id: maxby-out
+        widget: Text
+        region: side
+        hidden: true
+        props: { body: '@maxby.md' }
+      - id: mode-out
+        widget: Text
+        region: side
+        hidden: true
+        props: { body: '@mode.md' }
+    beats:
+      - say: |
+          **rank** numbers rows like a race: tied rows share a number, and the next number is skipped. Morning's
+          counts are 3, 3 and 1.
+        define: [rank-function]
+        gate:
+          type: predict
+          question: 'What is `rank()` for 1099303, the morning cik with count 1?'
+          answer: { value: 3 }
+          explain: 'Two rows have a higher count, so rank = 1 + 2 = 3. The 2 is skipped.'
+      - say: |
+          **dense_rank** also lets tied rows share a number, but skips nothing.
+        define: [dense-rank]
+        gate:
+          type: predict
+          question: 'What is `dense_rank()` for the same row?'
+          answer: { value: 2 }
+          explain: 'Only one different count (3) is higher, so dense_rank = 1 + 1 = 2.'
+      - say: The real run puts all three numberings side by side, and the table fills in rank and dense_rank for every row.
+        show: [ranks-out]
+        set: { rankShown: 11 }
+      - say: Now filter each one to 1 and see how many rows survive.
+        hide: [ranks-out]
+        show: [fn, kept]
+        gate:
+          type: when
+          prompt: Switch to rank and read how many rows are kept.
+          when: "rankFn == 'rank'"
+          hint: Pick the middle option.
+      - say: |
+          With `rank` (or `dense_rank`), both tied morning ciks keep number 1: five rows for four day parts. Only
+          `row_number` guarantees one row per group.
+        set: { rankFn: row_number }
+        gate:
+          type: practice
+          template: rank-last
+      - say: |
+          A shortcut, **max_by**: `F.max_by('cik', 'count')` returns the cik from the row with the largest count, one
+          per group.
+        hide: [fn, kept]
+        define: [max-by]
+        gate:
+          type: predict
+          question: 'What does `max_by` return for the morning, where 1099101 and 1099202 tie at 3?'
+          options: ['Either one; it is not fixed', 'Always 1099101', 'Both, as two rows', 'NULL']
+          answer: 0
+          optionFeedback:
+            '1': '`max_by` has no tie-break.'
+            '2': 'An aggregation gives one row per group.'
+            '3': 'It returns a value from one of the top rows.'
+          explain: 'This run returned 1099202, the opposite of row_number''s tie-break. Another run may differ.'
+      - say: |
+          The real run. Another shortcut, the **mode**: the most frequent value. `F.mode('cik')` skips NULLs, and
+          `deterministic=True` returns the lowest tied value.
+        show: [maxby-out, mode-out]
+        define: [most-frequent-value]
+      - say: An exam asks for "the most frequent cik per day part".
+        gate:
+          type: reflect
+          prompt: 'Which method would you use for that answer, and why? Mention what happens with the morning tie.'
+          model: |
+            row_number over a window ordered by count descending and then cik gives exactly one cik per day part and
+            the same one every run (1099101 for the morning). rank would return both tied ciks; max_by and plain
+            mode may return either one. mode with deterministic=True also works, returning the lowest.
+    takeaway: rank and dense_rank keep every tied winner; row_number with a tie-break keeps exactly one, the same one every run.
+
+  # =================================================================== 6. joins
+  - id: joins
+    title: Matching mentions to events
+    goal: News articles mention world events. Which mentions are about events involving the Philippines, and how many articles is that?
+    skills: [join-types]
+    data: [gdeltmentions, gdeltevents]
+    state: { joinUpTo: 0, how: inner }
+    derive:
+      - { fn: tableView, in: { table: '@gdeltevents' }, out: ev }
+      - { fn: joinSheet, in: { mentions: '@gdeltmentions', events: '@gdeltevents', upTo: '@joinUpTo' }, out: js }
+      - { fn: joinMentions, in: { mentions: '@gdeltmentions', events: '@gdeltevents', how: '@how' }, out: jm }
+      - { fn: realCells, in: { keys: [g.inner] }, out: inner }
+      - { fn: realCells, in: { keys: [g.left] }, out: left }
+      - { fn: realCells, in: { keys: [g.semi, g.dup] }, out: semi }
+      - { fn: realCells, in: { keys: [g.count_vs_distinct] }, out: cvd }
+    stage:
+      - id: events
+        widget: Matrix
+        region: side
+        props: { rows: '@ev.rows', cols: '@ev.cols', values: '@ev.values', rowHeader: '#', title: 'events (10 rows)' }
+      - id: sheet
+        widget: Matrix
+        props: { rows: '@js.rows', cols: '@js.cols', values: '@js.values', rowHeader: mention, title: 'mentions (17 rows) and the matching PHL event' }
+      - id: player
+        widget: StepPlayer
+        region: bottom
+        hidden: true
+        props: { fn: joinWalk, in: { mentions: '@gdeltmentions', events: '@gdeltevents' }, roles: { sheet: sheet }, speed: 2 }
+      - id: inner-out
+        widget: Text
+        region: side
+        hidden: true
+        props: { body: '@inner.md' }
+      - id: how
+        widget: Choice
+        region: side
+        hidden: true
+        props:
+          label: how
+          style: segmented
+          options:
+            - { value: inner, label: inner }
+            - { value: left, label: left }
+            - { value: left_semi, label: left_semi }
+        bind: { value: how }
+      - id: rows
+        widget: Readout
+        region: side
+        hidden: true
+        props:
+          items:
+            - { label: 'rows returned', value: '@jm.count' }
+      - id: left-out
+        widget: Text
+        region: side
+        hidden: true
+        props: { body: '@left.md' }
+      - id: semi-out
+        widget: Text
+        region: side
+        hidden: true
+        props: { body: '@semi.md' }
+      - id: cvd-out
+        widget: Text
+        region: side
+        hidden: true
+        props: { body: '@cvd.md' }
+    beats:
+      - say: |
+          Two tables. `events`: one row per event, with the country codes of its two sides (PHL = the Philippines).
+          `mentions`: one row each time an article mentions an event. A **join** pairs each mention with the event
+          that has the same `GlobalEventID`.
+        define: [join]
+      - say: |
+          `phl` keeps the 7 events with PHL on either side. `mentions.join(phl, 'GlobalEventID')` is an inner join:
+          only mentions with a match survive.
+        gate:
+          type: predict
+          question: 'How many rows does `mentions.join(phl, ''GlobalEventID'')` return?'
+          answer: { value: 13 }
+          explain: 'Four mentions point at non-PHL events (1004, 1007, 1010) or at 1099, which is not in the table: 17 − 4 = 13.'
+      - say: Count along, mention by mention.
+        show: [player]
+        gate:
+          type: event
+          prompt: Play all 17 mentions.
+          target: player
+          event: done
+      - say: |
+          The real run: 13 rows. Now compare other joins. A **left join** keeps every left row; where nothing
+          matches, the right columns are NULL.
+        show: [inner-out, how, rows]
+        define: [left-join]
+        gate:
+          type: when
+          prompt: Switch `how` to left.
+          when: "how == 'left'"
+          hint: Pick the middle option.
+      - say: |
+          17 rows: all mentions, joined with **all** events here. Mention 16 points at event 1099, which is missing,
+          so its event columns are NULL. A **left semi join** only keeps the left rows that have a match, with no right columns.
+        hide: [inner-out]
+        show: [left-out]
+        define: [left-semi-join]
+        set: { how: inner }
+      - say: Suppose `phl` accidentally held event 1001 twice. Two of the 13 matching mentions are about 1001.
+        hide: [left-out]
+        gate:
+          type: predict
+          question: 'How many rows do the inner join and the left semi join return?'
+          options: ['15 and 13', '13 and 13', '15 and 15', '13 and 11']
+          answer: 0
+          optionFeedback:
+            '1': 'Inner pairs each mention with **each** matching row, so the two 1001 mentions appear twice.'
+            '2': 'A semi join only asks "is there a match?"; duplicates do not add rows.'
+            '3': 'Neither join loses mentions because of a duplicate.'
+          explain: 'Real run: 15 and 13, and the semi join keeps only the 4 mention columns.'
+      - say: |
+          The real run. One more catch: balita's article 101 mentions **two** PHL events, so it has two rows. Rows
+          are not articles.
+        show: [semi-out]
+        gate:
+          type: predict
+          question: 'After the inner join, how many different articles does balita.example have?'
+          options: ['3', '4', '2', '5']
+          answer: 0
+          optionFeedback:
+            '1': 'That counts rows; article 101 appears twice.'
+            '2': 'Articles 101, 102 and 103 all mention PHL events.'
+            '3': 'Article 104 is about event 1004, which has no PHL side.'
+          explain: '`countDistinct(''MentionIdentifier'')` = 3, while `count(''*'')` = 4.'
+      - say: The real counts per source. Rows overcount metrowire most of all.
+        show: [cvd-out]
+        hide: [semi-out]
+        gate:
+          type: practice
+          template: inner-rows
+    takeaway: An inner join keeps matching pairs, a left join keeps every left row, a semi join only filters; count articles, not rows.
+
+  # =================================================================== 7. join traps
+  - id: join-traps
+    title: Four ways a join goes wrong
+    goal: The join ran without errors. Can the numbers after it still be wrong?
+    skills: [join-pitfalls]
+    data: [gdeltmentions, gdeltevents, cameoroots]
+    state: { keepNull: false }
+    derive:
+      - { fn: sourceRows, in: { mentions: '@gdeltmentions', events: '@gdeltevents', source: balita.example }, out: br }
+      - { fn: leftFilter, in: { mentions: '@gdeltmentions', events: '@gdeltevents', code: '04', keepNull: '@keepNull' }, out: lf }
+      - { fn: realCells, in: { keys: [g.tone_naive, g.tone_articles] }, out: tones }
+      - { fn: realCells, in: { keys: [g.ambig, g.ambig_columns] }, out: ambig }
+      - { fn: realCells, in: { keys: [g.cameo] }, out: cameo }
+      - { fn: realCells, in: { keys: [g.left_filter] }, out: lfo }
+      - { fn: planExcerpt, in: { key: g.plan_smj }, out: smj }
+      - { fn: planExcerpt, in: { key: g.plan_bhj }, out: bhj }
+    stage:
+      - id: balita
+        widget: Matrix
+        props: { rows: '@br.rows', cols: '@br.cols', values: '@br.values', rowHeader: mention, title: 'balita.example after the inner join with PHL events' }
+      - id: tones-out
+        widget: Text
+        region: side
+        hidden: true
+        props: { body: '@tones.md' }
+      - id: ambig-out
+        widget: Text
+        region: side
+        hidden: true
+        props: { body: '@ambig.md' }
+      - id: cameo-out
+        widget: Text
+        region: side
+        hidden: true
+        props: { body: '@cameo.md' }
+      - id: lf-out
+        widget: Text
+        region: side
+        hidden: true
+        props: { body: '@lfo.md' }
+      - id: keep
+        widget: Choice
+        region: side
+        hidden: true
+        props:
+          label: Filter after the left join
+          style: segmented
+          options:
+            - { value: false, label: "!= '04'" }
+            - { value: true, label: "!= '04' or isNull" }
+        bind: { value: keepNull }
+      - id: lf-count
+        widget: Readout
+        region: side
+        hidden: true
+        props:
+          items:
+            - { label: 'rows left (of 17)', value: '@lf.kept' }
+      - id: plans
+        widget: Text
+        region: side
+        hidden: true
+        props:
+          body: |
+            Broadcasting switched off: `mentions.join(phl, 'GlobalEventID').explain()`
+            {=smj.out}
+            With `F.broadcast(phl)`:
+            {=bhj.out}
+    beats:
+      - say: |
+          Trap 1: double counting. Balita's article 101 mentions two PHL events, so it sits on two rows with the
+          same tone. The tone belongs to the article, not to the event.
+        gate:
+          type: predict
+          question: 'Averaging per article first, what is balita.example''s average tone? (2 decimal places)'
+          answer: { value: -2.75, tol: 0.005 }
+          explain: 'Articles 101, 102, 103: $(-3.25 - 6.5 + 1.5) / 3 = -2.75$. Averaging the 4 rows gives $-2.875$.'
+      - say: The real runs, rows first, then per article.
+        show: [tones-out]
+      - say: |
+          Trap 2: a join written as a condition, `mentions.GlobalEventID == events.GlobalEventID`, keeps **both** key
+          columns. Then we run `both.select('GlobalEventID')`.
+        hide: [tones-out]
+        gate:
+          type: predict
+          question: What happens?
+          options:
+            - 'An error: the name could mean either column'
+            - 'It returns the mentions'' GlobalEventID'
+            - 'It returns both columns'
+            - 'It returns the events'' GlobalEventID'
+          answer: 0
+          optionFeedback:
+            '1': 'Spark does not guess which side you mean.'
+            '2': 'A select by a name that two columns share is refused.'
+            '3': 'Spark does not guess which side you mean.'
+          explain: 'AMBIGUOUS_REFERENCE. Join on the name (`''GlobalEventID''`) to keep a single column.'
+      - say: |
+          The real error: an **ambiguous reference**, a name that could mean two columns. When the keys have
+          **different** names, a condition is the only way, and both stay: `EventRootCode` and `code`.
+        show: [ambig-out, cameo-out]
+        define: [ambiguous-reference]
+      - say: |
+          Trap 3: `left = mentions.join(events, 'GlobalEventID', 'left')` has 17 rows; mention 16 has NULL event
+          columns. Five rows have `EventRootCode` 04.
+        hide: [ambig-out, cameo-out]
+        gate:
+          type: predict
+          question: 'How many rows does `left.filter(F.col(''EventRootCode'') != ''04'').count()` return?'
+          answer: { value: 11 }
+          explain: '`NULL != ''04''` is NULL, not true, so the NULL row is dropped too: 17 − 5 − 1 = 11.'
+      - say: The real run says 11. Add `| F.col('EventRootCode').isNull()` to keep the unmatched row.
+        show: [lf-out, keep, lf-count]
+        gate:
+          type: when
+          prompt: Switch to the filter that keeps NULL rows.
+          when: 'keepNull == true'
+          hint: Pick the second option.
+      - say: |
+          Trap 4 is about speed, not results. A **broadcast join** copies the small table to every computer, so the
+          huge one never moves. The real plans: `SortMergeJoin` shuffles both sides; `BroadcastHashJoin` does not.
+        hide: [lf-out, keep, lf-count]
+        show: [plans]
+        define: [broadcast-join]
+      - say: One question to ask after every join.
+        gate:
+          type: reflect
+          prompt: 'Why can a filter on a right-side column after a left join silently change your result, and how do you avoid it?'
+          model: |
+            A left join fills the right columns with NULL where nothing matched. A comparison with NULL is never
+            true, so a filter on such a column drops those rows, and the left join behaves like an inner join. Put
+            the condition into the right table before joining, or keep NULLs explicitly with isNull().
+    takeaway: After a join, count articles not rows, name the key once, mind NULLs from a left join, and broadcast the small side.
+
+  # =================================================================== 8. SQL
+  - id: in-sql
+    title: The same report in SQL
+    goal: Can the whole report be written as one question in a query language, and handed around as text?
+    skills: [sql-queries]
+    data: [gdeltmentions, gdeltevents]
+    derive:
+      - { fn: sourceRows, in: { mentions: '@gdeltmentions', events: '@gdeltevents', source: islandpost.example }, out: ip }
+      - { fn: realCells, in: { keys: [s.views] }, out: views }
+      - { fn: realCell, in: { key: s.cte }, out: cte }
+      - { fn: realCells, in: { keys: [s.cte_type] }, out: ctype }
+      - { fn: realCells, in: { keys: [s.quote_bug] }, out: qbug }
+      - { fn: realCells, in: { keys: [s.where_agg, s.having] }, out: having }
+      - { fn: realCells, in: { keys: [s.counts] }, out: counts }
+      - { fn: realCells, in: { keys: [s.rownum, s.rn_where] }, out: rn }
+    stage:
+      - id: island
+        widget: Matrix
+        props: { rows: '@ip.rows', cols: '@ip.cols', values: '@ip.values', rowHeader: mention, title: 'islandpost.example after the inner join with PHL events' }
+      - id: views-out
+        widget: Text
+        region: side
+        props: { body: '@views.md' }
+      - id: cte-code
+        widget: Code
+        region: side
+        hidden: true
+        props: { source: '@cte.code', lang: python, title: 'A function that returns SQL text' }
+      - id: cte-out
+        widget: Text
+        region: side
+        hidden: true
+        props:
+          body: |
+            Real output:
+            {=cte.out}
+            {=ctype.md}
+      - id: qbug-out
+        widget: Text
+        region: side
+        hidden: true
+        props: { body: '@qbug.md' }
+      - id: having-out
+        widget: Text
+        region: side
+        hidden: true
+        props: { body: '@having.md' }
+      - id: counts-out
+        widget: Text
+        region: side
+        hidden: true
+        props: { body: '@counts.md' }
+      - id: rn-out
+        widget: Text
+        region: side
+        hidden: true
+        props: { body: '@rn.md' }
+    beats:
+      - say: |
+          **SQL** is a language for asking questions of tables. `spark.sql(text)` runs one statement and returns a
+          DataFrame. A **temporary view** is the name that lets SQL find a DataFrame; `VALUES` makes a small lookup
+          table right inside the query.
+        define: [sql, temp-view]
+      - say: |
+          `source_tone(actor)` returns SQL text. `WITH name AS (...)` is a **common table expression (CTE)**: a named
+          step the rest of the query uses like a table. Step 1 finds the actor's events; step 2 makes one row per
+          article.
+        hide: [views-out]
+        show: [cte-code]
+        define: [cte]
+        gate:
+          type: predict
+          question: 'The final step computes `ROUND(AVG(tone), 2)` per source. What does it show for islandpost.example?'
+          answer: { value: 1.13, tol: 0.005 }
+          explain: '$(2.25 + 4.0 - 1.75 + 0.0) / 4 = 1.125$, and ROUND rounds the half up: 1.13.'
+      - say: |
+          The real output. The column names have spaces, so they sit in **backticks**. `Negative Share` uses
+          **CASE WHEN**, SQL's if-else: 1 for a negative article, else 0, and the average of those is a share.
+        show: [cte-out]
+        define: [backticks, case-when]
+      - say: The function only builds text, so the quotes inside the text matter.
+        hide: [cte-out]
+        gate:
+          type: predict
+          question: 'A helper writes `f"... WHERE Actor1Code = {actor}"` and is called with `''PHL''`. What happens?'
+          options:
+            - 'UNRESOLVED_COLUMN: SQL reads PHL as a column name'
+            - 'It counts the PHL events'
+            - 'It returns no rows'
+            - 'Python raises a NameError'
+          answer: 0
+          optionFeedback:
+            '1': 'Without quotes inside the SQL, PHL is a name, not text.'
+            '2': 'Spark stops before running anything.'
+            '3': 'Python fills in the value fine; the problem is in the SQL text it builds.'
+          explain: 'Write `''{actor}''` inside the f-string, as `source_tone` does.'
+      - say: |
+          The real error. Next, keeping only sources with at least 3 articles. **HAVING** filters whole groups after
+          `GROUP BY`; `WHERE` filters rows before grouping and cannot use `COUNT`.
+        show: [qbug-out]
+        define: [having]
+      - say: The real runs, WHERE first (an error), then HAVING.
+        hide: [qbug-out, cte-code]
+        show: [having-out]
+      - say: |
+          Last, the top event type per source: count distinct articles per (source, EventRootCode), then
+          `ROW_NUMBER() OVER (PARTITION BY source ORDER BY n DESC, EventRootCode)` in a CTE, and `WHERE rn = 1` after it.
+        hide: [having-out]
+        show: [counts-out]
+        gate:
+          type: predict
+          question: 'islandpost.example has four codes, each with n = 1. Which EventRootCode gets rn = 1?'
+          options: ['01', '14', '04', 'All four']
+          answer: 0
+          optionFeedback:
+            '1': 'The tie-break is `EventRootCode` ascending, so the smallest code comes first.'
+            '2': 'All counts tie, so the code itself decides: 01 < 04.'
+            '3': 'ROW_NUMBER never repeats a number; only one row gets 1.'
+          explain: 'n ties at 1, so the tie-break `EventRootCode` (ascending) decides: 01. The real run agrees.'
+      - say: The real result, joined to the lookup names, and the error you get filtering rn in the same SELECT.
+        hide: [counts-out]
+        show: [rn-out]
+        gate:
+          type: practice
+          template: sql-rownum-fill
+      - say: Why build SQL in a Python function at all?
+        gate:
+          type: reflect
+          prompt: 'What does a function that returns a SQL string give you, and what must you be careful about when you put a value into it?'
+          model: |
+            One query can be reused for any actor or source, tested, and printed before running; the grader or a
+            teammate can call it with a new value. But it is only text: a text value needs single quotes inside the
+            SQL, a name with spaces needs backticks, and printing the text once shows mistakes before Spark does.
+    takeaway: CTEs name each step, HAVING filters groups, ROW_NUMBER is filtered in the next step, and a function can hand SQL around as text.
