@@ -1,0 +1,296 @@
+terms:
+  # ------------------------------------------------------------------ data shape
+  - id: dataframe
+    term: DataFrame
+    aka: [DataFrames, data frame]
+    short: A table with named columns that Spark can split across many computers and process in parallel.
+    long: |
+      Every Spark ML function in this module takes a DataFrame and gives one back. FPGrowth reads an [[array]] column
+      of items; ALS reads three number columns. Results such as `freqItemsets` and `userFactors` are DataFrames too.
+    related: [array, estimator, fitted-model]
+  - id: transaction
+    term: Transaction
+    aka: [basket, transactions, baskets]
+    short: One record of things bought or done together, such as everything on one shop invoice.
+    long: |
+      In Spark a transaction is one row whose items column is an [[array]]. FPGrowth counts how many transactions
+      hold an [[itemset]].
+    related: [item, itemset, array]
+  - id: item
+    term: Item
+    aka: [items]
+    short: A single product or event that can appear in a transaction, like coffee or eggs.
+    related: [transaction, itemset]
+  - id: array
+    term: Array
+    aka: [arrays, array column, list column]
+    short: A column whose value in each row is a list, such as the items of one basket.
+    long: |
+      FPGrowth's `itemsCol` must be an array of strings. [[collect-set]] and [[collect-list]] build one from many
+      rows; `freqItemsets`, `associationRules` and the [[fpgrowth-prediction]] column hold arrays too.
+    related: [collect-set, collect-list, transaction]
+  - id: collect-list
+    term: collect_list
+    aka: [collect_list]
+    short: An aggregation that gathers a group's values into an array, keeping every value, repeats included.
+    long: |
+      Use it when order or repeats matter. For baskets it is the wrong choice: an invoice with two coffee lines
+      gives `[coffee, ..., coffee]`, and FPGrowth's `fit` fails. Compare [[collect-set]].
+    related: [collect-set, array]
+  - id: collect-set
+    term: collect_set
+    aka: [collect_set]
+    short: An aggregation that gathers a group's values into an array, keeping one copy of each value.
+    long: |
+      `groupby('InvoiceNo').agg(collect_set('item'))` turns invoice lines into one basket per invoice with unique
+      items, which is what FPGrowth requires. The order inside the array is not guaranteed.
+    related: [collect-list, transaction, array]
+  # ------------------------------------------------------------------ estimators and models
+  - id: estimator
+    term: Estimator
+    aka: [estimators]
+    short: 'A Spark ML object, such as FPGrowth or ALS, that you configure with parameters and then train with fit on a DataFrame.'
+    long: |
+      Creating `FPGrowth(...)` or `ALS(...)` only stores settings; nothing is computed. `fit(df)` does the work and
+      returns a [[fitted-model]].
+    related: [fitted-model, dataframe]
+  - id: fitted-model
+    term: Fitted model
+    aka: [model object, FPGrowthModel, ALSModel, trained model]
+    short: 'What fit returns: an object that holds what was learned and can transform other DataFrames.'
+    long: |
+      An `FPGrowthModel` holds `freqItemsets` and `associationRules`; an `ALSModel` holds [[user-factors]] and
+      [[item-factors]]. Both have `transform`, which adds a `prediction` column.
+    related: [estimator, fpgrowth-prediction, user-factors]
+  # ------------------------------------------------------------------ frequent itemsets
+  - id: fp-growth
+    term: FP-growth
+    aka: [Frequent-Pattern growth, FPGrowth]
+    short: A way to find frequent itemsets by compressing the baskets into a tree once, then growing itemsets from it.
+    long: |
+      Spark's `FPGrowth` runs a parallel version. Unlike [[apriori]], it never lists candidate itemsets level by
+      level before counting them.
+    related: [apriori, frequent-itemset, minsup]
+  - id: apriori
+    term: Apriori
+    aka: [Apriori algorithm]
+    short: Level-wise mining that lists candidate itemsets built from frequent smaller ones, then scans the baskets to count each.
+    related: [fp-growth, frequent-itemset]
+  - id: itemset
+    term: Itemset
+    aka: [k-itemset, itemsets]
+    short: Any set of items considered together; a k-itemset has exactly k items.
+    related: [item, frequent-itemset]
+  - id: minsup
+    term: Minimum support (minsup)
+    aka: [minsup, minimum support, minSupport]
+    short: The bar an itemset's support must reach to count as frequent; given as a count (2) or as a fraction of all baskets (0.4).
+    long: |
+      Spark's `minSupport` is always the fraction. It turns it into a [[min-count]] by multiplying by the number of
+      baskets and rounding up.
+    related: [relative-support, min-count, frequent-itemset]
+  - id: relative-support
+    term: Relative support
+    aka: [RelSup, support column]
+    short: The share of all transactions that contain the itemset, i.e. the absolute support divided by the number of transactions.
+    long: |
+      A rule's `support` column in `associationRules` is the relative support of antecedent and consequent together.
+    related: [minsup, association-rule]
+  - id: min-count
+    term: Minimum count
+    aka: [minCount, minimum count]
+    short: The fewest baskets an itemset must appear in to be kept, minSupport times the number of baskets, rounded up.
+    formula: '\text{minCount} = \lceil \text{minSupport} \times n \rceil'
+    long: |
+      With 10 baskets, `minSupport=0.25` gives $\lceil 2.5 \rceil = 3$, the same bar as 0.3. An itemset is kept
+      when its `freq` is at least this count.
+    related: [minsup, frequent-itemset]
+  - id: frequent-itemset
+    term: Frequent itemset
+    aka: [frequent, freqItemsets]
+    short: An itemset whose (absolute or relative) support is at least minsup.
+    long: |
+      A fitted FPGrowth model lists them in `freqItemsets`, with columns `items` (an [[array]]) and `freq` (how
+      many baskets hold them).
+    related: [itemset, min-count, association-rule]
+  # ------------------------------------------------------------------ rules
+  - id: association-rule
+    term: Association rule
+    aka: [rule, rules, associationRules]
+    short: A statement A → B saying that transactions containing A tend to also contain B.
+    long: |
+      Spark builds rules only from [[frequent-itemset|frequent itemsets]] and always puts exactly one item on the
+      right. `associationRules` has the columns [[antecedent]], [[consequent]], [[confidence]], [[lift]] and support.
+    related: [antecedent, consequent, confidence, lift]
+  - id: antecedent
+    term: Antecedent
+    aka: [left-hand side, precedent]
+    short: The "if" part A of a rule A → B.
+    related: [consequent, association-rule]
+  - id: consequent
+    term: Consequent
+    aka: [right-hand side]
+    short: The "then" part B of a rule A → B, the itemset being predicted.
+    related: [antecedent, fpgrowth-prediction]
+  - id: confidence
+    term: Confidence
+    aka: [conf]
+    short: Of the transactions that contain the antecedent, the share that also contain the consequent.
+    formula: '\text{conf}(A \rightarrow B) = \frac{\text{freq}(A \cup B)}{\text{freq}(A)}'
+    related: [lift, minconf, antecedent]
+  - id: minconf
+    term: Minimum confidence (minconf)
+    aka: [minconf, minimum confidence, minConfidence]
+    short: The lowest confidence a rule may have and still be kept.
+    long: |
+      Spark's `minConfidence` filters `associationRules` and decides which rules `transform` uses. Unlike
+      [[minsup]], it can be changed on the [[fitted-model]] with `setMinConfidence`.
+    related: [confidence, association-rule]
+  - id: lift
+    term: Lift
+    short: Confidence divided by the consequent's base rate; above 1 means baskets with A hold B more often than baskets in general.
+    formula: '\text{lift}(A \rightarrow B) = \frac{\text{conf}(A \rightarrow B)}{\text{freq}(B) / n}'
+    long: |
+      Below 1, A actually makes B a little less likely. A rule can have high [[confidence]] and a lift under 1 when
+      B is in most baskets anyway.
+    related: [confidence, consequent]
+  - id: fpgrowth-prediction
+    term: FPGrowth prediction
+    aka: [prediction column, consequents]
+    short: 'The array transform adds to each basket: consequents of every rule whose antecedent is in the basket, minus items already there.'
+    long: |
+      It uses the kept rules only, so a higher [[minconf]] gives shorter predictions. A basket that matches no
+      rule gets an empty array `[]`.
+    related: [consequent, antecedent, fitted-model]
+  # ------------------------------------------------------------------ ALS
+  - id: explicit-feedback
+    term: Explicit feedback
+    aka: [explicit ratings]
+    short: Ratings a user gives on purpose, such as 1 to 5 stars for a movie.
+    related: [implicit-feedback, als]
+  - id: training-set
+    term: Training set
+    aka: [training data, training split, df_training]
+    short: The part of the data the model learns from.
+    related: [test-set]
+  - id: test-set
+    term: Test set
+    aka: [test data, test split, df_test]
+    short: Data kept aside and never shown during learning, used at the end to check how well the model really does.
+    related: [training-set, rmse]
+  - id: als
+    term: Alternating least squares (ALS)
+    aka: [ALS, alternating least squares]
+    short: Repeatedly freezing U to solve V by least squares, then freezing V to solve U.
+    long: |
+      Spark's `ALS` estimator learns one vector of [[latent-factor|latent factors]] per user and per item from a
+      ratings DataFrame (`userCol`, `itemCol`, `ratingCol`). Each pass of `maxIter` solves the users, then the items.
+    related: [latent-factor, rank, regularization, user-factors]
+  - id: latent-factor
+    term: Latent factor
+    aka: [factor]
+    short: A hidden taste dimension learned from ratings, such as how much a film is "action" versus "romance".
+    long: |
+      ALS is never told what a factor means, and the sign is arbitrary: a whole factor can come out negative.
+    related: [rank, user-factors, item-factors]
+  - id: rank
+    term: Rank d
+    aka: [rank]
+    short: The number of latent factors; U is m×d and V is d×n.
+    long: |
+      Spark's `rank` parameter (default 10). Each array in [[user-factors]] and [[item-factors]] has `rank` numbers.
+    related: [latent-factor, als]
+  - id: regularization
+    term: Regularization (λ)
+    aka: [regularization, regParam, ridge]
+    short: A penalty that keeps the factors small, so they do not just memorize the training ratings.
+    long: |
+      Spark's `regParam` (default 0.1). Too small and the factors overfit the [[training-set]]; too large and every
+      prediction is pulled toward 0.
+    related: [als, rmse]
+  - id: random-seed
+    term: Random seed
+    aka: [seed]
+    short: A fixed starting number for a random generator, so a run that uses randomness gives the same result every time.
+    long: |
+      ALS starts from random factors, and `randomSplit` splits at random. Setting `seed=42` makes both repeatable
+      on the same set-up.
+    related: [als]
+  - id: user-factors
+    term: userFactors
+    aka: [user factors]
+    short: 'A fitted ALS model''s DataFrame of users: each id with an array of rank numbers, its latent factors.'
+    related: [item-factors, latent-factor, predicted-rating]
+  - id: item-factors
+    term: itemFactors
+    aka: [item factors]
+    short: 'A fitted ALS model''s DataFrame of items: each id with an array of rank numbers, its latent factors.'
+    related: [user-factors, latent-factor]
+  - id: dot-product
+    term: Dot product
+    short: Multiply two lists of numbers entry by entry and add the products; (2, 1)·(1, 2) = 2 + 2 = 4.
+    related: [predicted-rating, user-factors]
+  - id: predicted-rating
+    term: Predicted rating
+    aka: [prediction]
+    short: The dot product of a user's factor row and an item's factor column.
+    long: |
+      ALS's `transform` stores it as a 32-bit float in the `prediction` column. It is not clipped to the star range.
+    related: [dot-product, user-factors, item-factors]
+  - id: cold-start
+    term: Cold start
+    short: A new user or item has no ratings, so the model has nothing to learn about it from.
+    long: |
+      ALS has no factors for an id it never saw in training, so its [[predicted-rating]] is [[nan]].
+    related: [nan, cold-start-strategy]
+  - id: nan
+    term: NaN
+    aka: [not a number]
+    short: '"Not a Number": a special floating-point value. Any sum or mean that includes it is NaN too.'
+    long: |
+      ALS writes NaN where it cannot predict, and one NaN makes [[rmse]] NaN.
+    related: [cold-start, rmse]
+  - id: rmse
+    term: RMSE
+    aka: [root mean squared error]
+    short: Square each miss, average, then take the square root. Big misses count more than in MAE.
+    formula: '\text{RMSE} = \sqrt{\tfrac{1}{n} \textstyle\sum_i (\hat r_i - r_i)^2}'
+    related: [regression-evaluator, test-set, nan]
+  - id: regression-evaluator
+    term: RegressionEvaluator
+    aka: [evaluator]
+    short: A Spark ML object whose evaluate method scores a predictions DataFrame with one number, such as rmse.
+    related: [rmse, cold-start-strategy]
+  - id: cold-start-strategy
+    term: coldStartStrategy
+    aka: [cold start strategy, drop]
+    short: 'An ALS setting for rows it cannot predict: "nan" (the default) keeps them as NaN, "drop" removes them.'
+    long: |
+      Set it to `'drop'` before evaluating, or one [[cold-start]] row makes the [[rmse]] [[nan]]. It does not
+      create predictions for new users; it only hides those rows.
+    related: [cold-start, nan, regression-evaluator]
+  - id: top-k-recommendation
+    term: Top-k recommendation
+    aka: [recommendForAllUsers, top-k]
+    short: For each user, the k items with the highest predicted ratings, best first.
+    long: |
+      `recommendForAllUsers(k)` returns one row per user with an array of `{movieId, rating}` pairs. Spark does not
+      remove items the user already rated.
+    related: [predicted-rating, user-factors]
+  - id: implicit-feedback
+    term: Implicit feedback
+    aka: [implicitPrefs, implicit ratings]
+    short: Signals a user gives without rating anything, such as how many times they played a song or watched a movie.
+    long: |
+      With `implicitPrefs=True`, ALS predicts a preference score for "did they engage", weighted by
+      [[implicit-confidence]], instead of a star rating. Compare [[explicit-feedback]].
+    related: [explicit-feedback, implicit-confidence, als]
+  - id: implicit-confidence
+    term: Confidence weight (implicit ALS)
+    aka: [alpha, implicit confidence]
+    short: How strongly implicit ALS trusts an observed count; it grows with the count, scaled by the alpha parameter.
+    formula: 'c = 1 + \alpha \, r'
+    long: |
+      Not the same as a rule's [[confidence]]. A bigger `alpha` makes frequently watched items pull harder toward
+      a preference of 1.
+    related: [implicit-feedback]
