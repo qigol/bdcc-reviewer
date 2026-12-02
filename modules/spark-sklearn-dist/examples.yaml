@@ -1,0 +1,106 @@
+examples:
+  # ---- driver fit (cell 72): the engine's least squares vs the real LinearRegression
+  - id: driver-fit-real
+    source: 'Notebook cell 72 (real run inf.fit / inf.coef on trips36)'
+    fn: driverFit
+    in: { table: '@trips36' }
+    expect: { coefDiff: 0, interceptDiff: 0, predDiff: 0, n: 36, coef4: [0.0672, 2.8726, -2.7567], intercept4: 7.7989 }
+    tol: 0.000001
+    note: Coefficients and all 36 predictions agree with the real scikit-learn fit to 1e-6 (in fact about 1e-15).
+  - id: predict-trip-1
+    source: 'Notebook cell 72, first prediction (real run inf.fit)'
+    fn: predictTrip
+    in: { table: '@trips36', trip: 1 }
+    expect: { y: 12.6643, yReal: 12.6643, actual: 12.38 }
+    tol: 0.0001
+    note: With the coefficients rounded to 4 decimals, trip 1's prediction still matches the real predict to 4 decimals.
+
+  # ---- partitions and batches (probe cells inf.batches*)
+  - id: batches-real
+    source: 'Probe cell inf.batches (repartition(3), maxRecordsPerBatch 5)'
+    fn: batchPlan
+    in: { sizes: [12, 12, 12], batchSize: 5 }
+    expect: { total: 9, calls: 3, rows: 36, perPartition: [3, 3, 3], batches.0: [5, 5, 2] }
+  - id: batches-default
+    source: 'Probe cells inf.batches_default and inf.batches_one'
+    fn: batchPlan
+    in: { sizes: [36], batchSize: 10000 }
+    expect: { total: 1, calls: 1, batches.0: [36] }
+  - id: batch-walk-9
+    source: 'Walk over the batches of inf.batches'
+    fn: batchWalk
+    in: { sizes: [12, 12, 12], batchSize: 5 }
+    expect: { steps: 9, total: 9 }
+  - id: map-trace-steps
+    source: 'Math & Code trace of lr_predict (cell 73) with 3 partitions and batch size 5'
+    fn: mapTrace
+    in: { sizes: [12, 12, 12], batchSize: 5 }
+    expect: { total: 9, rows: 36 }
+  - id: setups-once-per-partition
+    source: 'Broadcast + iterator pandas UDF (inf.pandas_udf), counted on the batches of inf.batches'
+    fn: setupPlan
+    in: { sizes: [12, 12, 12], batchSize: 5 }
+    expect: { before: 3, inside: 9 }
+
+  # ---- per-zone training (cells 77-79): engine vs the real Spark fits
+  - id: zone-fits-real
+    source: 'Notebook cells 77-79 (real runs train.show_full, train.metrics on trips36)'
+    fn: zoneFitVsReal
+    in: { table: '@trips36' }
+    expect: { groups: 3, coefDiff: 0, interceptDiff: 0, r2Diff: 0, sizes: [12, 12, 12] }
+    tol: 0.000001
+  - id: zone-sheet-161
+    source: 'Notebook cell 79, show(truncate=False), zone 161 row'
+    fn: zoneSheet
+    in: { table: '@trips36', upTo: 3, withR2: true }
+    expect: { groups: 3, values.1.0: 12, values.1.2: '2.5361', values.1.4: '5.9535', values.1.5: '0.9383' }
+  - id: zone-predict-airport
+    source: 'Application quote: zone 138 model (real fit, 4 decimals), 1 passenger, 9 miles, card'
+    fn: zonePredict
+    in: { table: '@trips36', zone: '138', other: '161', x: [1, 9, 1] }
+    expect: { y: 32.0957 }
+    tol: 0.0001
+  - id: zone-walk-3
+    source: 'Walk over the three groups of cell 78'
+    fn: zoneWalk
+    in: { table: '@trips36' }
+    expect: { groups: 3, steps: 6 }
+  - id: zone-r2-real
+    source: 'Probe cell train.metrics, zone 161'
+    fn: r2Sheet
+    in: { table: '@trips36', zone: '161' }
+    expect: { r2: 0.9383065957198164 }
+    tol: 0.000001
+
+  # ---- tuning (cell 84)
+  - id: split-36
+    source: 'Probe cells tune.shapes and tune.folds'
+    fn: splitPlan
+    in: { n: 36, testSize: 0.25, cv: 5 }
+    expect: { nTest: 9, nTrain: 27, folds: [6, 6, 5, 5, 5] }
+  - id: grid-46
+    source: 'Notebook cell 84; probe cell tune.count (9 candidates, 5 splits) and tune.refit'
+    fn: gridPlan
+    in: { sizes: [3, 3], cv: 5, refit: true }
+    expect: { candidates: 9, searchFits: 45, fits: 46 }
+  - id: grid-best-real
+    source: 'Notebook cell 84 (real run tune.fit, tune.best, tune.test_score)'
+    fn: gridSheet
+    in: { upTo: 9 }
+    expect: { bestDepth: 5, bestTrees: 50, best: 0.9461, test: 0.9783, candidates: 9, values.1.1: '0.9461' }
+    tol: 0.0001
+  - id: grid-trace-46
+    source: 'Math & Code trace of the grid search loops'
+    fn: gridTrace
+    in: { cv: 5 }
+    expect: { fits: 46 }
+  - id: slots-45-4
+    source: 'Notebook cell 84: 45 search fits, n_jobs=4'
+    fn: slotPlan
+    in: { fits: 45, nJobs: 4 }
+    expect: { busiest: 12 }
+  - id: r2-small
+    source: 'R² formula on a four-trip example (module-built)'
+    fn: r2Calc
+    in: { y: [10, 20, 30, 40], yhat: [12, 18, 33, 37] }
+    expect: { mean: 25, ssTot: 500, ssRes: 26, r2: 0.948 }
