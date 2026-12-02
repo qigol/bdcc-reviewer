@@ -3704,6 +3704,19 @@ export default function register(sdk) {
   // Rules: select/filter/orderBy/withColumn/agg with a wrong name only write it into the plan; groupBy("name"),
   // df["name"] and df.name check the name on that very line; an action raises if the plan holds a wrong name.
   // (groupBy/getitem on a table whose plan already holds a wrong name is not modelled: callers avoid it.)
+  // Classic Spark (PySpark 4.0.5 classic, real runs 2026-12-01, SOURCE_NOTES): a misspelled name in select, filter,
+  // orderBy, withColumn, agg or df["..."] raises on its own line; groupBy("typo") waits and raises at its summary.
+  function classicFailLine({ steps }) {
+    let pendingGroup = false;
+    for (let i = 0; i < steps.length; i++) {
+      const s = steps[i];
+      if (s.op === 'groupBy') { if (s.typo) pendingGroup = true; continue; }
+      if (s.op === 'agg' && pendingGroup) return { line: i + 1, why: 'classic Spark checks a groupBy\'s names when its summary builds the new table' };
+      if (['select', 'filter', 'orderBy', 'withColumn', 'agg', 'getitem', 'attr'].indexOf(s.op) >= 0 && s.typo) return { line: i + 1, why: 'classic Spark checks a transformation\'s names on its own line' };
+    }
+    return { line: null, why: 'no error' };
+  }
+
   function failLine({ steps }) {
     let broken = false;
     for (let i = 0; i < steps.length; i++) {
@@ -4543,6 +4556,82 @@ export default function register(sdk) {
     throw new Error('shareQ: no draw');
   }
 
+  // ---------------------------------------------------------------- mock exam (exam.yaml)
+  // One seed, one story: a subset of the twelve trips, a fare cut-off, a busy-zone threshold and one misspelling in a
+  // six-cell notebook. Every exam template calls examData(rng) first and returns its storyKey.
+  const EX_TYPO = ['groupBy', 'orderBy', 'filter'];
+  function examData(rng) {
+    for (let tries = 0; tries < 3000; tries++) {
+      const k = rng.pick([7, 8, 9]);
+      const idx = sample(rng, k);
+      const t = sub(idx);
+      const x = rng.pick(uniq(valuesOf(idx, 'fare_amount')));
+      const A = { col: 'fare_amount', op: '>', value: x };
+      const Ae = { col: 'fare_amount', op: '>=', value: x };
+      const B = { col: 'tip_amount', op: '>', value: 0 };
+      const nGt = cnt(t, A), nGe = cnt(t, Ae), nAnd = cnt(t, { and: [A, B] }), nOr = cnt(t, { or: [A, B] }), nTip = cnt(t, B);
+      if (nAnd < 1 || nGt === k || !distinctOk([nGt, nAnd, nOr]) || nGe === nGt || nOr === nGt + nTip) continue;
+      const res = dfCollect(sortCounts(t, 'PULocationID'));
+      const groups = res.length;
+      const topCount = res[0].count;
+      const tiedTop = res.filter((o) => o.count === topCount).map((o) => o.PULocationID);
+      if (groups === k || tiedTop.length < 2) continue; // the tie-break decides the first row
+      const zone = rng.pick(res.filter((o) => o.count >= 2)).PULocationID;
+      const zoneCount = res.find((o) => o.PULocationID === zone).count;
+      const m = 2;
+      const busy = res.filter((o) => o.count >= m);
+      if (busy.length < 2 || busy.length === groups) continue;
+      const typo = rng.pick(EX_TYPO);
+      const steps = [{ op: 'read' }, { op: 'groupBy', typo: typo === 'groupBy' }, { op: 'agg' }, { op: 'orderBy', typo: typo === 'orderBy' }, { op: 'filter', typo: typo === 'filter' }, { op: 'show' }];
+      const fc = failLine({ steps }), fk = classicFailLine({ steps });
+      if (fc.line === null || fk.line === null || fc.line === fk.line) continue;
+      const pu = (op) => (typo === op ? 'PULocatonID' : 'PULocationID');
+      const code = [
+        'trips = spark.read.csv(path, header=True, inferSchema=True)',
+        'zones = trips.groupBy("' + pu('groupBy') + '")',
+        'counts = zones.count()',
+        'top = counts.orderBy(F.desc("count"), "' + pu('orderBy') + '")',
+        'busy = top.filter(F.col("' + (typo === 'filter' ? 'coutn' : 'count') + '") >= ' + m + ')',
+        'busy.show()',
+      ];
+      const typoCell = { groupBy: 2, orderBy: 4, filter: 5 }[typo];
+      return {
+        idx, k, t, x, nGt, nGe, nAnd, nOr, nTip, res, groups, topCount, tiedTop, zone, zoneCount, m, busy, typo, typoCell,
+        connectLine: fc.line, connectWhy: fc.why, classicLine: fk.line, classicWhy: fk.why, code,
+        storyKey: idx.join('.') + '|' + x + '|' + typo,
+      };
+    }
+    throw new Error('examData: no draw');
+  }
+  function examQ({ rng }) {
+    const d = examData(rng);
+    const fixed = dfFilter(sortCounts(d.t, 'PULocationID'), { col: 'count', op: '>=', value: d.m });
+    return {
+      vars: {
+        storyKey: d.storyKey, k: d.k, x: lit(d.x),
+        table: tableMd(d.idx, ['PULocationID', 'fare_amount', 'tip_amount']),
+        nGt: d.nGt, nGe: d.nGe, nAnd: d.nAnd, nOr: d.nOr, nTip: d.nTip, sumBoth: d.nGt + d.nTip, both: d.nGt + d.nTip - d.nOr,
+        groups: d.groups, zone: d.zone, zoneCount: d.zoneCount, topCount: d.topCount, topZone: d.res[0].PULocationID,
+        wrongTie: Math.max.apply(null, d.tiedTop), tied: d.tiedTop.slice().sort((a, b) => a - b).join(', '),
+        countsBlock: dfShowBlock(sortCounts(d.t, 'PULocationID')),
+        m: d.m, busyRows: d.busy.length, busyBlock: dfShowBlock(fixed),
+        code: d.code.map((c, i) => '# cell ' + (i + 1) + '\n' + c).join('\n\n'),
+        typoCell: d.typoCell, connectLine: d.connectLine, classicLine: d.classicLine, connectWhy: d.connectWhy, classicWhy: d.classicWhy,
+        lastCell: d.code.length,
+      },
+      misconceptions: [
+        { var: 'nGe', for: 'nGt', feedback: '`>` is strict: fares equal to {=x} are dropped.' },
+        { var: 'nGt', for: 'nAnd', feedback: 'That counts only the fare test. `&` also needs a tip above 0.' },
+        { var: 'sumBoth', for: 'nOr', feedback: 'You added the two counts. A trip that passes both tests is kept only once.' },
+        { var: 'k', for: 'groups', feedback: 'That is the number of trips. The count table has one row per zone.' },
+        { var: 'wrongTie', for: 'topZone', feedback: 'Right count, wrong tie-break: `"PULocationID"` puts the smaller zone number first.' },
+        { var: 'classicLine', for: 'connectLine', feedback: 'That is where classic Spark raises. On Spark Connect, {=connectWhy}.' },
+        { var: 'connectLine', for: 'classicLine', feedback: 'That is where Spark Connect raises. On classic Spark, {=classicWhy}.' },
+        { var: 'groups', for: 'busyRows', feedback: 'That is every zone. The filter keeps only zones with at least {=m} trips.' },
+      ],
+    };
+  }
+
   return {
     fns: {
       realCell, datasetCheck, tripsView, importScope, clashCell, stationView, tallySheet, tallyWalk, sortView, filterView, filterCode,
@@ -4552,7 +4641,7 @@ export default function register(sdk) {
     },
     generators: {
       filterCountQ, filterAndQ, filterOrQ, groupCountQ, groupRowsQ, topZoneQ, chainRowsQ, functionRowsQ, lazyLineQ,
-      tracebackLineQ, nullGroupQ, chainHandQ, groupHandQ, orNotQ, debugChainQ, shareQ,
+      tracebackLineQ, nullGroupQ, chainHandQ, groupHandQ, orNotQ, debugChainQ, shareQ, examQ,
     },
   };
 }

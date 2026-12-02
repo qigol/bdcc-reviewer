@@ -30,7 +30,9 @@ sections:
         say: |
           `getOrCreate()` means: give me the session that exists, or create one. Databricks already started it, so you
           get that one back. Code written for a laptop often adds `.master("local[*]")`, meaning "run on this
-          laptop". Databricks chooses the machines, so the course notebook leaves it out.
+          laptop". That is local mode: the [[driver|driver]] and the executor work run in one program (one Java virtual
+          machine, JVM), with one worker thread per processor core (`*` means all cores; `local[4]` would use 4).
+          Databricks chooses the machines, so the course notebook leaves it out.
       - tex: |
           \anchor{type}{\texttt{type(spark)}} \;\Rightarrow\; \text{a Spark Connect session}
         say: |
@@ -90,7 +92,9 @@ sections:
           \anchor{read}{\texttt{trips = spark.read.csv(...)}}
         say: |
           `spark.read.csv` returns a [[dataframe]] for the [[csv]] files, and `trips = ...` names it. The cell prints
-          nothing and reads nothing yet. Spark reads the names line when a later command first needs the column names.
+          nothing and reads no trips yet. With [[spark-connect]] it reads nothing at all: Spark reads the names line
+          when a later command first needs the column names. Classic Spark (the original lab's `local[*]`) reads the
+          names line in this cell, and with `inferSchema=True` makes its extra pass here too (real run, PySpark 4.0.5).
       - tex: |
           \anchor{path}{\texttt{f"\{BASE\}/nyctaxi/green\_tripdata\_2017-1*.csv"}}
         say: |
@@ -119,7 +123,7 @@ sections:
         )
         # @end
     links:
-      - { anchor: read, label: 'spark.read.csv(...)', say: 'Returns a DataFrame at once; nothing is read or printed yet.' }
+      - { anchor: read, label: 'spark.read.csv(...)', say: 'Returns a DataFrame; no trips are read or printed yet (classic Spark reads the names line here).' }
       - { anchor: path, label: 'the path, an f-string', say: 'The `f` before the quotes makes Python fill in `{BASE}`. The `*` matches all three months.' }
       - { anchor: sep, label: 'sep: the separator', say: 'A comma, as in every CSV file.' }
       - { anchor: header, label: 'header=True', say: 'The first line gives the column names.' }
@@ -197,8 +201,8 @@ sections:
     examples: [show-code-trace, string-read-show5, string-read-vertical, type-of-column, type-of-count]
     pitfalls:
       - 'Expecting `trips["VendorID"]` to print the vendor IDs. It prints `Column<''VendorID''>`; values appear only through an action such as `show()`.'
-      - 'Looking for the table''s size in one command. Use `trips.count()` for the rows and `len(trips.columns)` for the columns (`len` counts the items of a list).'
-      - 'Trusting the order of the rows. Rows have no fixed order, so `show()` can print different rows first on another run.'
+      - 'Looking for the table''s size in one command. A Spark DataFrame has no `shape`, unlike pandas. Use `trips.count()` for the rows and `len(trips.columns)` for the columns (`len` counts the items of a list).'
+      - 'Trusting the order of the rows. Rows have no fixed order: the table is split into [[partition|partitions]] and none is promised to come first, so `show()` can print different rows first on another run.'
     examTip: '`show(n)` prints at most n rows (20 by default); `count()` returns the number of rows as a whole number.'
     tryIt: [code-show-vertical, action-multi, column-object-mcq]
 
@@ -409,6 +413,27 @@ sections:
               schema=schema_fixed,
           )
           trips.filter(trips.store_and_fwd_flag == "Y").count()
+      - lang: python
+        title: 'The same schema as Python objects: StructType (original lab)'
+        source: |
+          """The original lab first wrote the schema as a StructType: one StructField(name, type) per column, in file order.
+          A full StructType gives exactly the same schema as the matching DDL string (real run, PySpark 4.0.5).
+          Here: the lesson file's 10 columns, with the flag fixed to STRING."""
+          from pyspark.sql.types import StructType, StructField, IntegerType, TimestampType, FloatType, StringType
+
+          schema = StructType([
+              StructField("VendorID", IntegerType()),               # VendorID INT
+              StructField("lpep_pickup_datetime", TimestampType()), # lpep_pickup_datetime TIMESTAMP
+              StructField("store_and_fwd_flag", StringType()),      # store_and_fwd_flag STRING
+              StructField("PULocationID", IntegerType()),
+              StructField("DOLocationID", IntegerType()),
+              StructField("passenger_count", IntegerType()),
+              StructField("trip_distance", FloatType()),            # trip_distance FLOAT
+              StructField("fare_amount", FloatType()),
+              StructField("tip_amount", FloatType()),
+              StructField("total_amount", FloatType()),
+          ])
+          trips = spark.read.csv(f"{BASE}/lessons/taxi12.csv", header=True, schema=schema)
     links:
       - { anchor: ddl, label: 'the DDL schema string', say: 'A multi-line string (`"""..."""`) with one `name TYPE` pair per line.' }
       - { anchor: flag, label: 'store_and_fwd_flag INT', say: 'The wrong type: the column holds the letters N and Y.' }
@@ -421,6 +446,7 @@ sections:
       - 'Trusting `printSchema()` after a schema read. It prints the types you declared, not what the file holds; compare them with `show()`.'
       - 'Following the `try_cast` hint in the `[CAST_INVALID_INPUT]` message. It turns `''Y''` into NULL, so nothing matches and the count is quietly 0; declare the column `STRING` instead.'
       - 'Declaring a decimal column such as `fare_amount` as `INT`. Whole numbers survive, but 11.5, 34.5, 8.5 and 10.5 become NULL (real run on the lesson file).'
+      - 'Listing only some columns, or listing them out of order. Spark pairs the schema with the file''s columns by position, so the names land on the wrong data: a 4-column schema starting `VendorID INT, PULocationID INT` puts the pickup times into `PULocationID` (all NULL) and shifts every later name (real run).'
     examTip: 'A wrong type in a DDL schema string gives NULL, not an error; check the schema against `show()` before trusting any count.'
     errata:
       - 'The lab''s first version declared `store_and_fwd_flag` as INT, but the files hold the letters N and Y, so every flag reads as NULL. It never showed this, because it read the data again with inferSchema before any show(). The course notebook keeps the mistake on purpose; the fix is STRING.'
@@ -517,8 +543,8 @@ sections:
     skills: [pandas-describe]
     summary: |
       From Session 2's "Spark DataFrames and pandas". `toPandas()` is an [[action|action]] that copies rows out of Spark into your notebook's own Python
-      memory, as a [[pandas]] table. With [[spark-connect]] your notebook is not the [[driver|driver]]. `limit(10)` keeps
-      10 rows first, so only those travel.
+      memory, as a [[pandas]] table. With [[spark-connect]] your notebook is not the [[driver|driver]]; in classic Spark
+      it is. `limit(10)` keeps 10 rows first, so only those travel.
     keyFormula: '\texttt{trips.limit(10).toPandas()}'
     data: [q4facts]
     derive:
@@ -553,8 +579,9 @@ sections:
       - tex: |
           \anchor{topandas}{\texttt{toPandas()}}: \ \text{every kept row travels to your notebook}
         say: |
-          A [[pandas]] table lives in one computer's memory: here, your notebook's. You cannot pick rows by position in
-          a Spark table, so keep a few rows with `limit` first.
+          A [[pandas]] table lives in one computer's memory: here, your notebook's. In classic Spark, as in the original
+          lab's `local[*]`, your notebook's Python is the driver, which is why that lab warns that `toPandas()` can
+          crash the driver. You cannot pick rows by position in a Spark table, so keep a few rows with `limit` first.
       - tex: |
           \begin{gathered} \min(10,\ {=lc.count}) = {=lc.kept} \text{ rows (lesson file)} \\ \text{vs. } {=lc.fullRows|comma} \text{ rows without } \texttt{limit} \text{ (full data)} \end{gathered}
         say: |
@@ -571,6 +598,15 @@ sections:
         first10.toPandas()  # @a:topandas
 
         # Never on big data: trips.toPandas() would copy all 2,705,926 rows into your notebook.
+    extraCode:
+      - lang: python
+        title: 'The other way: pandas to Spark (original lab)'
+        source: |
+          """The original lab also turned a small pandas table into a Spark DataFrame with createDataFrame."""
+          import pandas as pd
+
+          pdf = pd.DataFrame({"a": [1, 4], "b": [2, 5], "c": [3, 6]})
+          spark.createDataFrame(pdf).show()  # a Spark table with columns a, b, c and 2 rows (real run, PySpark 4.0.5)
     links:
       - { anchor: chain, label: 'the notebook cell', say: 'Two commands in a row: each works on the result of the one before.' }
       - { anchor: limit, label: 'limit(10)', say: 'Still a Spark DataFrame; nothing has moved yet.' }
@@ -580,6 +616,6 @@ sections:
     pitfalls:
       - 'Calling `trips.toPandas()` on the full data. All 2,705,926 rows go into your notebook''s memory, which can fill up and crash.'
       - 'Treating `limit(10)` as a random sample. It keeps the first rows Spark comes across.'
-      - 'Trying to pick rows by position. You cannot do that in a Spark table, so keep a few rows with `limit` first.'
+      - 'Trying to pick rows by position. A Spark table has no `iloc`, `loc` or slicing as pandas does, so keep a few rows with `limit` first.'
     examTip: 'Always `limit` before `toPandas()`: every row it returns lands in your notebook''s memory.'
     tryIt: [code-limit-topandas, topandas-mcq, stats-match]
