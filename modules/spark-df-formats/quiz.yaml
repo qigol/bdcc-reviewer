@@ -1495,3 +1495,205 @@ templates:
           2: It doesn't sort.
           3: It doesn't touch other columns' NULLs.
         explanation: One row per element lets groupBy count elements, e.g. commits per user.
+
+  # =====================================================================================
+  # Mock exam (exam.yaml): every template uses examQ, one data draw per seed
+  # =====================================================================================
+  - id: exam-fmt-parquet
+    type: case
+    skills: [read-write-parquet, columnar-parquet]
+    difficulty: 3
+    tags: [application]
+    generator: examQ
+    lessonRef: { tab: math-code, id: parquet-read-write }
+    prompt: |
+      `trips` has these {=n} rows:
+
+      {=tripsMd}
+
+      ```python
+      trips.write.parquet(f"{BASE}/output/by_zone", mode="overwrite", partitionBy=["PULocationID"])
+      back = spark.read.parquet(f"{BASE}/output/by_zone")
+      back.filter(F.col("PULocationID") == {=Z}).agg(F.mean("fare_amount")).show()
+      ```
+    parts:
+      - type: numeric
+        prompt: 'How many `PULocationID=…` folders does the write make?'
+        answer: { var: folders, tol: 0 }
+        hints: ['One folder per different value of the split column.']
+        explanation: 'Pickup zones {=zonesTxt}: {=folders} different values, so {=folders} folders.'
+      - type: numeric
+        prompt: 'Counting values the way the lesson does (Parquet reads only the columns a query uses, and a filter on the split column opens only the matching folder), how many `fare_amount` values does the last line read?'
+        answer: { var: nZ, tol: 0 }
+        hints: ['Which folder holds zone {=Z}?', 'How many trips are in it?']
+        explanation: 'Only folder `PULocationID={=Z}` is opened, and it holds {=nZ} trips: {=nZ} fare values. Reading the two columns of every trip would be {=twoN}.'
+      - type: mcq
+        prompt: 'Where is `PULocationID` in `back.columns`?'
+        options:
+          - 'Last, after every other column'
+          - 'First, where it was'
+          - 'Missing: it lives only in the folder names'
+          - 'Twice'
+        answer: 0
+        explanation: 'Spark rebuilds the split column from the folder names and puts it at the end (real run on the 12 lesson trips).'
+    hints: ['A partitioned write makes column=value folders.']
+    explanation: 'partitionBy gives {=folders} folders; the filter on the split column skips every folder but one.'
+
+  - id: exam-fmt-types
+    type: case
+    skills: [csv-vs-parquet]
+    difficulty: 3
+    tags: [application]
+    generator: examQ
+    lessonRef: { tab: intuition, id: same-question-two-files }
+    prompt: |
+      The trips' pickup zones are {=zonesTxt}. The same trips are read twice: `spark.read.csv(path, header=True)`
+      (no schema, no `inferSchema`) and `spark.read.parquet(folder)`, whose files store `PULocationID` as a number.
+      Both run `describe("PULocationID").show()`.
+    parts:
+      - type: numeric
+        prompt: 'What `max` does the CSV read print?'
+        answer: { var: lexMax, tol: 0 }
+        hints: ['Without types every value is text. How are texts compared?']
+        explanation: 'As text, the first character decides: the largest is "{=lexMax}".'
+      - type: numeric
+        prompt: 'What `max` does the Parquet read print?'
+        answer: { var: numMax, tol: 0 }
+        hints: ['Parquet keeps the stored type.']
+        explanation: 'As numbers, {=numMax} is the largest.'
+      - type: mcq
+        prompt: 'What does `dtypes` say for `PULocationID` in the CSV read?'
+        options: ['string', 'int', 'double', 'bigint']
+        answer: 0
+        explanation: 'A CSV read without a schema or inferSchema keeps every column as string.'
+    hints: ['Text compares character by character.']
+    explanation: 'The lesson''s real runs show the same: the untyped CSV read prints max `99`, Parquet `265`.'
+
+  - id: exam-fmt-agg
+    type: case
+    skills: [aggregations, graded-workflow]
+    difficulty: 3
+    tags: [application]
+    generator: examQ
+    lessonRef: { tab: intuition, id: top-pair }
+    prompt: |
+      `trips`:
+
+      {=tripsMd}
+    parts:
+      - type: numeric
+        prompt: 'How many rows does `trips.groupBy("PULocationID", "DOLocationID").count()` have?'
+        answer: { var: nPairs, tol: 0 }
+        hints: ['One group per different (pickup, drop-off) pair.']
+        explanation: '{=nPairs} different pairs.'
+      - type: numeric
+        prompt: 'Add `.orderBy(F.desc("count")).first()`. What is the `count` field of that Row?'
+        answer: { var: topCount, tol: 0 }
+        hints: ['The busiest pair comes first.']
+        explanation: 'The most frequent pair appears {=topCount} times.'
+      - type: numeric
+        prompt: 'In `trips.groupBy("PULocationID").agg(F.mean("fare_amount").alias("mean fare"))`, what is the mean fare of zone {=Z}? Give two decimal places.'
+        answer: { var: meanZ, tol: 0.006 }
+        hints: ['Only zone {=Z}''s trips.', 'Add their fares and divide by how many there are.']
+        explanation: 'Zone {=Z}: $({=faresZ}) / {=nZ} = {=meanZ|2}$.'
+    hints: ['Group, then count or average each group.']
+    explanation: 'groupBy makes one row per key; count and mean work per group. The mean of all trips would be {=meanAll|2}.'
+
+  - id: exam-fmt-json
+    type: case
+    skills: [nested-select, explode-arrays, json-nested]
+    difficulty: 3
+    tags: [application]
+    generator: examQ
+    lessonRef: { tab: intuition, id: one-row-per-commit }
+    prompt: |
+      `events = spark.read.json(...)` holds these {=nEv} events (nested fields shown as dot paths; `payload.commits` is
+      a list, NULL for events that are not pushes):
+
+      {=eventsMd}
+    parts:
+      - type: numeric
+        prompt: '`events.filter(F.col("type") == "WatchEvent").groupBy("repo.name").count()`. What is the count for `{=R}`?'
+        answer: { var: starsR, tol: 0 }
+        hints: ['Keep only the WatchEvents first.']
+        explanation: '`{=R}` has {=starsR} WatchEvents (and {=starsAllR} events in all).'
+      - type: numeric
+        prompt: 'How many rows does `events.select("actor.login", F.explode("payload.commits").alias("commit"))` return?'
+        answer: { var: explodeRows, tol: 0 }
+        hints: ['One row per commit; NULL and empty lists give none.']
+        explanation: 'Commits per event: {=commitsTxt}. Total {=explodeRows}.'
+      - type: mcq
+        prompt: 'What does `events.select("actor.login", "repo.name").columns` return?'
+        options: ["['login', 'name']", "['actor.login', 'repo.name']", "['actor', 'repo']", "['actor_login', 'repo_name']"]
+        answer: 0
+        explanation: 'Each result column takes the last part of its dot path (real run on the 8 lesson events).'
+    hints: ['A star is a WatchEvent; explode makes one row per list element.']
+    explanation: 'Filter, then group by the nested field; explode turns each commit into a row and drops events with no commits.'
+
+  - id: exam-fmt-files
+    type: case
+    skills: [file-metadata]
+    difficulty: 3
+    tags: [application]
+    generator: examQ
+    lessonRef: { tab: intuition, id: where-did-it-come-from }
+    prompt: |
+      A folder holds three JSON Lines files with {=f1}, {=f2} and {=f3} events. `events = spark.read.json(folder)`.
+    parts:
+      - type: numeric
+        prompt: 'What does `events.count()` return?'
+        answer: { var: total, tol: 0 }
+        hints: ['The folder is read as one table.']
+        explanation: '${=f1} + {=f2} + {=f3} = {=total}$.'
+      - type: numeric
+        prompt: 'How many rows does `events.groupBy(F.col("_metadata.file_path").alias("file")).count()` have?'
+        answer: { var: nFiles, tol: 0 }
+        hints: ['One group per file the rows came from.']
+        explanation: 'Every row carries the path of its file, so there are {=nFiles} groups.'
+    hints: ['`_metadata.file_path` is a hidden column with each row''s file.']
+    explanation: 'The lesson''s full data: three hour files of 11,351, 11,749 and 11,961 events give 35,061 rows.'
+
+  - id: exam-fmt-restart
+    type: mcq
+    skills: [restart-run-order]
+    difficulty: 2
+    tags: [code]
+    generator: examQ
+    lessonRef: { tab: intuition, id: restart-and-run }
+    prompt: |
+      After `dbutils.library.restartPython()` you run only the setup cell (which imports `pyspark.sql.functions as F` and reads `trips`)
+      and then `trips.groupby("PULocationID").count().orderBy(desc("count")).show()` on the {=n} trips. What happens?
+    options:
+      - "`NameError: name 'desc' is not defined`"
+      - 'It prints the trips per zone, busiest first'
+      - 'An AnalysisException: column `desc` cannot be found'
+      - 'It prints the zones in ascending order of count'
+    answer: 0
+    optionFeedback:
+      '1': 'The restart erased every earlier import, and nothing in this run imports `desc`.'
+      '2': 'Python fails before Spark sees the query.'
+      '3': 'Nothing runs at all.'
+    hints: ['What did the restart erase?']
+    explanation: 'Real run: `NameError: name ''desc'' is not defined`. Fix with `F.desc("count")` or `from pyspark.sql.functions import desc`.'
+
+  - id: exam-fmt-ident
+    type: code-fill
+    lang: text
+    skills: [read-write-parquet, explode-arrays, file-metadata]
+    difficulty: 2
+    tags: [code]
+    generator: examQ
+    lessonRef: { tab: math-code, id: parquet-read-write }
+    prompt: 'Identification. Fill in the name each line needs ({=n} trips and {=nEv} events in this exam''s data).'
+    code: |
+      Split a write into column=value folders: trips.write.parquet(path, mode="overwrite", __BLANK_1__=["VendorID"])
+      One row per element of a list column: F.__BLANK_2__("payload.commits")
+      The hidden column with each row's file: F.col("__BLANK_3__")
+      Read a Parquet folder: spark.read.__BLANK_4__(path)
+    blanks:
+      '1': { accept: ['partitionBy'], hint: 'p…By' }
+      '2': { accept: ['explode'], hint: 'e…' }
+      '3': { accept: ['_metadata.file_path'], hint: '_metadata.…' }
+      '4': { accept: ['parquet'], hint: 'The format''s name.' }
+    hints: ['Each answer is one name.']
+    explanation: '`partitionBy`, `explode`, `_metadata.file_path`, `parquet`.'

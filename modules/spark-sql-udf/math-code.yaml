@@ -658,3 +658,64 @@ sections:
       - 'Selecting a column that is neither grouped nor summarized: MISSING_AGGREGATION.'
     examTip: 'Backticks for names, quotes for text values.'
     tryIt: [group-avg-hand, backtick-fill, sql-parsons]
+
+  - id: sql-explode-group
+    title: 'EXPLODE in a subquery, then GROUP BY'
+    skills: [sql-arrays-text]
+    summary: |
+      [[explode|EXPLODE]] turns each item of an [[array]] into its own row; an empty list gives none. A
+      [[subquery]] lets the outer statement read the exploded rows like a table, group them and count them.
+      [[collect-set|COLLECT_SET]] does the reverse: it gathers a group's values back into one list.
+    keyFormula: 'n_c = \sum_{i \,:\, \text{country}_i = c} |\text{hashtags}_i|'
+    data: [tweets8]
+    derive:
+      - { fn: tagsView, in: { upTo: 8 }, out: tv }
+      - { fn: realCell, in: { key: v2.explode_country }, out: rc }
+    live:
+      - id: table
+        widget: Matrix
+        props: { rows: '@tv.rows', cols: '@tv.cols', values: '@tv.values', emptyLabel: 'NULL', rowHeader: tweet, title: 'The 8 tweets' }
+      - id: out
+        widget: Text
+        props:
+          body: |
+            Real output, PySpark 4.0.5:
+            {=rc.out}
+    steps:
+      - tex: |
+          \anchor{explode}{\text{rows} = \sum_{i=1}^{8} |\text{hashtags}_i| = 1 + 2 + 0 + 1 + 2 + 0 + 0 + 1 = 7}
+        say: '$|\text{hashtags}_i|$ reads "the length of tweet i''s list". Each item becomes one row; a length of 0 gives no row.'
+      - tex: |
+          \anchor{group}{n_c = \sum_{i \,:\, \text{country}_i = c} |\text{hashtags}_i|} \qquad n_{PH} = 1 + 2 + 2 = 5
+        say: 'Grouping the exploded rows adds the list lengths of each country. US adds $0 + 0$, so it gets no row.'
+      - tex: |
+          \anchor{order}{(PH, 5), \ (\text{NULL}, 1), \ (JP, 1)}
+        say: 'Sorted by the count, high to low, then by country. NULL comes first in ascending order.'
+    code:
+      lang: python
+      title: Hashtag uses per country (EXPLODE in a subquery)
+      source: |
+        """Count hashtag uses per country: explode in a subquery, group outside."""
+        spark.sql("""
+        SELECT country, COUNT(*) AS tags
+        FROM (
+            SELECT place.country_code AS country,
+                   EXPLODE(entities.hashtags) AS tag     # @a:explode
+            FROM tweets
+        )
+        GROUP BY country                                 # @a:group
+        ORDER BY tags DESC, country                      # @a:order
+        """).show()
+    links:
+      - { anchor: explode, label: 'EXPLODE', say: 'One row per hashtag; the country is copied onto each.' }
+      - { anchor: group, label: 'GROUP BY country', say: 'Counts the exploded rows, not the tweets.' }
+      - { anchor: order, label: 'ORDER BY with a tie-break', say: 'The second key decides ties; NULL sorts first.' }
+    trace: { fn: explodeSqlTrace, in: {} }
+    examples: [tags-by-country-show, explode-trace, hour-sets-08]
+    pitfalls:
+      - 'Expecting a tweet with an empty list to keep a row: EXPLODE drops it, so its country can vanish from the counts.'
+      - 'Reading `EXPLODE(...).text` without a subquery: the real 4.0.5 run fails with FIELD_NOT_FOUND. Explode in a subquery, then read `tag.text` outside.'
+      - 'Writing a regex in a plain `"""` string: the `\\b` you type ends up as a backspace and `\\S` as the letter S (real 4.0.5 runs: no match; only "EDSA" counted). Use `r"""`.'
+      - '`COUNT(DISTINCT x)` skips NULL, and COLLECT_SET drops repeats, so both can be smaller than `COUNT(*)`.'
+    examTip: 'For "per item of a list", explode in a subquery and group outside; for "a list per group", COLLECT_SET (ARRAY_SORT for a fixed order).'
+    tryIt: [explode-rows-numeric, collect-set-numeric, raw-string-two-tier]

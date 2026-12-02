@@ -217,7 +217,7 @@ templates:
           - "'pickle'"
         answer: 0
         optionFeedback:
-          '1': 'The notebook describes older versions. The real run on 4.3 printed `''true''`.'
+          '1': 'That is what PySpark 4.0 prints (a real 4.0.5 run gave `''false''`), as the notebook says. The real run on 4.3 printed `''true''`.'
           '2': 'It is a standard Spark setting; the real local run printed it.'
           '3': 'The setting is true or false, not a format name.'
         explanation: 'Check the setting in your own notebook: the default depends on the Spark version.'
@@ -880,3 +880,446 @@ templates:
           '2': 'Spark cannot call a plain function on columns, and it has no batches or setup.'
           '3': 'One column cannot bring price and quantity together.'
         explanation: '`for price, qty in iterator:` unpacks the two columns of each batch, as `fare_rate` does.'
+
+  # =====================================================================================
+  # Arrays, hours and text in SQL (added 1.1.0; real runs on PySpark 4.0.5)
+  # =====================================================================================
+  - id: explode-rows-numeric
+    type: numeric
+    skills: [sql-arrays-text]
+    difficulty: 1
+    tags: [math]
+    generator: explodeCountQ
+    lessonRef: { tab: intuition, id: lists-hours-words }
+    prompt: |
+      `SELECT country_code, EXPLODE(hashtags) AS tag FROM t` runs on this table. {=ask}
+
+      {=table}
+    answer: { var: answer, tol: 0 }
+    hints:
+      - '[[explode|EXPLODE]] makes one row per item of each list.'
+      - Add up the list lengths. An empty list `[]` adds nothing.
+    explanation: 'List lengths: ${=parts} = {=answer}$. An empty list gives no row, so it is not counted.'
+
+  - id: explode-group-numeric
+    type: numeric
+    skills: [sql-arrays-text]
+    difficulty: 2
+    tags: [math]
+    generator: explodeCountQ
+    lessonRef: { tab: math-code, id: sql-explode-group }
+    prompt: |
+      `SELECT country_code AS country, EXPLODE(hashtags) AS tag FROM t` runs inside a [[subquery]] on this table.
+      {=ask}
+
+      {=table}
+    answer: { var: answer, tol: 0 }
+    hints:
+      - Keep only the {=target} tweets.
+      - Each of their hashtags became one row; empty lists became none.
+    explanation: '{=target}: list lengths ${=parts} = {=answer}$. `COUNT(*)` counts exploded rows, not tweets.'
+
+  - id: collect-set-numeric
+    type: numeric
+    skills: [sql-arrays-text]
+    difficulty: 2
+    tags: [math]
+    generator: collectSetQ
+    lessonRef: { tab: intuition, id: lists-hours-words }
+    prompt: |
+      `SELECT DATE_TRUNC('hour', lpep_pickup_datetime) AS hour, ARRAY_SORT(COLLECT_SET(PULocationID)) AS zones FROM trips GROUP BY 1`
+      runs on these trips. How many zones are in the `zones` list of the row whose hour is **{=hourText}**?
+
+      {=table}
+    answer: { var: answer, tol: 0 }
+    hints:
+      - '`DATE_TRUNC(''hour'', ...)` puts 08:04 and 08:56 in the same 08:00 group.'
+      - '[[collect-set|COLLECT_SET]] keeps each zone once.'
+    explanation: 'The {=hourText} trips start in zones {=listText}. Without repeats: {=setText}, so {=answer} zones.'
+
+  - id: raw-string-two-tier
+    type: two-tier
+    skills: [sql-arrays-text]
+    difficulty: 3
+    tags: [code]
+    lessonRef: { tab: intuition, id: lists-hours-words }
+    prompt: |
+      This cell prints `false` for every tweet, although tweets 2 and 5 contain "#Manila". What is the smallest fix?
+      ```python
+      spark.sql("""
+      SELECT id, text RLIKE '(?i)\\bmanila\\b' AS says_manila
+      FROM tweets
+      """).show()
+      ```
+    options:
+      - 'Write the statement as `r"""..."""`'
+      - 'Remove `(?i)` from the pattern'
+      - 'Use `LIKE ''%manila%''` instead of RLIKE'
+    answer: 0
+    reasons:
+      - 'Without r, Python turns `\\b` into `\b`, and Spark''s SQL reader turns that into a backspace character, so the pattern looks for backspaces'
+      - '`(?i)` is not allowed inside RLIKE, so the test always fails'
+      - 'RLIKE only matches when the whole text equals the pattern'
+    reasonAnswer: 0
+    optionFeedback:
+      '1': '`(?i)` is what makes "Manila" match "manila". Removing it breaks more, and the word edges are still lost.'
+      '2': 'LIKE has no word edges and is case-sensitive, so `''%manila%''` misses "Manila".'
+    reasonFeedback:
+      '1': '`(?i)` works: the raw-string version of this cell finds tweets 2 and 5.'
+      '2': 'RLIKE is true when the pattern matches anywhere in the text.'
+    hints: ['What does Python do to `\\b` in a plain string, before Spark ever sees it?']
+    explanation: 'A [[raw-string]] keeps the backslashes, so Spark receives `\\b`, which its reader turns into the [[regular-expression]] word edge `\b`. The real 4.0.5 runs: with r, tweets 2 and 5 are true; without, all false. `REGEXP_COUNT(text, ''\\S+'')` breaks the same way: it counted only the S of "EDSA".'
+
+  - id: count-distinct-mcq
+    type: mcq
+    skills: [sql-arrays-text]
+    difficulty: 2
+    tags: [code]
+    lessonRef: { tab: intuition, id: lists-hours-words }
+    prompt: |
+      `SELECT CAST(SUBSTRING(user.created_at, -4) AS INT) AS year, COUNT(*) AS tweets, COUNT(DISTINCT
+      place.country_code) AS countries FROM tweets GROUP BY 1`. The accounts made in 2019 wrote two tweets: one from
+      the US and one with no place (NULL). What does the 2019 row show?
+    options:
+      - '`tweets` 2, `countries` 1'
+      - '`tweets` 2, `countries` 2'
+      - '`tweets` 1, `countries` 1'
+      - '`tweets` 2, `countries` NULL'
+    answer: 0
+    optionFeedback:
+      '1': '`COUNT(DISTINCT ...)` skips NULL, so the tweet with no place adds no country.'
+      '2': '`COUNT(*)` counts every row of the group, NULL or not.'
+      '3': 'A count is never NULL; with no values at all it is 0.'
+    hints: ['Which of the two counts looks at the values, and what does it do with NULL?']
+    explanation: 'The real 4.0.5 run prints 2019 with 2 tweets and 1 country; 2014, whose one tweet has no place, gets 0 countries.'
+    variants:
+      - prompt: 'The 08:00 hour has 11 trips. Their drop-off zones repeat once (zone 238 twice). How long are `COLLECT_LIST(DOLocationID)` and `COLLECT_SET(DOLocationID)` for that hour?'
+        options:
+          - '11 and 10'
+          - '10 and 11'
+          - '11 and 11'
+          - '10 and 10'
+        answer: 0
+        optionFeedback:
+          '1': 'A set drops repeats, so it is the shorter one.'
+          '2': 'COLLECT_SET keeps zone 238 only once.'
+          '3': 'COLLECT_LIST keeps every value, repeats included.'
+        explanation: 'COLLECT_LIST keeps all 11 values; [[collect-set|COLLECT_SET]] keeps 10 different ones (real run v2.hour_sets).'
+
+  - id: sql-functions-match
+    type: match
+    skills: [sql-arrays-text]
+    difficulty: 1
+    tags: [code]
+    lessonRef: { tab: intuition, id: lists-hours-words }
+    prompt: Match each SQL piece to what it does.
+    pairs:
+      - ["`DATE_TRUNC('hour', ts)`", 'cuts a time down to the start of its hour']
+      - ['`COLLECT_SET(x)`', 'gathers a group''s values into one list without repeats']
+      - ['`ARRAY_SORT(list)`', 'sorts the items inside a list']
+      - ['`SUBSTRING(s, -4)`', 'keeps the last four characters']
+      - ['`COUNT(DISTINCT x)`', 'counts different values, skipping NULL']
+      - ['`INPUT_FILE_NAME()`', 'gives the path of the file a row was read from']
+    hints: ['A negative start in SUBSTRING counts from the end.']
+    explanation: 'These are the building blocks of the notebook''s later SQL problems: hours, lists per group, years from text and file names.'
+
+  - id: sql-dot-path-mcq
+    type: mcq
+    skills: [sql-arrays-text]
+    difficulty: 1
+    tags: [code]
+    lessonRef: { tab: intuition, id: lists-hours-words }
+    prompt: |
+      `SELECT user.screen_name, user.statuses_count FROM tweets ORDER BY statuses_count DESC LIMIT 3` runs on the 8
+      tweets. What are the result's column names?
+    options:
+      - '`screen_name` and `statuses_count`'
+      - '`user.screen_name` and `user.statuses_count`'
+      - '`user` and `user`'
+      - 'None: SQL cannot reach inside a [[struct]], so the statement fails'
+    answer: 0
+    optionFeedback:
+      '1': 'The dot is the path, not part of the name; each column takes the last part.'
+      '2': 'Selecting a field gives that field, not the whole struct.'
+      '3': 'Dot paths work in SQL as they do in `select("user.name")`.'
+    hints: ['Look at the ORDER BY: which name does it use for the count?']
+    explanation: 'The real 4.0.5 run prints columns `screen_name` and `statuses_count` (hugod 5010, elena_r 3000, fhall 2200), which is why `ORDER BY statuses_count` works without the `user.` prefix.'
+
+  - id: wholetext-mcq
+    type: mcq
+    skills: [sql-arrays-text]
+    difficulty: 2
+    tags: [code]
+    lessonRef: { tab: intuition, id: lists-hours-words }
+    prompt: |
+      A folder holds `day1.txt` (2 lines) and `day2.txt` (3 lines). How many rows do
+      `spark.read.text('notes/*.txt')` and `spark.read.text('notes/*.txt', wholetext=True)` give?
+    options:
+      - '5 and 2'
+      - '2 and 5'
+      - '5 and 5'
+      - '2 and 2'
+    answer: 0
+    optionFeedback:
+      '1': 'Swapped: without wholetext, every line is a row.'
+      '2': '`wholetext=True` puts each whole file in one row.'
+      '3': 'Without wholetext, each line is its own row.'
+    hints: ['One reading gives a row per line, the other a row per file.']
+    explanation: 'Real 4.0.5 runs: 5 rows of one line each, then 2 rows, one per file. With whole files, `INPUT_FILE_NAME()` tells the rows apart, and a [[regular-expression]] count of words gives 7 and 8.'
+
+  # ---- pandas UDF techniques from the notebook's problems --------------------------------
+  - id: batch-mean-mcq
+    type: mcq
+    skills: [pandas-series-udf]
+    difficulty: 3
+    tags: [code]
+    lessonRef: { tab: intuition, id: whole-batches }
+    prompt: |
+      ```python
+      @pandas_udf('double')
+      def center(s: pd.Series) -> pd.Series:
+          return s - s.mean()
+      ```
+      With `maxRecordsPerBatch` set to 5, the 12 trips travel in batches of 5, 5 and 2. Trip 12 (7.1 miles) shares
+      its batch with trip 11 (2.15 miles). The mean of all 12 distances is 3.4808. What does `centered` show for
+      trip 12?
+    options:
+      - '2.475'
+      - '3.6192'
+      - '4.625'
+      - '7.1'
+    answer: 0
+    optionFeedback:
+      '1': 'That subtracts the mean of all 12 trips, but `s` holds only one [[batch]].'
+      '2': 'That is the batch mean itself, not the trip minus the mean.'
+      '3': 'The function subtracts a mean; only a mean of 0 would leave 7.1.'
+    hints: ['A pandas UDF is called once per batch. Which values are in `s` when trip 12 is processed?']
+    explanation: '`s.mean()` is the batch mean: $(2.15 + 7.1) / 2 = 4.625$, and $7.1 - 4.625 = 2.475$ (the real 4.0.5 run prints 2.4749999999999996). With one batch of 12 it prints 3.6191666666666666, so the result depends on the batch size. If you need the whole column''s mean, compute it with Spark first, such as `trips.agg(F.avg(...))`.'
+
+  - id: struct-pandas-fill
+    type: code-fill
+    skills: [udf-return-type]
+    difficulty: 2
+    tags: [code]
+    lessonRef: { tab: math-code, id: struct-return }
+    prompt: Complete the pandas UDF that turns two columns into one [[struct]] column, then show only its fare field.
+    code: |
+      @pandas_udf('__BLANK_1__<dist: double, fare: double>')
+      def pack(d: pd.Series, f: pd.Series) -> pd.__BLANK_2__:
+          """Two columns in, one struct column out."""
+          return pd.DataFrame({'dist': d, 'fare': f})
+
+      packed = trips.select(pack('trip_distance', 'fare_amount').alias('t'))
+      packed.select('__BLANK_3__').show(3)
+    blanks:
+      '1': { accept: ['struct', 'STRUCT'], hint: 'The DDL word for a nested type with named fields.' }
+      '2': { accept: ['DataFrame'], hint: 'The pandas object whose columns become the struct''s fields.' }
+      '3': { accept: ['t.fare'], hint: 'A dot path from the alias to the field.' }
+    hints: ['A pandas UDF that returns a struct returns a pandas DataFrame, one column per field.']
+    explanation: 'The real 4.0.5 run gives `t: struct<dist: double, fare: double>`, and `t.fare` prints 11.5, 22.0 and 34.5.'
+
+  - id: none-udf-find-error
+    type: find-error
+    code: true
+    skills: [udf-wrap]
+    difficulty: 2
+    tags: [code]
+    lessonRef: { tab: intuition, id: plain-function }
+    prompt: 'Tweets 7 and 8 have no place, so `place.country_code` is NULL there. This cell, decorated with `@udf(''string'', useArrow=False)`, fails with `AttributeError: ''NoneType'' object has no attribute ''lower''`. Click the line that raises it.'
+    steps:
+      - 'def lower_country(c):'
+      - '    return c.lower()'
+      - "tweets.select('id', lower_country('place.country_code').alias('cc')).show()"
+    wrong: 1
+    stepFeedback:
+      '0': 'The function header is fine; Spark calls it once per row.'
+      '2': 'This line starts the job and shows the error, but the AttributeError is raised inside the function.'
+    hints: ['What value does Python receive for a NULL?']
+    explanation: 'A NULL reaches Python as `None`, which has no `.lower()`. Check first: `if c is None: return None`. The fixed real run prints `ph`, `us`, `jp`, and NULL for tweets 7 and 8.'
+
+  # =====================================================================================
+  # Mock exam (exam.yaml): every template uses examQ, one data draw per seed
+  # =====================================================================================
+  - id: exam-sql-types
+    type: case
+    skills: [udf-return-type, arrow-transfer]
+    difficulty: 3
+    tags: [application]
+    generator: examQ
+    lessonRef: { tab: intuition, id: return-types }
+    prompt: |
+      Trip {=tk} has `fare_amount` **{=fareK}**. The function `def double_fare(fare): return fare * 2` is wrapped
+      three ways and selected on `trips`. Use the behaviour this module recorded on PySpark 4.3 (the lessons show
+      these runs).
+    parts:
+      - type: numeric
+        prompt: "With `@udf('int', useArrow=True)`, what number does `show()` print for trip {=tk}?"
+        answer: { var: dbl, tol: 0 }
+        hints: ['Arrow casts the float result to the declared type.']
+        explanation: '${=fareK} \times 2 = {=dbl}.0$, and Arrow casts it to the int {=dbl}.'
+      - type: mcq
+        prompt: "With `@udf('int', useArrow=False)` (pickle), what does `show()` print for trip {=tk}?"
+        options:
+          - 'NULL'
+          - 'The doubled fare as a whole number'
+          - 'The doubled fare as text with a decimal point'
+          - 'A PythonException that names the type'
+        answer: 0
+        explanation: 'Pickle does not cast: a Python float in an int column is dropped silently, so every row is NULL.'
+      - type: mcq
+        prompt: 'With a plain `@udf` (no type), what type does `printSchema()` give the new column?'
+        options: ['string', 'double', 'int', 'float']
+        answer: 0
+        explanation: 'Without a declared return type, a UDF returns string, so the value is the text {=dbl}.0.'
+    hints: ['Arrow casts, pickle drops, and no type means string.']
+    explanation: 'Return types as recorded on PySpark 4.3: Arrow casts {=dbl}.0 to {=dbl}, pickle gives NULL, and no type gives the string `{=dbl}.0`.'
+
+  - id: exam-sql-batches
+    type: case
+    skills: [pandas-series-udf, arrow-transfer]
+    difficulty: 3
+    tags: [application]
+    generator: examQ
+    lessonRef: { tab: intuition, id: whole-batches }
+    prompt: |
+      ```python
+      @pandas_udf('double')
+      def center(s: pd.Series) -> pd.Series:
+          return s - s.mean()
+
+      spark.conf.set("spark.sql.execution.arrow.maxRecordsPerBatch", "{=B}")
+      trips.select('trip_distance', center('trip_distance').alias('centered')).show()
+      ```
+      `trips` has {=nTrips} rows in this order, in one partition:
+
+      {=distMd}
+    parts:
+      - type: numeric
+        prompt: How many batches, so how many calls of `center`, does Spark make?
+        answer: { var: nBatches, tol: 0 }
+        hints: ['At most {=B} rows per batch; the rest travel in a smaller last batch.']
+        explanation: '$\lceil {=nTrips} / {=B} \rceil = {=nBatches}$.'
+      - type: numeric
+        prompt: What does `centered` show for trip {=tk}? Give two decimal places.
+        answer: { var: centerK, tol: 0.006 }
+        hints: ['Which trips share trip {=tk}''s batch?', '`s.mean()` is the mean of that batch only.']
+        explanation: 'Trip {=tk} travels with trips {=batchTrips}: mean $({=batchDists}) = {=batchMean|4}$, so ${=distK} - {=batchMean|4} = {=centerK|2}$.'
+    hints: ['A pandas UDF is called once per batch.']
+    explanation: 'Each call sees one batch, so the result depends on the batch size (real 4.0.5 runs `v2.center_udf` and `v2.center_batch5` show the same effect on the lesson trips). The mean of all trips, {=allMean|4}, would give {=centerAll|2}.'
+
+  - id: exam-sql-explode
+    type: case
+    skills: [sql-arrays-text]
+    difficulty: 3
+    tags: [application]
+    generator: examQ
+    lessonRef: { tab: math-code, id: sql-explode-group }
+    prompt: |
+      `tweets` (view) holds these {=nTweets} tweets:
+
+      {=tweetsMd}
+
+      ```sql
+      SELECT country, COUNT(*) AS tags
+      FROM (SELECT place.country_code AS country, EXPLODE(entities.hashtags) AS tag FROM tweets)
+      GROUP BY country
+      ORDER BY tags DESC, country
+      ```
+    parts:
+      - type: numeric
+        prompt: How many rows does the inner subquery return?
+        answer: { var: rowsAll, tol: 0 }
+        hints: ['Add up the list lengths; an empty list adds nothing.']
+        explanation: '${=lengths} = {=rowsAll}$.'
+      - type: numeric
+        prompt: What is `tags` for **{=X}**?
+        answer: { var: countX, tol: 0 }
+        hints: ['Only the {=X} tweets; count their hashtags.']
+        explanation: '{=X}: ${=partsX} = {=countX}$.'
+      - type: numeric
+        prompt: How many rows does the whole statement return?
+        answer: { var: nGroups, tol: 0 }
+        hints: ['A country only forms a group if it has at least one exploded row. NULL is a group too.']
+        explanation: 'Groups: {=groupsTxt}. Lost because all their lists are empty: {=lost}.'
+    hints: ['Explode first, then group the exploded rows.']
+    explanation: 'EXPLODE drops empty lists, and GROUP BY keeps NULL as its own group (as in the real 4.0.5 run `v2.explode_country`).'
+
+  - id: exam-sql-sets
+    type: case
+    skills: [sql-arrays-text]
+    difficulty: 3
+    tags: [application]
+    generator: examQ
+    lessonRef: { tab: intuition, id: lists-hours-words }
+    prompt: |
+      `trips`:
+
+      {=tripsMd}
+
+      `tweets`:
+
+      {=tweetsMd}
+    parts:
+      - type: numeric
+        prompt: "`SELECT DATE_TRUNC('hour', lpep_pickup_datetime) AS hour, COLLECT_LIST(PULocationID) AS zl FROM trips GROUP BY 1`. How many items are in `zl` for the {=H} hour?"
+        answer: { var: listH, tol: 0 }
+        hints: ['DATE_TRUNC puts every pickup between {=H} and the next hour in one group.']
+        explanation: 'The {=H} trips start in zones {=zonesTxt}: {=listH} items, repeats kept.'
+      - type: numeric
+        prompt: 'Same grouping with `ARRAY_SORT(COLLECT_SET(PULocationID))`. How many zones are in the {=H} list?'
+        answer: { var: setH, tol: 0 }
+        hints: ['A set keeps each zone once.']
+        explanation: 'Without repeats: {=setTxt}, so {=setH}.'
+      - type: numeric
+        prompt: '`SELECT year, COUNT(DISTINCT place.country_code) AS countries FROM ... GROUP BY 1`, with the account year as shown. What is `countries` for **{=Y}**?'
+        answer: { var: distinctY, tol: 0 }
+        hints: ['List the {=Y} tweets'' countries; what does COUNT(DISTINCT ...) do with NULL?']
+        explanation: 'The {=Y} tweets come from {=ccY}. Different non-NULL values: {=distinctY}.'
+    hints: ['COLLECT_LIST keeps repeats, COLLECT_SET drops them, COUNT(DISTINCT) skips NULL.']
+    explanation: 'Real 4.0.5 runs `v2.hour_list`, `v2.hour_sets` and `v2.years` show the same rules on the lesson data.'
+
+  - id: exam-sql-raw
+    type: mcq
+    skills: [sql-arrays-text]
+    difficulty: 2
+    tags: [code]
+    generator: examQ
+    lessonRef: { tab: intuition, id: lists-hours-words }
+    prompt: |
+      A teammate counts the {=nTweets} tweets that mention a word with
+      `spark.sql("""SELECT COUNT(*) FROM tweets WHERE text RLIKE '(?i)\\bfood\\b'""")` and gets 0, although some
+      tweets say "#food". Why?
+    options:
+      - 'The plain string lets Python and then Spark turn `\\b` into a backspace; write the statement as `r"""..."""`'
+      - '`(?i)` is not allowed inside RLIKE'
+      - 'RLIKE only matches when the whole text equals the pattern'
+      - '`COUNT(*)` ignores the WHERE clause'
+    answer: 0
+    optionFeedback:
+      '1': '`(?i)` works; the raw-string version finds the matches.'
+      '2': 'RLIKE matches anywhere in the text.'
+      '3': 'WHERE runs before COUNT(*).'
+    hints: ['What does Python do to backslashes in a string without r?']
+    explanation: 'Real 4.0.5 runs: `RLIKE ''(?i)\\bmanila\\b''` in a plain string is false for every row; in an r string, tweets 2 and 5 match.'
+
+  - id: exam-sql-ident
+    type: code-fill
+    lang: text
+    skills: [sql-arrays-text, temp-view-sql]
+    difficulty: 2
+    tags: [code]
+    generator: examQ
+    lessonRef: { tab: intuition, id: lists-hours-words }
+    prompt: 'Identification. Name the SQL function or method for each description ({=nTweets} tweets, {=nTrips} trips in this exam''s data).'
+    code: |
+      Turns each item of a list column into its own row: __BLANK_1__
+      Gathers a group's values into one list without repeats: __BLANK_2__
+      Gives a DataFrame a name that spark.sql can find: df.__BLANK_3__('trips')
+      Registers a Python function under a SQL name: spark.udf.__BLANK_4__
+    blanks:
+      '1': { accept: ['EXPLODE', 'explode'], hint: 'E…' }
+      '2': { accept: ['COLLECT_SET', 'collect_set'], hint: 'C…_S…' }
+      '3': { accept: ['createOrReplaceTempView', 'createTempView'], hint: 'create…View' }
+      '4': { accept: ['register'], hint: 'r…' }
+    hints: ['Each answer is one name.']
+    explanation: '`EXPLODE`, `COLLECT_SET`, `createOrReplaceTempView`, `spark.udf.register`.'
