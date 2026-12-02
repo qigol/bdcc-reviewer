@@ -1,0 +1,247 @@
+examples:
+  # ---------------------------------------------------------------- instance specs (slide 8 + AWS Release Guide)
+  - id: spec-m5-xlarge
+    source: 'EMR Setup, slide 8 (4 vCore, 16 GiB, $0.192/h); YARN memory from the AWS Release Guide'
+    fn: instanceSpec
+    in: { instanceType: m5.xlarge }
+    expect: { vcpu: 4, memGiB: 16, ec2: 0.192, yarnMiB: 12288 }
+    tol: 0.0005
+
+  # ---------------------------------------------------------------- trust policy (slide 24)
+  - id: trust-same-account
+    source: 'EMR Setup, slide 24 (trust policy, example ids)'
+    fn: evaluatePolicy
+    in:
+      policies: '@iampolicies.studioTrust'
+      request:
+        principal: { Service: elasticmapreduce.amazonaws.com }
+        action: 'sts:AssumeRole'
+        resource: 'arn:aws:iam::111122223333:role/studio-service-role'
+        context: { 'aws:SourceAccount': '111122223333', 'aws:SourceArn': 'arn:aws:elasticmapreduce:us-east-1:111122223333:editor/e-EXAMPLE1' }
+    expect: { decision: allow, nApplied: 1 }
+    note: EMR acting for a Workspace in your own account may assume the role.
+  - id: trust-other-account
+    source: 'EMR Setup, slide 24 (trust policy, example ids)'
+    fn: evaluatePolicy
+    in:
+      policies: '@iampolicies.studioTrust'
+      request:
+        principal: { Service: elasticmapreduce.amazonaws.com }
+        action: 'sts:AssumeRole'
+        resource: 'arn:aws:iam::111122223333:role/studio-service-role'
+        context: { 'aws:SourceAccount': '444455556666', 'aws:SourceArn': 'arn:aws:elasticmapreduce:us-east-1:444455556666:editor/e-EXAMPLE2' }
+    expect: { decision: implicit-deny, nApplied: 0 }
+    note: The same service acting for someone else's account is refused by the conditions (confused deputy blocked).
+  - id: trust-loose-other-account
+    source: 'Built on slide 24 with its conditions removed'
+    fn: evaluatePolicy
+    in:
+      policies: '@iampolicies.studioTrustNoCondition'
+      request:
+        principal: { Service: elasticmapreduce.amazonaws.com }
+        action: 'sts:AssumeRole'
+        resource: 'arn:aws:iam::111122223333:role/studio-service-role'
+        context: { 'aws:SourceAccount': '444455556666', 'aws:SourceArn': 'arn:aws:elasticmapreduce:us-east-1:444455556666:editor/e-EXAMPLE2' }
+    expect: { decision: allow }
+    note: Without the conditions the role could be used on another account's behalf.
+  - id: trust-ec2-principal
+    source: 'EMR Setup, slide 24 (trust policy, example ids)'
+    fn: evaluatePolicy
+    in:
+      policies: '@iampolicies.studioTrust'
+      request:
+        principal: { Service: ec2.amazonaws.com }
+        action: 'sts:AssumeRole'
+        resource: 'arn:aws:iam::111122223333:role/studio-service-role'
+        context: { 'aws:SourceAccount': '111122223333', 'aws:SourceArn': 'arn:aws:elasticmapreduce:us-east-1:111122223333:editor/e-EXAMPLE1' }
+    expect: { decision: implicit-deny }
+
+  # ---------------------------------------------------------------- user and group policies (slides 54, 61)
+  - id: presigned-own-studio
+    source: 'EMR Setup, slides 54 and 61'
+    fn: evaluatePolicy
+    in:
+      policies: '@iampolicies.studioUser'
+      request:
+        principal: { AWS: 'arn:aws:iam::111122223333:user/student' }
+        action: 'elasticmapreduce:CreateStudioPresignedUrl'
+        resource: 'arn:aws:elasticmapreduce:us-east-1:111122223333:studio/es-EXAMPLESTUDIO1'
+    expect: { decision: allow, applied: [AllowCreateStudioPresignedUrl] }
+  - id: presigned-other-studio
+    source: 'EMR Setup, slides 54 and 61'
+    fn: evaluatePolicy
+    in:
+      policies: '@iampolicies.studioUser'
+      request:
+        principal: { AWS: 'arn:aws:iam::111122223333:user/student' }
+        action: 'elasticmapreduce:CreateStudioPresignedUrl'
+        resource: 'arn:aws:elasticmapreduce:us-east-1:111122223333:studio/es-OTHERSTUDIO9'
+    expect: { decision: implicit-deny, nApplied: 0 }
+  - id: user-attach
+    source: 'EMR Setup, slide 54'
+    fn: evaluatePolicy
+    in:
+      policies: '@iampolicies.studioUser'
+      request:
+        principal: { AWS: 'arn:aws:iam::111122223333:user/student' }
+        action: 'elasticmapreduce:AttachEditor'
+        resource: 'arn:aws:elasticmapreduce:us-east-1:111122223333:editor/e-EXAMPLE1'
+    expect: { decision: allow, applied: [AllowEMRBasicActions] }
+  - id: user-terminate
+    source: 'EMR Setup, slide 54'
+    fn: evaluatePolicy
+    in:
+      policies: '@iampolicies.studioUser'
+      request:
+        principal: { AWS: 'arn:aws:iam::111122223333:user/student' }
+        action: 'elasticmapreduce:TerminateJobFlows'
+        resource: 'arn:aws:elasticmapreduce:us-east-1:111122223333:cluster/j-EXAMPLE1'
+    expect: { decision: implicit-deny, nStatements: 2 }
+
+  # ---------------------------------------------------------------- sharing a bucket across accounts (Assignment 3, 1a)
+  - id: share-cross-allow
+    source: 'Assignment 3, Problem 1a (what is involved; example ids)'
+    fn: evaluatePolicy
+    in:
+      policies: '@iampolicies.shareBoth'
+      request:
+        principal: { AWS: 'arn:aws:iam::444455556666:user/reviewer' }
+        principalAccount: '444455556666'
+        resourceAccount: '111122223333'
+        action: 's3:GetObject'
+        resource: 'arn:aws:s3:::demo-notes/problem1.ipynb'
+    expect: { decision: allow, crossAccount: true, identityAllow: true, resourceAllow: true }
+  - id: share-cross-put
+    source: 'Assignment 3, Problem 1a (what is involved; example ids)'
+    fn: evaluatePolicy
+    in:
+      policies: '@iampolicies.shareBoth'
+      request:
+        principal: { AWS: 'arn:aws:iam::444455556666:user/reviewer' }
+        principalAccount: '444455556666'
+        resourceAccount: '111122223333'
+        action: 's3:PutObject'
+        resource: 'arn:aws:s3:::demo-notes/problem1.ipynb'
+    expect: { decision: implicit-deny, identityAllow: false, resourceAllow: false }
+  - id: share-bucket-policy-only
+    source: 'Assignment 3, Problem 1a (what is involved; example ids)'
+    fn: evaluatePolicy
+    in:
+      policies: '@iampolicies.bucketShare'
+      request:
+        principal: { AWS: 'arn:aws:iam::444455556666:user/reviewer' }
+        principalAccount: '444455556666'
+        resourceAccount: '111122223333'
+        action: 's3:GetObject'
+        resource: 'arn:aws:s3:::demo-notes/problem1.ipynb'
+    expect: { decision: implicit-deny, resourceAllow: true, identityAllow: false }
+    note: Cross-account needs both sides; the bucket policy alone is not enough.
+  - id: deny-delete
+    source: 'Lesson example (explicit deny)'
+    fn: evaluatePolicy
+    in:
+      policies: '@iampolicies.denyDeletes'
+      request:
+        principal: { AWS: 'arn:aws:iam::111122223333:user/student' }
+        action: 's3:DeleteObject'
+        resource: 'arn:aws:s3:::demo-notes/problem1.ipynb'
+    expect: { decision: explicit-deny, nApplied: 2 }
+  - id: put-allowed-case-insensitive
+    source: 'Lesson example (action names ignore case)'
+    fn: evaluatePolicy
+    in:
+      policies: '@iampolicies.denyDeletes'
+      request:
+        principal: { AWS: 'arn:aws:iam::111122223333:user/student' }
+        action: 's3:putobject'
+        resource: 'arn:aws:s3:::demo-notes/problem1.ipynb'
+    expect: { decision: allow, applied: [WorkOnNotebooks] }
+
+  # ---------------------------------------------------------------- ARNs (slides 24, 54, 61)
+  - id: arn-studio
+    source: 'EMR Setup, slide 61 (studio ARN shape)'
+    fn: parseArn
+    in: { arn: 'arn:aws:elasticmapreduce:us-east-1:111122223333:studio/es-EXAMPLESTUDIO1' }
+    expect: { valid: true, service: elasticmapreduce, region: us-east-1, account: '111122223333', resourceType: studio, resourceId: es-EXAMPLESTUDIO1 }
+  - id: arn-s3-object
+    source: 'EMR Setup, slide 54 (S3 ARNs have no region or account)'
+    fn: parseArn
+    in: { arn: 'arn:aws:s3:::demo-notes/problem1.ipynb' }
+    expect: { service: s3, region: '', account: '', resource: demo-notes/problem1.ipynb, emptyFields: [region, account] }
+  - id: arn-iam-role
+    source: 'EMR Setup, slide 54 (iam:PassRole resources)'
+    fn: parseArn
+    in: { arn: 'arn:aws:iam::111122223333:role/EMR_EC2_DefaultRole' }
+    expect: { service: iam, region: '', account: '111122223333', resourceType: role, resourceId: EMR_EC2_DefaultRole }
+
+  # ---------------------------------------------------------------- capacity
+  - id: capacity-slide-cluster
+    source: 'EMR Setup, slides 8 and 10 (1 primary + 3 core m5.xlarge); executors of 2 cores and 4 GiB'
+    fn: capacity
+    in: { instanceType: m5.xlarge, coreCount: 3, taskCount: 0, execCores: 2, execMemGiB: 4 }
+    expect: { overheadMiB: 409.6, containerMiB: 4505.6, byMem: 2, byCores: 2, perNode: 2, workers: 3, nodes: 4, slots: 6, steps: 8 }
+    tol: 0.01
+  - id: capacity-small-executors
+    source: 'EMR Setup, slides 8 and 10; executors of 1 core and 2 GiB (the 384 MiB floor applies)'
+    fn: capacity
+    in: { instanceType: m5.xlarge, coreCount: 3, taskCount: 0, execCores: 1, execMemGiB: 2 }
+    expect: { overheadMiB: 384, containerMiB: 2432, byMem: 5, byCores: 4, perNode: 4, limitedBy: cores, slots: 12 }
+  - id: capacity-big-executors
+    source: 'EMR Setup, slides 8 and 10; executors of 1 core and 6 GiB (memory runs out first)'
+    fn: capacity
+    in: { instanceType: m5.xlarge, coreCount: 3, taskCount: 1, execCores: 1, execMemGiB: 6 }
+    expect: { containerMiB: 6758.4, byMem: 1, byCores: 4, perNode: 1, limitedBy: memory, workers: 4, slots: 4 }
+    tol: 0.01
+  - id: capacity-project-full
+    source: 'Final project instance-groups.json (1 primary + 8 core m5.xlarge)'
+    fn: capacity
+    in: { instanceType: m5.xlarge, coreCount: 8, taskCount: 0, execCores: 2, execMemGiB: 4 }
+    expect: { perNode: 2, workers: 8, nodes: 9, slots: 16, totalCores: 32 }
+
+  # ---------------------------------------------------------------- cost
+  - id: cost-slide-cluster-3h
+    source: 'EMR Setup, slides 8 and 10 (4 x m5.xlarge at $0.192/h EC2); EMR fee $0.048/h is an example rate'
+    fn: clusterCost
+    in: { instanceType: m5.xlarge, nodes: 4, hours: 3 }
+    expect: { perNodeHour: 0.24, nodeHours: 12, ec2Cost: 2.304, emrCost: 0.576, total: 2.88 }
+    tol: 0.0005
+  - id: cost-project-test
+    source: 'Final project instance-groups-test.json (1 primary + 2 core m5.xlarge), a 2-hour pilot'
+    fn: clusterCost
+    in: { instanceType: m5.xlarge, nodes: 3, hours: 2 }
+    expect: { total: 1.44 }
+    tol: 0.0005
+  - id: cost-one-minute-minimum
+    source: 'AWS EMR pricing (per second, one-minute minimum); a step that fails after 30 s'
+    fn: clusterCost
+    in: { instanceType: m5.xlarge, nodes: 4, hours: 0.008333333333 }
+    expect: { seconds: 30, billedSeconds: 60, total: 0.016 }
+    tol: 0.0005
+  - id: cost-idle-saving
+    source: 'Final project launch-cluster.ps1 (IdleTimeout=3600) vs forgetting a 4-node cluster overnight'
+    fn: idleSaving
+    in: { instanceType: m5.xlarge, nodes: 4, workHours: 3, idleTimeoutMin: 60, forgotHours: 12 }
+    expect: { withAuto: 3.84, withoutAuto: 14.4, saving: 10.56, timeoutSeconds: 3600 }
+    tol: 0.0005
+
+  # ---------------------------------------------------------------- steps
+  - id: steps-continue
+    source: 'Final project submit-step.ps1 (ActionOnFailure CONTINUE); AWS step states'
+    fn: stepRun
+    in: { nSteps: 4, failAt: 2, actionOnFailure: CONTINUE }
+    expect: { states: [COMPLETED, FAILED, COMPLETED, COMPLETED], completed: 3, clusterState: WAITING }
+  - id: steps-cancel
+    source: 'AWS StepConfig (CANCEL_AND_WAIT)'
+    fn: stepRun
+    in: { nSteps: 4, failAt: 2, actionOnFailure: CANCEL_AND_WAIT }
+    expect: { states: [COMPLETED, FAILED, CANCELLED, CANCELLED], completed: 1, cancelled: 2, clusterState: WAITING }
+  - id: steps-terminate
+    source: 'AWS StepConfig (TERMINATE_CLUSTER) and cluster lifecycle'
+    fn: stepRun
+    in: { nSteps: 4, failAt: 2, actionOnFailure: TERMINATE_CLUSTER }
+    expect: { completed: 1, cancelled: 2, clusterState: TERMINATED_WITH_ERRORS, terminated: true }
+  - id: step-args-client
+    source: 'Final project submit-step.ps1 (client mode, --py-files)'
+    fn: stepArgs
+    in: { deployMode: client }
+    expect: { nArgs: 5, args: ['--deploy-mode', client, '--py-files', 's3://<bucket>/code/src.zip', 's3://<bucket>/code/src/job.py'] }

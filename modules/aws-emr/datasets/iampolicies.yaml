@@ -1,0 +1,151 @@
+id: iampolicies
+kind: json
+title: The deck's IAM policies (with AWS documentation example ids)
+source: 'EMR Setup deck, slides 24, 54 (excerpt) and 61; bucket policy and deny policy added for the lessons'
+value:
+  account: '111122223333'
+  otherAccount: '444455556666'
+  region: us-east-1
+  studioArn: 'arn:aws:elasticmapreduce:us-east-1:111122223333:studio/es-EXAMPLESTUDIO1'
+  # Slide 24: the Studio service role's trust policy, placeholders filled with example ids.
+  studioTrust:
+    - name: studio-role-trust
+      kind: resource
+      statements:
+        - Sid: TrustEMRFromThisAccount
+          Effect: Allow
+          Principal: { Service: elasticmapreduce.amazonaws.com }
+          Action: 'sts:AssumeRole'
+          Condition:
+            StringEquals: { 'aws:SourceAccount': '111122223333' }
+            ArnLike: { 'aws:SourceArn': 'arn:aws:elasticmapreduce:us-east-1:111122223333:*' }
+  # The same trust policy without the two conditions (what the deck warns against, for the confused-deputy lesson).
+  studioTrustNoCondition:
+    - name: studio-role-trust-loose
+      kind: resource
+      statements:
+        - Sid: TrustAnyEMRCall
+          Effect: Allow
+          Principal: { Service: elasticmapreduce.amazonaws.com }
+          Action: 'sts:AssumeRole'
+  # Slide 61: the group's inline policy.
+  groupPresigned:
+    - name: group-inline
+      kind: identity
+      statements:
+        - Sid: AllowCreateStudioPresignedUrl
+          Effect: Allow
+          Action: ['elasticmapreduce:CreateStudioPresignedUrl']
+          Resource: 'arn:aws:elasticmapreduce:us-east-1:111122223333:studio/es-EXAMPLESTUDIO1'
+  # Slide 54, first statement (excerpt): what a Studio user may do with Workspaces and clusters.
+  userPolicy:
+    - name: studio-user-policy
+      kind: identity
+      statements:
+        - Sid: AllowEMRBasicActions
+          Effect: Allow
+          Action:
+            - 'elasticmapreduce:CreateEditor'
+            - 'elasticmapreduce:DescribeEditor'
+            - 'elasticmapreduce:ListEditors'
+            - 'elasticmapreduce:StartEditor'
+            - 'elasticmapreduce:StopEditor'
+            - 'elasticmapreduce:DeleteEditor'
+            - 'elasticmapreduce:OpenEditorInConsole'
+            - 'elasticmapreduce:AttachEditor'
+            - 'elasticmapreduce:DetachEditor'
+            - 'elasticmapreduce:DescribeCluster'
+            - 'elasticmapreduce:ListInstanceGroups'
+            - 'elasticmapreduce:ListBootstrapActions'
+            - 'elasticmapreduce:ListClusters'
+            - 'elasticmapreduce:ListSteps'
+          Resource: '*'
+  # Sharing a notebook bucket with a reviewer in another account (the kind of thing Assignment 3 Problem 1a needs).
+  bucketShare:
+    - name: bucket-policy
+      kind: resource
+      statements:
+        - Sid: ReviewerReadsObjects
+          Effect: Allow
+          Principal: { AWS: 'arn:aws:iam::444455556666:user/reviewer' }
+          Action: ['s3:GetObject']
+          Resource: 'arn:aws:s3:::demo-notes/*'
+        - Sid: ReviewerListsBucket
+          Effect: Allow
+          Principal: { AWS: 'arn:aws:iam::444455556666:user/reviewer' }
+          Action: ['s3:ListBucket']
+          Resource: 'arn:aws:s3:::demo-notes'
+  # The reviewer's own identity policy, in the other account.
+  reviewerIdentity:
+    - name: reviewer-identity
+      kind: identity
+      statements:
+        - Sid: ReviewerMayReadS3
+          Effect: Allow
+          Action: ['s3:Get*', 's3:List*']
+          Resource: '*'
+  # A guard rail: nobody may delete objects from the notebook bucket.
+  denyDeletes:
+    - name: guard-rail
+      kind: identity
+      statements:
+        - Sid: NoDeletingNotebooks
+          Effect: Deny
+          Action: ['s3:DeleteObject']
+          Resource: 'arn:aws:s3:::demo-notes/*'
+        - Sid: WorkOnNotebooks
+          Effect: Allow
+          Action: ['s3:*Object']
+          Resource: 'arn:aws:s3:::demo-notes/*'
+  # Both sides of the cross-account share, evaluated together.
+  shareBoth:
+    - name: reviewer-identity
+      kind: identity
+      statements:
+        - Sid: ReviewerMayReadS3
+          Effect: Allow
+          Action: ['s3:Get*', 's3:List*']
+          Resource: '*'
+    - name: bucket-policy
+      kind: resource
+      statements:
+        - Sid: ReviewerReadsObjects
+          Effect: Allow
+          Principal: { AWS: 'arn:aws:iam::444455556666:user/reviewer' }
+          Action: ['s3:GetObject']
+          Resource: 'arn:aws:s3:::demo-notes/*'
+        - Sid: ReviewerListsBucket
+          Effect: Allow
+          Principal: { AWS: 'arn:aws:iam::444455556666:user/reviewer' }
+          Action: ['s3:ListBucket']
+          Resource: 'arn:aws:s3:::demo-notes'
+  # Everything the Studio user's group holds: the user policy (excerpt) plus the group's inline policy.
+  studioUser:
+    - name: studio-user-policy
+      kind: identity
+      statements:
+        - Sid: AllowEMRBasicActions
+          Effect: Allow
+          Action:
+            - 'elasticmapreduce:CreateEditor'
+            - 'elasticmapreduce:DescribeEditor'
+            - 'elasticmapreduce:ListEditors'
+            - 'elasticmapreduce:StartEditor'
+            - 'elasticmapreduce:StopEditor'
+            - 'elasticmapreduce:DeleteEditor'
+            - 'elasticmapreduce:OpenEditorInConsole'
+            - 'elasticmapreduce:AttachEditor'
+            - 'elasticmapreduce:DetachEditor'
+            - 'elasticmapreduce:DescribeCluster'
+            - 'elasticmapreduce:ListInstanceGroups'
+            - 'elasticmapreduce:ListBootstrapActions'
+            - 'elasticmapreduce:ListClusters'
+            - 'elasticmapreduce:ListSteps'
+          Resource: '*'
+    - name: group-inline
+      kind: identity
+      statements:
+        - Sid: AllowCreateStudioPresignedUrl
+          Effect: Allow
+          Action: ['elasticmapreduce:CreateStudioPresignedUrl']
+          Resource: 'arn:aws:elasticmapreduce:us-east-1:111122223333:studio/es-EXAMPLESTUDIO1'

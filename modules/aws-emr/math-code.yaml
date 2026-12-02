@@ -1,0 +1,657 @@
+sections:
+  # ------------------------------------------------------------------ reading policies
+  - id: read-arn
+    title: Reading an ARN
+    skills: [policy-eval]
+    summary: |
+      Every policy names resources by their [[arn]]. Split it at the colons and read six fields. Global services leave
+      fields empty: IAM has no region, and an S3 bucket has neither region nor account.
+    keyFormula: '\texttt{arn}:\text{partition}:\text{service}:\text{region}:\text{account-id}:\text{resource}'
+    state: { arn: 'arn:aws:elasticmapreduce:us-east-1:111122223333:studio/es-EXAMPLESTUDIO1' }
+    derive:
+      - { fn: parseArn, in: { arn: '@arn' }, out: p }
+    live:
+      - id: pick
+        widget: Choice
+        props:
+          label: ARN
+          style: dropdown
+          options:
+            - { value: 'arn:aws:elasticmapreduce:us-east-1:111122223333:studio/es-EXAMPLESTUDIO1', label: 'The Studio (group policy)' }
+            - { value: 'arn:aws:s3:::demo-notes/problem1.ipynb', label: 'A notebook in a bucket' }
+            - { value: 'arn:aws:iam::111122223333:role/EMR_EC2_DefaultRole', label: 'The instance profile role' }
+            - { value: 'arn:aws:elasticmapreduce:us-east-1:111122223333:cluster/j-EXAMPLE1', label: 'A cluster' }
+        bind: { value: arn }
+      - id: arn
+        widget: Matrix
+        props: { rows: '@p.matrix.rows', cols: '@p.matrix.cols', values: '@p.matrix.values', title: 'The fields (example ids)', rowHeader: field }
+    steps:
+      - tex: |
+          \anchor{split}{\texttt{arn}} : \anchor{partition}{\text{partition}} : \anchor{service}{\text{service}} : \anchor{region}{\text{region}} : \anchor{account}{\text{account-id}} : \anchor{resource}{\text{resource}}
+        say: |
+          Six fields joined by colons. The first is always the word `arn`. The partition is `aws` in normal
+          [[aws-region|Regions]].
+      - tex: |
+          \anchor{resource}{\text{resource}} = \text{type} \,/\, \text{id} \quad\text{e.g. } \texttt{studio/es-EXAMPLESTUDIO1}
+        say: |
+          The resource is everything after the fifth colon: usually a type, a slash and an id. It may itself contain
+          colons, so join the rest back together.
+      - tex: |
+          \texttt{arn:aws:s3:::demo-notes/*} \Rightarrow \anchor{region}{\text{region}} = \varnothing,\ \anchor{account}{\text{account}} = \varnothing
+        say: |
+          Live: empty fields in the chosen ARN: {=p.emptyText}. Bucket names are unique across all of AWS, so S3 needs no
+          region or account in its ARNs.
+    code:
+      lang: python
+      title: Split an ARN
+      source: |
+        def parse_arn(arn):
+            """Split an Amazon Resource Name into its fields.
+
+            Args:
+                arn: a string such as "arn:aws:s3:::demo-notes/problem1.ipynb".
+
+            Returns:
+                A dict of partition, service, region, account and resource.
+                Global services leave region (and S3 also account) empty.
+
+            Lecture: parse_arn(studio_arn)["service"] == "elasticmapreduce"
+            """
+            parts = arn.split(":")  # @a:split
+            partition = parts[1]  # @a:partition
+            service = parts[2]  # @a:service
+            region = parts[3]  # @a:region
+            account = parts[4]  # @a:account
+            resource = ":".join(parts[5:])  # @a:resource
+            return {"partition": partition, "service": service, "region": region,
+                    "account": account, "resource": resource}
+    links:
+      - { anchor: split, label: 'Split at ":"', say: 'The first piece must be `arn`.' }
+      - { anchor: partition, label: partition, say: '`aws` for normal regions.' }
+      - { anchor: service, label: service, say: 'Matches the action prefix: `s3`, `iam`, `elasticmapreduce`.' }
+      - { anchor: region, label: region, say: Empty for IAM and S3 buckets. }
+      - { anchor: account, label: account-id, say: '12 digits; empty for S3 buckets.' }
+      - { anchor: resource, label: resource, say: 'Type and id, e.g. `role/EMR_EC2_DefaultRole`.' }
+    trace: { fn: parseArn, in: { arn: '@arn' } }
+    examples: [arn-studio, arn-s3-object, arn-iam-role]
+    pitfalls:
+      - 'Splitting on every colon and keeping only the sixth piece. Resource ids may contain colons; join the rest.'
+      - 'Typing a region into an S3 ARN (`arn:aws:s3:us-east-1::bucket`). S3 bucket ARNs have three colons in a row.'
+    examTip: 'Count the colons: an S3 object ARN is `arn:aws:s3:::bucket/key`, with region and account empty.'
+    tryIt: [arn-field]
+
+  - id: evaluate-policy
+    title: Deciding a request
+    skills: [policy-eval]
+    summary: |
+      A [[policy-statement]] applies when its [[iam-action|actions]], resources and [[policy-condition|conditions]] all
+      match the request. An applying Deny wins ([[explicit-deny]]); else an applying Allow wins; else the request
+      fails by [[implicit-deny]].
+    keyFormula: '\text{decision} = \text{Deny if any applying Deny; else Allow if any applying Allow; else Deny}'
+    data: [iampolicies]
+    state: { action: 's3:DeleteObject' }
+    derive:
+      - { fn: checkRequest, in: { policies: '@iampolicies.denyDeletes', action: '@action', resource: 'arn:aws:s3:::demo-notes/problem1.ipynb' }, out: ev }
+    live:
+      - id: policy
+        widget: Code
+        props:
+          lang: javascript
+          title: 'The guard-rail policy, on the student''s user'
+          source: |
+            { "Statement": [
+              { "Sid": "NoDeletingNotebooks", "Effect": "Deny",
+                "Action": ["s3:DeleteObject"], "Resource": "arn:aws:s3:::demo-notes/*" },
+              { "Sid": "WorkOnNotebooks", "Effect": "Allow",
+                "Action": ["s3:*Object"], "Resource": "arn:aws:s3:::demo-notes/*" } ] }
+      - id: ask
+        widget: Choice
+        props:
+          label: 'Action on `demo-notes/problem1.ipynb`'
+          options:
+            - { value: 's3:DeleteObject', label: 's3:DeleteObject' }
+            - { value: 's3:PutObject', label: 's3:PutObject' }
+            - { value: 's3:putobject', label: 's3:putobject' }
+            - { value: 's3:ListBucket', label: 's3:ListBucket' }
+        bind: { value: action }
+      - id: table
+        widget: Matrix
+        props: { rows: '@ev.matrix.rows', cols: '@ev.matrix.cols', values: '@ev.matrix.values', title: 'Does each statement apply?', rowHeader: Sid }
+      - id: verdict
+        widget: Readout
+        props:
+          items:
+            - { label: Decision, value: '{=ev.decisionText}', tone: accent }
+    steps:
+      - tex: |
+          \anchor{request}{\text{request}} = (\text{principal},\ \text{action},\ \text{resource},\ \text{context})
+        say: |
+          A request says who asks, which [[iam-action]] on which resource ([[arn]]), plus context keys such as
+          `aws:SourceAccount`.
+      - tex: |
+          \anchor{check}{\text{applies}(s)} = \text{action} \sim s.\text{Action} \;\land\; \text{resource} \sim s.\text{Resource} \;\land\; s.\text{Condition holds}
+        say: |
+          $\sim$ means "matches, with wildcards": `*` is any run of characters, `?` one character. Action names ignore
+          upper and lower case; ARNs don't.
+      - tex: |
+          \anchor{decide}{\text{decision}} = \begin{cases} \text{explicit deny} & \text{an applying Deny exists} \\ \text{allow} & \text{else, an applying Allow exists} \\ \text{implicit deny} & \text{otherwise} \end{cases}
+        say: |
+          Live: `{=action}` gives **{=ev.decisionText}**. {=ev.reason}
+    code:
+      lang: python
+      title: A small policy evaluator (one account)
+      source: |
+        from fnmatch import fnmatchcase
+
+        def matches(pattern, value, ignore_case=False):
+            """True if value fits pattern; * is any run, ? one character."""
+            if ignore_case:
+                return fnmatchcase(value.lower(), pattern.lower())
+            return fnmatchcase(value, pattern)
+
+        def as_list(x):
+            """Wrap a single string in a list."""
+            return x if isinstance(x, list) else [x]
+
+        def applies(s, action, resource):
+            """True if statement s matches the action and the resource."""
+            return (any(matches(a, action, True) for a in as_list(s["Action"]))
+                    and any(matches(r, resource) for r in as_list(s.get("Resource", "*"))))
+
+        def evaluate(statements, action, resource):  # @a:request
+            """Decide one request against a list of statements.
+
+            Returns: "allow", "explicit-deny" or "implicit-deny".
+            Lecture: evaluate(guard_rail, "s3:DeleteObject", notebook) == "explicit-deny"
+            """
+            applied = [s for s in statements if applies(s, action, resource)]  # @a:check
+            # @a decide
+            if any(s["Effect"] == "Deny" for s in applied):
+                return "explicit-deny"
+            if any(s["Effect"] == "Allow" for s in applied):
+                return "allow"
+            return "implicit-deny"
+            # @end
+    links:
+      - { anchor: request, label: The request, say: 'Who, which action, which resource, plus context keys.' }
+      - { anchor: check, label: Does a statement apply?, say: Every part must match. }
+      - { anchor: decide, label: The decision, say: 'Deny beats Allow; no Allow means deny.' }
+    trace: { fn: checkRequest, in: { policies: '@iampolicies.denyDeletes', action: '@action', resource: 'arn:aws:s3:::demo-notes/problem1.ipynb' } }
+    examples: [deny-delete, put-allowed-case-insensitive, user-terminate]
+    pitfalls:
+      - 'Stopping at the first matching Allow. A Deny further down still wins; check every statement.'
+      - 'Reading `s3:*Object` as "every S3 action". It matches only actions ending in `Object`, so `s3:ListBucket` is not covered.'
+      - 'Expecting an error message to say "explicit deny" when nothing allowed the request. Most requests fail by implicit deny.'
+      - 'Python''s `fnmatch` also treats `[ ]` as wildcards; IAM does not. The lesson''s ARNs contain no brackets.'
+    examTip: Check Deny statements first. If none applies, look for one Allow that matches action **and** resource.
+    tryIt: [policy-decision, evaluator-fill, bucket-policy-fill]
+
+  # ------------------------------------------------------------------ trust
+  - id: trust-check
+    title: Who may take on the Studio role
+    skills: [trust-policy, iam-roles]
+    summary: |
+      A [[trust-policy]] is evaluated like any policy, for the action `sts:AssumeRole`. The Studio role trusts the EMR
+      service, but only when `aws:SourceAccount` and `aws:SourceArn` name your account: that blocks a
+      [[confused-deputy]].
+    keyFormula: '\text{assume} \iff \text{Principal} = \text{EMR} \land \text{SourceAccount} = \text{yours} \land \text{SourceArn} \sim \text{yours}'
+    data: [iampolicies]
+    state: { service: elasticmapreduce.amazonaws.com, sourceAccount: '111122223333' }
+    derive:
+      - { fn: checkRequest, in: { policies: '@iampolicies.studioTrust', action: 'sts:AssumeRole', resource: 'arn:aws:iam::111122223333:role/studio-service-role', service: '@service', sourceAccount: '@sourceAccount' }, out: strict }
+      - { fn: checkRequest, in: { policies: '@iampolicies.studioTrustNoCondition', action: 'sts:AssumeRole', resource: 'arn:aws:iam::111122223333:role/studio-service-role', service: '@service', sourceAccount: '@sourceAccount' }, out: loose }
+    live:
+      - id: who
+        widget: Choice
+        props:
+          label: Calling service
+          options:
+            - { value: elasticmapreduce.amazonaws.com, label: EMR }
+            - { value: ec2.amazonaws.com, label: EC2 }
+        bind: { value: service }
+      - id: whose
+        widget: Choice
+        props:
+          label: Working for account
+          options:
+            - { value: '111122223333', label: 'yours (111122223333)' }
+            - { value: '444455556666', label: 'someone else (444455556666)' }
+        bind: { value: sourceAccount }
+      - id: table
+        widget: Matrix
+        props: { rows: '@strict.matrix.rows', cols: '@strict.matrix.cols', values: '@strict.matrix.values', title: 'The lab''s trust policy', rowHeader: Sid }
+      - id: both
+        widget: Readout
+        props:
+          items:
+            - { label: With the conditions, value: '{=strict.decisionText}', tone: accent }
+            - { label: Without them, value: '{=loose.decisionText}', tone: warn }
+    steps:
+      - tex: |
+          \anchor{request}{\text{request}} = (\text{Service},\ \texttt{sts:AssumeRole},\ \text{role},\ \{\texttt{aws:SourceAccount},\ \texttt{aws:SourceArn}\})
+        say: |
+          When EMR wants to act as the role, it calls [[assume-role|AssumeRole]] and AWS adds context keys saying whose
+          request it serves.
+      - tex: |
+          \anchor{check}{\text{applies}} = (\text{Principal} = \texttt{elasticmapreduce.amazonaws.com}) \land (\text{SourceAccount} = \text{yours}) \land (\text{SourceArn} \sim \texttt{arn:aws:elasticmapreduce:*:yours:*})
+        say: |
+          `StringEquals` needs an exact match; `ArnLike` allows wildcards. A missing key fails the
+          [[policy-condition]].
+      - tex: |
+          \anchor{decide}{\text{decision}} = \text{allow if it applies, else implicit deny}
+        say: |
+          Live: with the conditions, **{=strict.decisionText}**; without them, **{=loose.decisionText}**.
+    code:
+      lang: python
+      title: Can this service take on the role?
+      source: |
+        from fnmatch import fnmatchcase
+
+        def can_assume(trust, service, context):  # @a:request
+            """Evaluate a trust policy for sts:AssumeRole.
+
+            Args:
+                trust: the trust policy's statements.
+                service: the calling service, e.g. "elasticmapreduce.amazonaws.com".
+                context: request keys such as "aws:SourceAccount".
+
+            Returns:
+                True if some Allow statement applies.
+
+            Lecture: can_assume(studio_trust, "elasticmapreduce.amazonaws.com", own) is True
+            """
+            for s in trust:
+                # @a check
+                ok = (s["Principal"].get("Service") == service
+                      and s["Action"] == "sts:AssumeRole")
+                for op, tests in s.get("Condition", {}).items():
+                    for key, expected in tests.items():
+                        actual = context.get(key)
+                        if actual is None:
+                            ok = False
+                        elif op == "StringEquals":
+                            ok = ok and actual == expected
+                        else:  # ArnLike: * is a wildcard
+                            ok = ok and fnmatchcase(actual, expected)
+                # @end
+                # @a decide
+                if ok and s["Effect"] == "Allow":
+                    return True
+            return False
+            # @end
+    links:
+      - { anchor: request, label: The AssumeRole request, say: 'The caller is a service principal; context says whose work it is.' }
+      - { anchor: check, label: Principal and conditions, say: 'Both conditions must hold.' }
+      - { anchor: decide, label: The decision, say: 'No applying Allow means implicit deny.' }
+    trace: { fn: checkRequest, in: { policies: '@iampolicies.studioTrust', action: 'sts:AssumeRole', resource: 'arn:aws:iam::111122223333:role/studio-service-role', service: '@service', sourceAccount: '@sourceAccount' } }
+    examples: [trust-same-account, trust-other-account, trust-loose-other-account, trust-ec2-principal]
+    pitfalls:
+      - 'Putting S3 or EC2 permissions into the trust policy. The trust policy only says who may take the role on.'
+      - 'Leaving the `<account-id>` placeholder in the conditions. Then no real request matches and EMR cannot use the role.'
+    examTip: 'Trust policy: Principal + `sts:AssumeRole` + conditions. Permissions policy: everything the role does.'
+    tryIt: [trust-fill, deputy-two-tier]
+
+  # ------------------------------------------------------------------ studio
+  - id: studio-access
+    title: What the Studio user may do
+    skills: [emr-studio, policy-eval]
+    summary: |
+      The lab's [[iam-user-group|group]] carries two identity policies: the user policy (Workspace and cluster actions)
+      and an inline policy allowing a [[presigned-url]] for one Studio. Evaluate the user's requests against both.
+    keyFormula: '\text{statements} = \text{user policy} \cup \text{group inline policy}'
+    data: [iampolicies]
+    state: { ask: url-own }
+    derive:
+      - { fn: studioAccess, in: { policies: '@iampolicies.studioUser', ask: '@ask' }, out: sa }
+    live:
+      - id: pickask
+        widget: Choice
+        props:
+          label: The user tries to…
+          options:
+            - { value: url-own, label: 'open the lab''s Studio' }
+            - { value: url-other, label: open another Studio }
+            - { value: attach, label: attach a Workspace to a cluster }
+            - { value: terminate, label: terminate the cluster }
+        bind: { value: ask }
+      - id: table
+        widget: Matrix
+        props: { rows: '@sa.matrix.rows', cols: '@sa.matrix.cols', values: '@sa.matrix.values', title: 'Statements the group holds (excerpt)', rowHeader: Sid }
+      - id: saverdict
+        widget: Readout
+        props:
+          items:
+            - { label: Request, value: '`{=sa.action}`' }
+            - { label: Decision, value: '{=sa.decisionText}', tone: accent }
+    steps:
+      - tex: |
+          \anchor{request}{(\text{action},\ \text{resource})} \text{ from the user's click}
+        say: |
+          Each click in Studio is a request: opening it is `CreateStudioPresignedUrl` on the Studio's [[arn]];
+          attaching is `AttachEditor` (Workspaces are "Editors" in policies).
+      - tex: |
+          \anchor{check}{\text{statements}} = \text{user policy} \cup \text{group inline policy}
+        say: A user gets every policy attached to their groups. Check all of them together.
+      - tex: |
+          \anchor{decide}{\text{decision}} = \text{the same rule: Deny} \succ \text{Allow} \succ \text{implicit deny}
+        say: |
+          Live: `{=sa.action}` → **{=sa.decisionText}**.
+    code:
+      lang: python
+      title: The Studio user's requests
+      source: |
+        STUDIO = "arn:aws:elasticmapreduce:us-east-1:111122223333:studio/es-EXAMPLESTUDIO1"
+        REQUESTS = {
+            "url-own": ("elasticmapreduce:CreateStudioPresignedUrl", STUDIO),
+            "url-other": ("elasticmapreduce:CreateStudioPresignedUrl",
+                          "arn:aws:elasticmapreduce:us-east-1:111122223333:studio/es-OTHERSTUDIO9"),
+            "attach": ("elasticmapreduce:AttachEditor",
+                       "arn:aws:elasticmapreduce:us-east-1:111122223333:editor/e-EXAMPLE1"),
+            "terminate": ("elasticmapreduce:TerminateJobFlows",
+                          "arn:aws:elasticmapreduce:us-east-1:111122223333:cluster/j-EXAMPLE1"),
+        }
+
+        def studio_access(policies, ask):
+            """Decide what a Studio user may do, using evaluate() from "Deciding a request".
+
+            Args:
+                policies: every policy of the user's groups.
+                ask: a key of REQUESTS.
+
+            Returns:
+                "allow", "explicit-deny" or "implicit-deny".
+
+            Lecture: studio_access(group_policies, "terminate") == "implicit-deny"
+            """
+            action, resource = REQUESTS[ask]  # @a:request
+            statements = [s for p in policies for s in p["statements"]]  # @a:check
+            return evaluate(statements, action, resource)  # @a:decide
+    links:
+      - { anchor: request, label: The click as a request }
+      - { anchor: check, label: All the group's statements, say: 'User policy plus the group''s inline policy.' }
+      - { anchor: decide, label: The decision }
+    trace: { fn: studioAccess, in: { policies: '@iampolicies.studioUser', ask: '@ask' } }
+    examples: [presigned-own-studio, presigned-other-studio, user-attach, user-terminate]
+    pitfalls:
+      - 'Writing `studio/*` in the inline policy "to be safe". That lets the group open every Studio in the account.'
+      - 'Looking for Workspace actions under the word Workspace. Policies call them Editor actions.'
+    examTip: Opening Studio needs `CreateStudioPresignedUrl` on that Studio's ARN; using Workspaces needs the Editor actions.
+    tryIt: [studio-access-mcq]
+
+  # ------------------------------------------------------------------ sizing
+  - id: executor-sizing
+    title: Executors per node and per cluster
+    skills: [yarn-capacity, emr-architecture]
+    beyondSlides: true
+    summary: |
+      Each worker offers a fixed amount of memory to [[yarn]]. An [[executor]]'s [[yarn-container]] needs its memory
+      plus [[memory-overhead]]. Count how many fit by memory and by vCPU, take the smaller, and multiply by the
+      worker nodes. The [[primary-node]] runs none.
+    keyFormula: '\text{executors} = \min\!\left(\left\lfloor \frac{M_{\text{YARN}}}{m + \max(384,\ 0.1m)} \right\rfloor, \left\lfloor \frac{\text{vCPU}}{c} \right\rfloor\right) \times (\text{core} + \text{task})'
+    state: { instanceType: m5.xlarge, coreCount: 3, taskCount: 0, execCores: 2, execMemGiB: 4 }
+    derive:
+      - { fn: capacity, in: { instanceType: '@instanceType', coreCount: '@coreCount', taskCount: '@taskCount', execCores: '@execCores', execMemGiB: '@execMemGiB' }, out: cap }
+    live:
+      - id: mem
+        widget: Slider
+        props: { label: 'executor memory $m$ (GiB)', min: 1, max: 10, step: 1 }
+        bind: { value: execMemGiB }
+      - id: cores
+        widget: Slider
+        props: { label: 'executor cores $c$', min: 1, max: 4, step: 1 }
+        bind: { value: execCores }
+      - id: sheet
+        widget: Matrix
+        props: { rows: '@cap.sheet.rows', cols: '@cap.sheet.cols', values: '@cap.sheet.values', title: 'Worksheet (MiB where marked)', rowHeader: quantity, format: 1 }
+    steps:
+      - tex: |
+          \anchor{spec}{M_{\text{YARN}}} = {=cap.yarnMiB}\ \text{MiB}, \quad \text{vCPU} = {=cap.vcpu}
+        say: |
+          $M_{\text{YARN}}$ is the memory YARN may hand out on one worker. EMR sets it per [[instance-type]]: 12288 MiB of
+          an m5.xlarge's 16 GiB. The rest stays for the operating system and Hadoop's own programs.
+      - tex: |
+          \anchor{overhead}{o} = \max(384,\ 0.10\,m), \qquad \anchor{container}{\text{container}} = m + o
+        say: |
+          $m$ is the executor memory in MiB. Spark adds overhead for memory outside its own heap, at least 384 MiB.
+      - tex: |
+          \anchor{bymem}{\left\lfloor \frac{M_{\text{YARN}}}{m + o} \right\rfloor} , \qquad \anchor{bycores}{\left\lfloor \frac{\text{vCPU}}{c} \right\rfloor} , \qquad \anchor{pernode}{\text{per node} = \min(\cdot,\cdot)}
+        say: |
+          $\lfloor x \rfloor$ means "round down": half a container is no container. $c$ is cores per executor. Plan
+          for the scarcer of memory and vCPU.
+      - tex: |
+          \anchor{slots}{\text{executors}} = {=cap.perNode} \times \anchor{workers}{ {=cap.workers} } = {=cap.slots}
+        say: |
+          Live: containers of {=cap.containerMiB|1} MiB; {=cap.limitedBy} sets the limit. Only core and task nodes count.
+    code:
+      lang: python
+      title: Executors per node and on the cluster
+      source: |
+        YARN_MIB = {"m5.xlarge": 12288, "m5.2xlarge": 24576}  # EMR defaults
+        VCPU = {"m5.xlarge": 4, "m5.2xlarge": 8}
+
+        def executors(instance_type, core, task, exec_cores, exec_mem_gib):
+            """Plan how many Spark executors a cluster can run at once.
+
+            Args:
+                instance_type: the worker nodes' type, e.g. "m5.xlarge".
+                core, task: how many core and task nodes.
+                exec_cores, exec_mem_gib: spark.executor.cores and .memory.
+
+            Returns:
+                The number of executors on the whole cluster.
+
+            Lecture: executors("m5.xlarge", 3, 0, 2, 4) == 6
+            """
+            yarn_mib, vcpu = YARN_MIB[instance_type], VCPU[instance_type]  # @a:spec
+            mem_mib = exec_mem_gib * 1024
+            overhead = max(384, 0.10 * mem_mib)  # @a:overhead
+            container = mem_mib + overhead  # @a:container
+            by_mem = int(yarn_mib // container)  # @a:bymem
+            by_cores = vcpu // exec_cores  # @a:bycores
+            per_node = min(by_mem, by_cores)  # @a:pernode
+            workers = core + task  # @a:workers
+            return per_node * workers  # @a:slots
+    extraCode:
+      - lang: javascript
+        title: 'Or let EMR size them: emr-config.json (configurations)'
+        source: |
+          [
+            { "Classification": "spark",
+              "Properties": { "maximizeResourceAllocation": "true" } },
+            { "Classification": "spark-defaults",
+              "Properties": { "spark.executor.memory": "4g", "spark.executor.cores": "2" } }
+          ]
+    links:
+      - { anchor: spec, label: 'The node''s YARN memory and vCPU' }
+      - { anchor: overhead, label: Memory overhead, say: 'At least 384 MiB, else 10%.' }
+      - { anchor: container, label: Container size }
+      - { anchor: bymem, label: Fit by memory }
+      - { anchor: bycores, label: Fit by vCPU }
+      - { anchor: pernode, label: Executors per node, say: The smaller limit. }
+      - { anchor: workers, label: Worker nodes, say: 'Core + task; never the primary.' }
+      - { anchor: slots, label: Executors on the cluster }
+    trace: { fn: capacity, in: { instanceType: '@instanceType', coreCount: '@coreCount', taskCount: '@taskCount', execCores: '@execCores', execMemGiB: '@execMemGiB' } }
+    examples: [capacity-slide-cluster, capacity-small-executors, capacity-big-executors, capacity-project-full]
+    pitfalls:
+      - 'Dividing 16 GiB by the executor memory. YARN only hands out 12288 MiB of an m5.xlarge.'
+      - 'Forgetting the overhead: a 4 GiB executor needs a 4505.6 MiB container.'
+      - 'Counting the primary node. It runs YARN''s manager, not executors.'
+      - 'In cluster deploy mode the driver also takes a container on a worker, so one fewer executor may fit. YARN may also round containers up a little; this plan ignores both.'
+    examTip: Work per node first (memory and vCPU), take the smaller, then multiply by core + task nodes.
+    tryIt: [per-node-numeric, slots-numeric, capacity-hand]
+
+  # ------------------------------------------------------------------ cost
+  - id: cluster-cost
+    title: What a run costs
+    skills: [emr-cost, launch-settings]
+    beyondSlides: true
+    summary: |
+      Every node, the [[primary-node]] too, is billed by the second ([[per-second-billing]], one-minute minimum) at
+      the EC2 price plus an EMR fee. The rates here are examples: m5.xlarge's EC2 price from the lab's console,
+      the EMR fee from AWS's price list.
+    keyFormula: '\text{cost} = \text{nodes} \times \text{billed hours} \times (r_{\text{EC2}} + r_{\text{EMR}})'
+    state: { instanceType: m5.xlarge, nodes: 4, hours: 3 }
+    derive:
+      - { fn: clusterCost, in: { instanceType: '@instanceType', nodes: '@nodes', hours: '@hours' }, out: cc }
+    live:
+      - id: hrs
+        widget: Slider
+        props: { label: hours running, min: 0.25, max: 12, step: 0.25 }
+        bind: { value: hours }
+      - id: sheet
+        widget: Matrix
+        props: { rows: '@cc.sheet.rows', cols: '@cc.sheet.cols', values: '@cc.sheet.values', title: 'Cost worksheet (US dollars, example rates)', rowHeader: quantity, format: 4 }
+    steps:
+      - tex: |
+          \anchor{rate}{r} = r_{\text{EC2}} + r_{\text{EMR}} = {=cc.ec2Rate} + {=cc.emrRate|3} = {=cc.perNodeHour|3}
+        say: |
+          $r$ is the price of one node for one hour, in US dollars. EMR's fee is added to the machine's price.
+      - tex: |
+          \anchor{billed}{h} = \frac{\max(60,\ \text{seconds})}{3600}
+        say: Billing is per second, but each instance pays for at least one minute.
+      - tex: |
+          \anchor{nodehours}{\text{node-hours}} = \text{nodes} \times h = {=nodes} \times {=cc.billedHours|4} = {=cc.nodeHours|4}
+        say: All nodes, busy or idle, primary included.
+      - tex: |
+          \anchor{total}{\text{cost}} = {=cc.nodeHours|4} \times {=cc.perNodeHour|3} = {=cc.total|2}
+        say: 'Live: {=nodes} nodes for {=hours} h cost about {=cc.total|2} dollars, before disk storage.'
+    code:
+      lang: python
+      title: Price a run
+      source: |
+        RATES = {"m5.xlarge": (0.192, 0.048)}  # EC2, EMR per hour: example rates
+
+        def cluster_cost(instance_type, nodes, hours):
+            """Estimate what a cluster run costs in US dollars.
+
+            Args:
+                instance_type: every node's type.
+                nodes: all nodes, primary included.
+                hours: how long the cluster runs.
+
+            Returns:
+                The cost in dollars (EBS storage not included).
+
+            Lecture: round(cluster_cost("m5.xlarge", 4, 3), 2) == 2.88
+            """
+            ec2, emr = RATES[instance_type]
+            per_node_hour = ec2 + emr  # @a:rate
+            billed = max(60, round(hours * 3600)) / 3600  # @a:billed
+            node_hours = nodes * billed  # @a:nodehours
+            return node_hours * per_node_hour  # @a:total
+    extraCode:
+      - lang: bash
+        title: Add an idle timeout to a running cluster (placeholders)
+        source: |
+          aws emr put-auto-termination-policy --cluster-id <cluster-id> \
+            --auto-termination-policy IdleTimeout=3600
+    links:
+      - { anchor: rate, label: 'Price per node-hour', say: 'EC2 + EMR, example rates.' }
+      - { anchor: billed, label: Billed time, say: 'Per second, one-minute minimum.' }
+      - { anchor: nodehours, label: Node-hours }
+      - { anchor: total, label: Total cost }
+    trace: { fn: clusterCost, in: { instanceType: '@instanceType', nodes: '@nodes', hours: '@hours' } }
+    examples: [cost-slide-cluster-3h, cost-project-test, cost-one-minute-minimum, cost-idle-saving]
+    pitfalls:
+      - 'Pricing EC2 only. EMR adds its own fee per instance.'
+      - 'Leaving out the primary node. It is billed like every other node.'
+      - 'Treating these rates as current. Check the EMR and EC2 pricing pages for your Region before you budget.'
+    examTip: 'cost = nodes × hours × (EC2 + EMR). Idle hours cost the same as busy ones.'
+    tryIt: [cost-numeric, cost-hand, billed-minimum-numeric]
+
+  # ------------------------------------------------------------------ steps
+  - id: step-failure
+    title: When a step fails
+    skills: [cli-steps]
+    beyondSlides: true
+    summary: |
+      [[emr-step|Steps]] run one at a time. When one fails, its [[action-on-failure]] decides the rest: CONTINUE runs
+      them, CANCEL_AND_WAIT cancels them and keeps the cluster, TERMINATE_CLUSTER cancels them and shuts the cluster
+      down.
+    keyFormula: '\text{state}_i = \text{COMPLETED} \mid \text{FAILED} \mid \text{CANCELLED}'
+    state: { nSteps: 4, failAt: 2, actionOnFailure: CONTINUE }
+    derive:
+      - { fn: stepRun, in: { nSteps: '@nSteps', failAt: '@failAt', actionOnFailure: '@actionOnFailure' }, out: sr }
+    live:
+      - id: aof
+        widget: Choice
+        props:
+          label: ActionOnFailure
+          options:
+            - { value: CONTINUE, label: CONTINUE }
+            - { value: CANCEL_AND_WAIT, label: CANCEL_AND_WAIT }
+            - { value: TERMINATE_CLUSTER, label: TERMINATE_CLUSTER }
+        bind: { value: actionOnFailure }
+      - id: steps
+        widget: Matrix
+        props: { rows: '@sr.matrix.rows', cols: '@sr.matrix.cols', values: '@sr.matrix.values', title: 'Step states', rowHeader: step }
+      - id: endstate
+        widget: Readout
+        props:
+          items:
+            - { label: Cluster ends in, value: '{=sr.clusterState}', tone: accent }
+    steps:
+      - tex: |
+          \anchor{pending}{\text{state}_i \leftarrow \text{PENDING}} \quad \text{for every step } i
+        say: Adding steps queues them. Only one runs at a time, in order.
+      - tex: |
+          \anchor{run}{\text{state}_i} = \begin{cases} \text{CANCELLED} & \text{an earlier failure stopped the queue} \\ \text{FAILED} & i = \text{the failing step} \\ \text{COMPLETED} & \text{otherwise} \end{cases}
+        say: The queue stops after a failure unless the failed step said CONTINUE.
+      - tex: |
+          \anchor{end}{\text{cluster}} = \begin{cases} \text{TERMINATED\_WITH\_ERRORS} & \text{TERMINATE\_CLUSTER} \\ \text{WAITING} & \text{otherwise} \end{cases}
+        say: |
+          Live: {=sr.completed} completed, {=sr.cancelled} cancelled; the cluster ends in {=sr.clusterState}. A WAITING
+          cluster still bills.
+    code:
+      lang: python
+      title: Simulate a queue of steps
+      source: |
+        def run_steps(n_steps, fail_at, action_on_failure):
+            """Final state of each step, and of the cluster, after one failure.
+
+            Args:
+                n_steps: how many steps were added.
+                fail_at: the step number (from 1) that fails.
+                action_on_failure: CONTINUE, CANCEL_AND_WAIT or TERMINATE_CLUSTER.
+
+            Returns:
+                (list of step states, cluster state).
+
+            Lecture: run_steps(4, 2, "CONTINUE")[0].count("COMPLETED") == 3
+            """
+            states = ["PENDING"] * n_steps  # @a:pending
+            stopped = False
+            for i in range(1, n_steps + 1):
+                # @a run
+                if stopped:
+                    states[i - 1] = "CANCELLED"
+                elif i == fail_at:
+                    states[i - 1] = "FAILED"
+                    stopped = action_on_failure != "CONTINUE"
+                else:
+                    states[i - 1] = "COMPLETED"
+                # @end
+            # @a end
+            terminated = stopped and action_on_failure == "TERMINATE_CLUSTER"
+            return states, "TERMINATED_WITH_ERRORS" if terminated else "WAITING"
+            # @end
+    extraCode:
+      - lang: bash
+        title: Submitting a Spark step from the CLI (placeholders)
+        source: |
+          aws emr add-steps --cluster-id <cluster-id> --steps \
+            Type=Spark,Name=job,ActionOnFailure=CONTINUE,Args=[--deploy-mode,client,--py-files,s3://<bucket>/code/src.zip,s3://<bucket>/code/src/job.py]
+
+          aws emr describe-step --cluster-id <cluster-id> --step-id <step-id> \
+            --query Step.Status.State
+    links:
+      - { anchor: pending, label: Queued as PENDING }
+      - { anchor: run, label: Each step's state, say: One at a time. }
+      - { anchor: end, label: The cluster's state }
+    trace: { fn: stepRun, in: { nSteps: '@nSteps', failAt: '@failAt', actionOnFailure: '@actionOnFailure' } }
+    examples: [steps-continue, steps-cancel, steps-terminate, step-args-client]
+    pitfalls:
+      - 'Expecting later steps to run after a failure with the default action. Only CONTINUE runs them.'
+      - 'Using TERMINATE_CLUSTER on a cluster that holds results in HDFS. Terminating deletes that data; write results to S3.'
+    examTip: 'A FAILED step is never COMPLETED. CONTINUE is the only setting that runs the steps after it.'
+    tryIt: [steps-completed-numeric, submit-step-fill, deploy-mode-mcq]
