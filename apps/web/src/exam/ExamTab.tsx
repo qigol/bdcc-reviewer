@@ -168,7 +168,7 @@ function ExamRunner() {
           </>}
           {phase === 'running' && leftMs !== null && <span className={cn('ml-auto font-mono font-semibold', leftMs < 5 * 60_000 ? 'text-bad' : 'text-ink')}><Clock size={14} className="inline" /> {fmtTime(leftMs)}</span>}
         </div>
-        {phase === 'intro' && <ExamGuide className="mt-4" />}
+        {phase === 'intro' && <ExamGuide text={exam.guide} className="mt-4" />}
       </div>
 
       {phase === 'running' && (
@@ -180,7 +180,7 @@ function ExamRunner() {
       )}
       <ScratchPad storageKey={`kodigo-exam-notes:${mod.id}:${seed}`} open={phase !== 'intro' && notesOpen} onClose={() => setNotesOpen(false)} />
       <Calculator open={phase === 'running' && calcOpen} onClose={() => setCalcOpen(false)} target={calcTarget} focusOnOpen />
-      {phase === 'running' && <ExamGuide className="mb-4" defaultOpen={false} />}
+      {phase === 'running' && <ExamGuide text={exam.guide} className="mb-4" defaultOpen={false} />}
 
       {phase === 'done' && (
         <div className="card mb-4 p-5" data-testid="exam-score">
