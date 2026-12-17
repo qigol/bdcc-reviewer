@@ -3,12 +3,13 @@ import { useNavigate } from 'react-router-dom';
 import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
 import { SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { AlertTriangle, CheckCircle2, Download, Eye, FileCode2, FileText, GraduationCap, GripVertical, KeyRound, Loader2, PlayCircle, RotateCcw, Shield, Trash2, Upload, XCircle } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Download, Eye, FileCode2, FileText, GraduationCap, GripVertical, KeyRound, Newspaper, Loader2, PlayCircle, RotateCcw, Shield, Trash2, Upload, XCircle } from 'lucide-react';
 import { formatBundle, validateModule, type ValidationReport } from '@kodigo/schema';
 import { useModuleStore } from '../modules/store';
 import { useAdminToken } from './token';
 import { api, type ModuleListEntry } from '../lib/api';
 import { download, cn } from '../lib/util';
+import { NewsPanel } from './NewsPanel';
 import { ImportPanel } from './ImportPanel';
 import { ReportView } from './ReportView';
 import { browserHostFactory } from '../modules/logic';
@@ -111,7 +112,7 @@ export function AdminPage() {
   const [token, setToken] = useAdminToken();
   const store = useModuleStore();
   const [report, setReport] = useState<{ r: ValidationReport; title: string } | null>(null);
-  const [tab, setTab] = useState<'modules' | 'import'>('modules');
+  const [tab, setTab] = useState<'modules' | 'import' | 'news'>('modules');
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }), useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }));
   if (!token) return <TokenGate onOk={(t) => setToken(t)} />;
   // shown course by course; dragging sets each module's position in its course's menu
@@ -132,11 +133,12 @@ export function AdminPage() {
         <a className="btn" href="/docs/MODULE_AUTHORING_GUIDE.md" download><FileText size={15} /> Authoring guide</a>
         <button className="btn-ghost btn-sm" onClick={() => setToken(null)}>Lock</button>
       </div>
-      <div className="mb-4 flex gap-1">
+      <div className="mb-4 flex flex-wrap gap-1">
         <button className={cn('btn', tab === 'modules' && 'border-accent/60 bg-accent/10 text-accent')} onClick={() => setTab('modules')}>Modules ({list.length})</button>
         <button className={cn('btn', tab === 'import' && 'border-accent/60 bg-accent/10 text-accent')} onClick={() => setTab('import')} data-testid="tab-import"><Upload size={15} /> Import</button>
+        <button className={cn('btn', tab === 'news' && 'border-accent/60 bg-accent/10 text-accent')} onClick={() => setTab('news')}><Newspaper size={15} /> News &amp; updates</button>
       </div>
-      {tab === 'modules' ? (
+      {tab === 'news' ? <NewsPanel token={token} /> : tab === 'modules' ? (
         <>
           <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
             <SortableContext items={list.map((m) => m.id)} strategy={verticalListSortingStrategy}>
@@ -151,7 +153,7 @@ export function AdminPage() {
               <datalist id="admin-courses">{groups.map((g) => <option key={g.course} value={g.course} />)}</datalist>
             </SortableContext>
           </DndContext>
-          <p className="mt-2 text-xs text-muted">Each course is one dropdown in the top bar; drag to reorder modules inside it. A module's course comes from <code>course:</code> in its manifest; type a different one here to move it (type a new name to start a new course). Built-in modules can be disabled but not deleted; importing the same id with a higher version upgrades it (the last 3 versions are kept for rollback).</p>
+          <p className="mt-2 text-xs text-muted">Drag to reorder modules within a course. A module's course comes from <code>course:</code> in its manifest; type a different one here to move it (type a new name to start a new course). Built-in modules can be disabled but not deleted; importing the same id with a higher version upgrades it (the last 3 versions are kept for rollback).</p>
           {report && <div className="mt-4"><ReportView report={report.r} title={report.title} /></div>}
         </>
       ) : (

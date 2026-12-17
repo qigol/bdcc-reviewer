@@ -1,5 +1,6 @@
 import { test as base } from '@playwright/test';
-import { NEWS, NEWS_SEEN } from '../src/app/news';
+import { INITIAL_NEWS as NEWS } from '@kodigo/schema';
+import { NEWS_SEEN } from '../src/app/news';
 
 // Study flows run as a returning visitor. news.spec.ts uses a fresh browser.
 export const test = base.extend({

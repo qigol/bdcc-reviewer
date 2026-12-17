@@ -4,7 +4,8 @@ import { CourseIcon } from './CourseIcon';
 import { TermBanner } from './TermBanner';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { AlertTriangle, ArrowRight, CalendarClock, CalendarDays, Dumbbell, ChevronRight, BookOpen, PlayCircle, Repeat, Sparkles, Target, X } from 'lucide-react';
-import { HIGHLIGHTS, type Highlight } from './highlights';
+import { useNews } from './NewsProvider';
+import type { Highlight } from './highlights';
 import { useBackupDue } from '../storage/persist';
 import type { ModuleIndex } from '@kodigo/schema';
 import { useModuleStore } from '../modules/store';
@@ -36,6 +37,9 @@ export function Dashboard() {
   const nav = useNavigate();
   const xmas = christmasHighlight(useChristmas());
   const backup = useBackupDue();
+  const { items } = useNews();
+  const featured = (items ?? []).filter(h => h.featured && (!h.course || courses.some(g => g.course === h.course)))
+    .map((item): Highlight => ({ ...item, badge: 'New' }));
   const weak = mastery
     .filter((m) => m.n >= 1)
     .map((m) => {
@@ -66,7 +70,7 @@ export function Dashboard() {
     <div className="mx-auto w-full max-w-[1200px] px-4 py-6">
       <SeasonGreeting />
       <HellWeekCalendar />
-      <Highlights items={[...(xmas ? [xmas] : []), ...(backup ? [BACKUP_HIGHLIGHT] : []), ...HIGHLIGHTS.filter((h) => !h.course || courses.some((g) => g.course === h.course))]} />
+      <Highlights items={[...(xmas ? [xmas] : []), ...(backup ? [BACKUP_HIGHLIGHT] : []), ...featured]} />
       <div className="card mb-7 flex flex-wrap items-center gap-4 px-5 py-4">
         <div className="flex min-w-0 flex-auto items-center gap-3">
           <PlayCircle className="shrink-0 text-accent" size={28} />
@@ -176,7 +180,7 @@ function Highlights({ items }: { items: Highlight[] }) {
         const body = (
           <>
             {h.festive ? <span className="shrink-0 text-[28px] leading-none" aria-hidden>🎄</span> : <Sparkles className="shrink-0 text-accent" size={28} />}
-            <div className="min-w-0 flex-1">
+            <div className="min-w-0 flex-1 break-words">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="label">{h.course ? `${h.course} · ` : ''}{h.festive ? 'Christmas countdown' : "What's new"}</span>
                 <span className={cn('rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide', h.to ? 'tone-good mark-bg' : 'tone-accent mark-bg')}>{h.badge}</span>

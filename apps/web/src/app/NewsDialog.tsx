@@ -2,16 +2,25 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { ArrowRight, Newspaper, X } from 'lucide-react';
-import { NEWS, markSeen, unreadNews } from './news';
+import { useNews } from './NewsProvider';
+import type { NewsItem } from '@kodigo/schema';
+import { markSeen, unreadNews } from './news';
 
 const dateFormat = new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
 
 export function News() {
-  const [unread] = useState(unreadNews);
+  const { items, error, refresh } = useNews();
+  if (!items) return <button className="btn-ghost btn-sm" title={error ? 'Retry loading news' : 'Loading news'} disabled={!error} onClick={refresh}><Newspaper size={17} /></button>;
+  return <LoadedNews feed={items} />;
+}
+
+function LoadedNews({ feed }: { feed: NewsItem[] }) {
+  const { refresh, error } = useNews();
+  const [unread] = useState(() => unreadNews(feed));
   const [view, setView] = useState<'new' | 'archive' | null>(unread.length ? 'new' : null);
   const dialog = useRef<HTMLDialogElement>(null);
   const isNew = view === 'new';
-  const items = isNew ? unread : NEWS;
+  const items = isNew ? unread : feed;
 
   useEffect(() => {
     const el = dialog.current;
@@ -28,7 +37,7 @@ export function News() {
   return (
     <>
       <button type="button" className="btn-ghost btn-sm" title="News & updates" aria-label="News & updates"
-        aria-haspopup="dialog" onClick={() => setView('archive')}>
+        aria-haspopup="dialog" onClick={() => { setView('archive'); refresh(); }}>
         <Newspaper size={17} />
       </button>
       {view && createPortal(
@@ -45,8 +54,10 @@ export function News() {
               <button className="btn-ghost p-2" aria-label="Close news" onClick={close}><X size={18} /></button>
             </div>
             <div className="min-h-0 divide-y divide-line overflow-y-auto overscroll-contain px-6" tabIndex={0} role="region" aria-label="Updates">
+              {error && <p className="py-4 text-sm text-bad">Couldn’t refresh updates. <button onClick={refresh} className="underline">Retry</button></p>}
+              {!items.length && <p className="py-8 text-center text-sm text-muted">No updates yet.</p>}
               {items.map(item => (
-                <article key={item.id} className="py-5">
+                <article key={item.id} className="break-words py-5">
                   <time className="text-xs font-medium text-accent" dateTime={item.date}>{dateFormat.format(new Date(item.date))}</time>
                   <h3 className="mt-1 text-lg font-semibold">{item.title}</h3>
                   <p className="mt-1 whitespace-pre-line text-sm leading-relaxed text-muted">{item.blurb}</p>

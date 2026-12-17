@@ -1,3 +1,4 @@
+import type { NewsItem } from '@kodigo/schema';
 import type { ModuleIndex, ValidationReport } from '@kodigo/schema';
 
 export interface ModuleListEntry {
@@ -35,6 +36,14 @@ export interface SeasonStatus { season: Season | null; today: string; range?: { 
 export interface EpubBook { file: string; kind: 'module' | 'course'; title: string; course?: string; id?: string; modules?: number; chapters: number; bytes: number }
 
 export const api = {
+  news: () => fetch('/api/news').then(r => j<NewsItem[]>(r)),
+  saveNews: (token: string, item: Omit<NewsItem, 'id'>, id?: string) =>
+    fetch(id ? `/api/news/${encodeURIComponent(id)}` : '/api/news', {
+      method: id ? 'PUT' : 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify(item),
+    }).then(r => j<NewsItem[]>(r)),
+  deleteNews: (token: string, id: string) =>
+    fetch(`/api/news/${encodeURIComponent(id)}`, { method: 'DELETE', headers: { authorization: `Bearer ${token}` } }).then(r => j<NewsItem[]>(r)),
   epubs: () => fetch('/api/epub').then((r) => j<{ books: EpubBook[] }>(r)),
   epubUrl: (file: string) => `/api/epub/${encodeURIComponent(file)}`,
   list: () => fetch('/api/modules').then((r) => j<ModuleListEntry[]>(r)),

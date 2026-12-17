@@ -3,6 +3,7 @@ import { Link, NavLink, Navigate, Route, Routes, useLocation } from 'react-route
 import { BookMarked, CalendarDays, Dumbbell, FileText, Moon, Repeat, Search, Settings as SettingsIcon, Shield, Sun } from 'lucide-react';
 import { useCourses } from '../modules/courses';
 import { TermMenu } from './CourseMenu';
+import { NewsProvider } from './NewsProvider';
 import { News } from './NewsDialog';
 import { getSession } from '../quiz/sessionStore';
 import { Decorations } from '../christmas/Decorations';
@@ -128,7 +129,7 @@ function TopBar({ onSearch }: { onSearch: () => void }) {
 }
 
 export function App() {
-  return <PopupProvider><Shell /></PopupProvider>;
+  return <PopupProvider><NewsProvider><Shell /></NewsProvider></PopupProvider>;
 }
 
 function Shell() {

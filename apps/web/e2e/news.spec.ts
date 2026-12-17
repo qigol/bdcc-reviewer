@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
-import { NEWS, NEWS_SEEN } from '../src/app/news';
+import { INITIAL_NEWS as NEWS } from '@kodigo/schema';
+import { NEWS_SEEN } from '../src/app/news';
 
 const newItems = NEWS.filter(item => !item.archiveOnly);
 
