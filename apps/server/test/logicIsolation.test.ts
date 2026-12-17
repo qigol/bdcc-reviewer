@@ -11,7 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { validateModule, type LogicHostFactory } from '@kodigo/schema';
 import { readModuleDir } from '@kodigo/schema/node';
 import { createIsolatedHost } from '../src/logic/isolatedHost';
-import { makeFixture, ADMIN, FIXTURE_MODULE, type Fixture } from './fixtures';
+import { makeFixture, ADMIN, FIXTURE_MODULE, repoModules, type Fixture } from './fixtures';
 
 const factory: LogicHostFactory = (src) => createIsolatedHost(src);
 const SENTINEL = 'kodigo-sentinel-' + Math.random().toString(36).slice(2);
@@ -64,7 +64,7 @@ describe('isolated logic host (Property 3)', () => {
   }, 180_000);
 
   it('a hanging module shows up as an error issue in a normal report', async () => {
-    const files = await readModuleDir(path.join(path.dirname(new URL(import.meta.url).pathname.replace(/^\/(\w:)/, '$1')), '../../../modules', FIXTURE_MODULE));
+    const files = await readModuleDir(path.join(repoModules, FIXTURE_MODULE));
     files['logic.js'] = moduleOf(SNIPPETS.microtaskLoop(''));
     const report = await validateModule(files, { hostFactory: factory, seeds: 1 });
     expect(report.ok).toBe(false);

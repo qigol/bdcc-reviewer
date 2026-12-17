@@ -15,7 +15,8 @@ const pick = (h: Record<string, unknown>) => ({ 'content-type': h['content-type'
 
 describe('API contract baseline', () => {
   let fx: Fixture;
-  beforeAll(async () => { fx = await makeFixture(); });
+  // The baseline records the inactive countdown response, regardless of the calendar date.
+  beforeAll(async () => { fx = await makeFixture({ env: { CHRISTMAS_QUIZ: 'off' } }); });
   afterAll(async () => { await fx.close(); });
 
   it('read routes keep status and body shape', async () => {
