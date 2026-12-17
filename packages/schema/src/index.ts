@@ -11,3 +11,4 @@ export * from './jsonSchema';
 export * from './journal';
 export * from './guided';
 export * from './moduleIndex';
+export * from './news';

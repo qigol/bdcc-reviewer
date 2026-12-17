@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './returningUser';
 import { parseModule } from '@kodigo/schema';
 
 interface ModInfo { id: string; enabled: boolean }
@@ -269,35 +269,29 @@ test('quiz progress survives the nudge popup, the glossary and leaving the page'
   expect(errors).toEqual([]);
 });
 
-test('main menu shows course cards; exactly one course is focused at a time', async ({ page, request }) => {
+test('home groups courses by term and opens module dialogs', async ({ page, request }) => {
   const errors = collectErrors(page);
-  const list: { id: string; enabled: boolean; course: string }[] = await (await request.get('/api/modules')).json();
-  const enabled = list.filter((m) => m.enabled);
-  const courses = [...new Set(enabled.map((m) => m.course))];
-  const count = (c: string) => enabled.filter((m) => m.course === c).length;
+  const list: { enabled: boolean; course: string }[] = await (await request.get('/api/modules')).json();
+  const enabled = list.filter(m => m.enabled);
   await page.goto('/');
-  const cards = page.getByTestId('course-card');
-  await expect(cards).toHaveCount(courses.length);
-  const panel = page.locator('#course-panel');
-  const moduleLinks = () => panel.getByRole('link', { name: /^Study$/ });
-
-  const a = courses[0];
-  const cardA = page.locator(`[data-testid=course-card][data-course="${a}"]`);
-  if (courses.length > 1) await expect(panel).toHaveCount(0);
-  else await expect(panel).toHaveCount(1); // a lone course is focused by default
-  if (courses.length > 1) await cardA.click();
-  await expect(panel).toHaveAttribute('aria-label', `${a} modules`);
-  await expect(moduleLinks()).toHaveCount(count(a));
-
-  if (courses.length > 1) {
-    const b = courses[1];
-    await page.locator(`[data-testid=course-card][data-course="${b}"]`).click();
-    await expect(panel).toHaveCount(1);
-    await expect(panel).toHaveAttribute('aria-label', `${b} modules`);
-    await expect(moduleLinks()).toHaveCount(count(b));
-    await expect(page.locator('[data-testid=course-card][aria-expanded=true]')).toHaveCount(1);
-    await page.locator(`[data-testid=course-card][data-course="${b}"]`).click();
-    await expect(panel).toHaveCount(0);
+  const fall = page.getByRole('region', { name: 'Y3 - Fall' });
+  const spring = page.getByRole('region', { name: 'Y3 - Spring' });
+  await expect(page.getByTestId('term-menu')).toHaveText(['Y3 - Spring', 'Y3 - Fall']);
+  await expect(page.locator('section[aria-label^="Y3"] h2')).toHaveText(['Y3 - Spring', 'Y3 - Fall']);
+  await expect(fall.getByTestId('course-card')).toHaveCount(5);
+  const dialog = page.getByRole('dialog');
+  for (const course of new Set(enabled.map(m => m.course))) {
+    await fall.locator(`[data-course="${course}"]`).click();
+    await expect(dialog).toHaveAccessibleName(`${course} modules`);
+    await expect(dialog.getByRole('link', { name: 'Study', exact: true })).toHaveCount(enabled.filter(m => m.course === course).length);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+  }
+  for (const course of ['MIS 2', 'COMMS', 'ML 3', 'BUSI LAW']) {
+    await spring.locator(`[data-course="${course}"]`).click();
+    await expect(dialog).toContainText('No modules yet');
+    await expect(dialog.getByRole('link')).toHaveCount(0);
+    await dialog.getByRole('button', { name: 'Close' }).click();
   }
   expect(errors).toEqual([]);
 });
@@ -310,19 +304,20 @@ test('modules are grouped by course: top-bar course menu and course-scoped quizz
   const course = enabled[0].course;
   const inCourse = enabled.filter((m) => m.course === course);
 
-  // the header has one dropdown per course instead of a tab per module
   await page.goto('/');
   const header = page.locator('header');
-  await expect(header.getByTestId('course-menu')).toHaveCount(new Set(enabled.map((m) => m.course)).size);
-  for (const m of enabled) await expect(header.getByRole('link', { name: m.shortTitle, exact: true })).toHaveCount(0);
-  const trigger = header.locator(`[data-testid=course-menu][data-course="${course}"]`);
+  await expect(header.getByTestId('term-menu')).toHaveCount(2);
+  const trigger = header.getByRole('button', { name: 'Y3 - Fall' });
   await trigger.click();
-  const menu = page.getByRole('menu', { name: `${course} modules` });
-  await expect(menu.getByRole('menuitem')).toHaveCount(inCourse.length + 1); // modules + "Quiz on <course>"
-  await menu.getByRole('menuitem').filter({ hasText: inCourse[0].shortTitle }).first().click();
+  const menu = page.getByRole('menu', { name: 'Y3 - Fall courses' });
+  await expect(menu.getByRole('menuitem')).toHaveCount(new Set(enabled.map(m => m.course)).size);
+  const option = menu.getByRole('menuitem').filter({ hasText: course });
+  await option.click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('link').filter({ hasText: inCourse[0].shortTitle }).first().click();
   await expect(page).toHaveURL(new RegExp(`/m/${inCourse[0].id}/`));
   await expect(page.getByRole('menu')).toHaveCount(0);
-  await expect(trigger).toContainText(inCourse[0].shortTitle);
+  await expect(dialog).toHaveCount(0);
   await expect(page.getByTestId('module-course')).toContainText(course);
 
   // keyboard: open, move, Escape closes and returns focus
@@ -335,7 +330,8 @@ test('modules are grouped by course: top-bar course menu and course-scoped quizz
 
   // "Quiz on <course>" opens the builder on that course with only its modules
   await trigger.click();
-  await page.getByRole('menuitem', { name: `Quiz on ${course}` }).click();
+  await option.click();
+  await dialog.getByRole('link', { name: `Quiz on ${course}` }).click();
   await expect(page).toHaveURL(/\/quiz\?course=/);
   await expect(page.getByTestId('quiz-course').getByRole('radio', { checked: true })).toContainText(course);
   await page.getByTestId('start-quiz').click();

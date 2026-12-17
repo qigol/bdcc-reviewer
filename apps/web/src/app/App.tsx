@@ -1,8 +1,10 @@
-import { lazy, Suspense, useEffect, useState, type ComponentType } from 'react';
+import { lazy, Suspense, useRef, useLayoutEffect, useEffect, useState, type ComponentType } from 'react';
 import { Link, NavLink, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { BookMarked, CalendarDays, Dumbbell, FileText, Moon, Repeat, Search, Settings as SettingsIcon, Shield, Sun } from 'lucide-react';
 import { useCourses } from '../modules/courses';
-import { CourseMenu } from './CourseMenu';
+import { TermMenu } from './CourseMenu';
+import { NewsProvider } from './NewsProvider';
+import { News } from './NewsDialog';
 import { getSession } from '../quiz/sessionStore';
 import { Decorations } from '../christmas/Decorations';
 import { SeasonDecor } from '../season/SeasonDecor';
@@ -67,8 +69,20 @@ function useTheme() {
   return { theme, toggle: () => setTheme(isDark ? 'light' : 'dark'), isDark };
 }
 
+const CourseDialog = lazy(() => import('./Dashboard').then(m => ({ default: m.CourseDialog })));
+
 function TopBar({ onSearch }: { onSearch: () => void }) {
-  const { courses } = useCourses();
+  const { terms, courses } = useCourses();
+  const [openTerm, setOpenTerm] = useState<string | null>(null);
+  const header = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const el = header.current!;
+    const update = () => document.documentElement.style.setProperty('--top-bar-height', el.offsetHeight + 'px');
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    update();
+    return () => { observer.disconnect(); document.documentElement.style.removeProperty('--top-bar-height'); };
+  }, []);
   const [openCourse, setOpenCourse] = useState<string | null>(null);
   const courseKey = courses.map((g) => g.course).join('\n');
   useEffect(() => { if (courseKey) migrateExamDate(courseKey.split('\n')); }, [courseKey]);
@@ -78,21 +92,22 @@ function TopBar({ onSearch }: { onSearch: () => void }) {
   const popup = usePopup();
   const inQuiz = loc.pathname.startsWith('/quiz/run/');
   const quizCourse = inQuiz ? getSession(loc.pathname.split('/')[3] ?? '')?.course : undefined;
-  // page links: on phones they come first and show only their icon, so they stay on screen ahead of the course menus
-  const pageItem = 'relative order-first flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-1.5 text-sm font-medium transition sm:order-none sm:px-2.5';
+  // page links: on phones show only their icon to leave room for both terms
+  const pageItem = 'relative flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-1.5 text-sm font-medium transition sm:order-none sm:px-2.5';
   const text = (s: string) => <span className="sr-only sm:not-sr-only">{s}</span>;
   const item = (to: string, title: string, label: React.ReactNode, active?: boolean) => (
     <NavLink to={to} title={title} className={({ isActive }) => cn(pageItem, isActive || active ? 'bg-panel2 text-ink' : 'text-muted hover:text-ink')}>{label}</NavLink>
   );
   return (
-    <header className="no-print sticky top-0 z-30 border-b border-line bg-panel/85 backdrop-blur">
-      <div className="mx-auto flex h-12 max-w-[1400px] items-center gap-1 px-3">
-        <Link to="/" className="mr-2 flex items-center gap-2 font-semibold" title="Qdigo · Q's got your Qs"><img src="/favicon.svg" className="h-6 w-6" alt="" /> <span className="hidden sm:inline">Qdigo</span></Link>
-        <nav className="scrollbar-thin flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto">
-          {courses.map((g) => (
-            <CourseMenu key={g.course} group={g} open={openCourse === g.course} onOpenChange={(o) => setOpenCourse(o ? g.course : null)} />
+    <header ref={header} className="no-print sticky top-0 z-30 border-b border-line bg-panel/85 backdrop-blur">
+      <div className="mx-auto flex max-w-[1400px] flex-wrap items-center gap-1 px-3 py-2 md:h-12 md:flex-nowrap md:py-0">
+        <Link to="/" className="mr-auto flex items-center md:mr-2 gap-2 font-semibold" title="Qdigo · Q's got your Qs"><img src="/favicon.svg" className="h-6 w-6" alt="" /> <span className="inline">Qdigo</span></Link>
+        <nav className="scrollbar-thin order-last flex min-w-0 basis-full md:order-none md:flex-1 items-center gap-0.5 overflow-x-auto">
+          {terms.map(term => (
+            <TermMenu key={term.name} term={term} open={openTerm === term.name}
+              onOpenChange={o => setOpenTerm(o ? term.name : null)} onChoose={setOpenCourse} />
           ))}
-          {courses.length > 0 && <span className="order-[-1] mx-1 h-5 w-px shrink-0 bg-line sm:order-none" />}
+          <span className="mx-1 h-5 w-px shrink-0 bg-line" />
           {item('/quiz', 'Quiz', <><Dumbbell size={15} />{text('Quiz')}</>, loc.pathname.startsWith('/quiz'))}
           {item('/plan', 'Plan', <><CalendarDays size={15} />{text('Plan')}</>)}
           {item('/review', 'Review', <><Repeat size={15} />{text('Review')}{due.length > 0 && <span className="absolute right-0 top-0 rounded-full bg-accent px-1 text-[9px] font-bold leading-[14px] text-white sm:static sm:px-1.5 sm:text-[10px] sm:leading-normal">{due.length}</span>}</>)}
@@ -102,17 +117,19 @@ function TopBar({ onSearch }: { onSearch: () => void }) {
             : item('/glossary', 'Glossary', <><BookMarked size={15} />{text('Glossary')}</>)}
         </nav>
         <button className="btn-ghost btn-sm hidden md:inline-flex" onClick={onSearch} title="Search (Ctrl/Cmd-K)"><Search size={15} /><span className="kbd">Ctrl K</span></button>
+        <News />
         <Link to="/cheatsheet" className="btn-ghost btn-sm" title="Cheat sheet"><FileText size={16} /></Link>
         <button className="btn-ghost btn-sm" onClick={toggle} title="Toggle theme">{isDark ? <Sun size={16} /> : <Moon size={16} />}</button>
         <Link to="/settings" className="btn-ghost btn-sm" title="Settings & progress"><SettingsIcon size={16} /></Link>
         <Link to="/admin" className="btn-ghost btn-sm" title="Admin"><Shield size={16} /></Link>
       </div>
+      {openCourse && <Suspense fallback={null}><CourseDialog course={openCourse} onClose={() => setOpenCourse(null)} /></Suspense>}
     </header>
   );
 }
 
 export function App() {
-  return <PopupProvider><Shell /></PopupProvider>;
+  return <PopupProvider><NewsProvider><Shell /></NewsProvider></PopupProvider>;
 }
 
 function Shell() {

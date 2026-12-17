@@ -11,15 +11,3 @@ export interface Highlight {
   /** Christmas styling (see christmas/banner.ts) */
   festive?: boolean;
 }
-
-export const HIGHLIGHTS: Highlight[] = [
-  {
-    // replaces the 'bdcc-notebook-quiz-sim' teaser; a new id so learners who dismissed the teaser see it's live
-    id: 'bdcc-midterm-mock-exam',
-    title: 'Midterm mock exam',
-    blurb: 'The midterm, problem for problem, on a smaller dataset: write real Python in your browser against the test cells, or work it out by hand. New data every attempt.',
-    course: 'BDCC',
-    to: '/m/pandas-select-rows/exam',
-    badge: 'New',
-  },
-];

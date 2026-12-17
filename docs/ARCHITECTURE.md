@@ -56,8 +56,8 @@ zip I/O · `jsonSchema.ts` JSON Schema export.
 
 | Folder | Owns |
 |---|---|
-| `app/` | Shell and pages: `App.tsx` (routes), `Dashboard`, `PlanPage`, `GlossaryPage`, `CheatsheetPage`, `SettingsPage` (includes EPUB downloads), `CourseMenu`, `CommandPalette`, `highlights.ts` (dashboard banner entries) |
-| `modules/` | `store.tsx` loads and caches full modules from the API; `useIndex.ts` `useModuleIndex()` gives cross-module pages `GET /api/index` instead; `logicPool.ts` caps live workers (4, 60 s idle), and `logic.ts` starts a worker only on its first call; `logic.ts` + `logic.worker.ts` run `logic.js` in a Web Worker; `harden.ts` removes network, storage and nested-worker globals first and fails closed; `courses.ts`/`courseGroups.ts` group modules by course, and within a course by the test they're assessed in (manifest `assessment`) |
+| `app/` | Shell and pages: `App.tsx` (routes), `Dashboard`, `PlanPage`, `GlossaryPage`, `CheatsheetPage`, `SettingsPage` (includes EPUB downloads), `CourseMenu.tsx` (term dropdowns), `TermBanner`, `CourseIcon`, `CommandPalette`, `highlights.ts` (banner type), `NewsDialog.tsx` (unread pop-up and archive), `NewsProvider.tsx` (shared server feed), `news.ts` (read history) |
+| `modules/` | `store.tsx` loads and caches full modules from the API; `useIndex.ts` `useModuleIndex()` gives cross-module pages `GET /api/index` instead; `logicPool.ts` caps live workers (4, 60 s idle), and `logic.ts` starts a worker only on its first call; `logic.ts` + `logic.worker.ts` run `logic.js` in a Web Worker; `harden.ts` removes network, storage and nested-worker globals first and fails closed; `courses.ts`/`courseGroups.ts` group courses by term for navigation, modules by course, and within a course by the test they're assessed in (manifest `assessment`) |
 | `tabs/` | `ModulePage` (module route shell; adds a "Mock exam" tab when the module has `exam.yaml`), `PathTab`, `IntuitionTab`, `MathCodeTab`, `ApplicationTab` (notebook cells; a decision option's `outcomes` show what running it does) |
 | `exam/` | `ExamTab`: mock-exam runner (one seed per attempt, items revealed and locked in order, scored on submit; a running attempt resumes from `localStorage` and warns before leaving) and its mode switch; `CodingExam` + `CodeCell` (the "write the code" version); `ExamWalkthrough` (after submit: step-by-step solution and twists, for every problem or only the missed ones); `ExamTools` (guide, hints, scratchpad, row marking) |
 | `py/` | Python in the browser: `pyodide.worker.ts` (Pyodide in a module Worker, notebook-style cells) and `python.ts` (`PythonKernel`: run, restart, 20 s timeout). Pyodide's files are served from `/pyodide/` |
@@ -149,3 +149,11 @@ check Pyodide changes on the built app served by the server.
   §8 correctness rules, §9 widgets, §9a animations, §14 revising modules and fix requests.
 - `docs/WIDGETS.md` (generated widget reference) · `animations/README.md` (clip pipeline) · `README.md` (user-facing
   overview, API table, env vars).
+
+### Publishing news
+
+Open **Admin → News & updates**. Use **New update** to publish, or edit or delete an existing post. Updates appear immediately in the archive. Readers get one pop-up with all unseen announcements when they load the site. Clear the pop-up checkbox for an archive entry, or enable a separate dismissible home banner. The display date is a label, not a schedule. Links must start with a single slash and stay on this site.
+
+`apps/web/src/admin/NewsPanel.tsx` manages posts through `apps/server/src/news.ts`. GET /api/news is public. POST /api/news and PUT or DELETE /api/news/:id require the admin token. The server reads the initial entries from `packages/schema/src/news.ts` until the first write and then uses `DATA_DIR/news.json`, including when the archive is empty. Keep this file on the persistent data volume.
+
+Closing the pop-up marks all displayed IDs as seen in this browser's local storage (`kodigo-seen-news`). Editing a published message preserves its dismissal. Clearing site data or switching browsers resets that history.

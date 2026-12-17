@@ -12,6 +12,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import crypto from 'node:crypto';
 import { readZip, writeZip, widgetsMarkdown, normalizePath, isTextPath, type FileMap, type LogicHostFactory } from '@kodigo/schema';
+import { registerNews } from './news';
 import { Registry } from './registry';
 import { christmasStatus } from './christmas/schedule';
 import { seasonStatus } from './season';
@@ -199,6 +200,8 @@ export async function buildApp(cfg: ServerConfig, deps: AppDeps = {}) {
     reply.header('content-disposition', 'attachment; filename="WIDGETS.md"');
     return widgetsMarkdown();
   });
+
+  registerNews(app, cfg.dataDir, requireAdmin);
 
   app.get('/api/admin/check', async (req, reply) => {
     if (!requireAdmin(req, reply)) return;
