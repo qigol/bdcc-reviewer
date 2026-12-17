@@ -58,3 +58,19 @@ export function splitByCourse<T extends { moduleId: string }>(items: T[], course
   }
   return [...by.entries()].map(([course, items]) => ({ course, items }));
 }
+
+export interface Term {
+  name: string;
+  courses: CourseGroup[];
+}
+
+const spring = ['MIS 2', 'COMMS', 'ML 3', 'BUSI LAW'];
+
+// Reserve Spring slots even before content is installed. Only populated courses
+// go to study tools such as the quiz builder.
+export function groupByTerm(courses: CourseGroup[]): Term[] {
+  return [
+    { name: 'Y3 - Spring', courses: spring.map(course => courses.find(g => g.course === course) ?? { course, modules: [] }) },
+    { name: 'Y3 - Fall', courses: courses.filter(g => !spring.includes(g.course)) },
+  ];
+}

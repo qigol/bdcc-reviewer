@@ -56,8 +56,8 @@ zip I/O · `jsonSchema.ts` JSON Schema export.
 
 | Folder | Owns |
 |---|---|
-| `app/` | Shell and pages: `App.tsx` (routes), `Dashboard`, `PlanPage`, `GlossaryPage`, `CheatsheetPage`, `SettingsPage` (includes EPUB downloads), `CourseMenu`, `CommandPalette`, `highlights.ts` (dashboard banner entries) |
-| `modules/` | `store.tsx` loads and caches full modules from the API; `useIndex.ts` `useModuleIndex()` gives cross-module pages `GET /api/index` instead; `logicPool.ts` caps live workers (4, 60 s idle), and `logic.ts` starts a worker only on its first call; `logic.ts` + `logic.worker.ts` run `logic.js` in a Web Worker; `harden.ts` removes network, storage and nested-worker globals first and fails closed; `courses.ts`/`courseGroups.ts` group modules by course, and within a course by the test they're assessed in (manifest `assessment`) |
+| `app/` | Shell and pages: `App.tsx` (routes), `Dashboard`, `PlanPage`, `GlossaryPage`, `CheatsheetPage`, `SettingsPage` (includes EPUB downloads), `CourseMenu.tsx` (term dropdowns), `TermBanner`, `CourseIcon`, `CommandPalette`, `highlights.ts` (dashboard banner entries), `NewsDialog.tsx` (unread pop-up and archive), `news.ts` (announcements) |
+| `modules/` | `store.tsx` loads and caches full modules from the API; `useIndex.ts` `useModuleIndex()` gives cross-module pages `GET /api/index` instead; `logicPool.ts` caps live workers (4, 60 s idle), and `logic.ts` starts a worker only on its first call; `logic.ts` + `logic.worker.ts` run `logic.js` in a Web Worker; `harden.ts` removes network, storage and nested-worker globals first and fails closed; `courses.ts`/`courseGroups.ts` group courses by term for navigation, modules by course, and within a course by the test they're assessed in (manifest `assessment`) |
 | `tabs/` | `ModulePage` (module route shell; adds a "Mock exam" tab when the module has `exam.yaml`), `PathTab`, `IntuitionTab`, `MathCodeTab`, `ApplicationTab` (notebook cells; a decision option's `outcomes` show what running it does) |
 | `exam/` | `ExamTab`: mock-exam runner (one seed per attempt, items revealed and locked in order, scored on submit; a running attempt resumes from `localStorage` and warns before leaving) and its mode switch; `CodingExam` + `CodeCell` (the "write the code" version); `ExamWalkthrough` (after submit: step-by-step solution and twists, for every problem or only the missed ones); `ExamTools` (guide, hints, scratchpad, row marking) |
 | `py/` | Python in the browser: `pyodide.worker.ts` (Pyodide in a module Worker, notebook-style cells) and `python.ts` (`PythonKernel`: run, restart, 20 s timeout). Pyodide's files are served from `/pyodide/` |
@@ -149,3 +149,9 @@ check Pyodide changes on the built app served by the server.
   §8 correctness rules, §9 widgets, §9a animations, §14 revising modules and fix requests.
 - `docs/WIDGETS.md` (generated widget reference) · `animations/README.md` (clip pipeline) · `README.md` (user-facing
   overview, API table, env vars).
+
+### Publishing news
+
+Prepend an entry to `NEWS` in `apps/web/src/app/news.ts` and deploy the web build. Give it a unique permanent `id`, an ISO calendar `date`, a `title`, and a `blurb`. Use `to` for an optional internal link. Keep old entries in the list for the toolbar archive. Set `archiveOnly: true` for historical entries that should skip the automatic pop-up.
+
+Closing the pop-up marks all displayed IDs as seen in this browser's local storage (`kodigo-seen-news`). Editing a published message preserves its dismissal. Clearing site data or switching browsers resets that history.

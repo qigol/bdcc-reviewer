@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './returningUser';
 
 // Audit A1–A3: plots work from the keyboard, correctness isn't colour-only, charts have text alternatives.
 // Before the fix nothing in a plot was focusable, cues were colour alone, and labels read "chart" or "vector plot".
